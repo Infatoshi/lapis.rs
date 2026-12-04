@@ -36,33 +36,55 @@ public struct DaemonClient: Sendable {
         )
     }
 
-    public func listSessions() throws -> [SessionInfo] {
+    public func listSnapshot() throws -> SessionsSnapshot {
         let data = try callRaw(["op": "list"])
         struct Wrapper: Decodable {
             let kind: String
             let sessions: [SessionInfo]?
+            let focusedId: String?
+            let browserUrl: String?
             let error: String?
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
         if let err = decoded.error {
             throw DaemonError.serverError(err)
         }
-        return decoded.sessions ?? []
+        return SessionsSnapshot(
+            sessions: decoded.sessions ?? [],
+            focusedId: decoded.focusedId,
+            browserUrl: decoded.browserUrl
+        )
+    }
+
+    public func listSessions() throws -> [SessionInfo] {
+        try listSnapshot().sessions
     }
 
     public func spawn(
         title: String? = nil,
+        category: String? = nil,
+        harness: String? = nil,
         program: String? = nil,
         args: [String]? = nil,
         cwd: String? = nil,
         cols: UInt16 = 100,
-        rows: UInt16 = 32
+        rows: UInt16 = 32,
+        model: String? = nil,
+        effort: String? = nil,
+        conversationPath: String? = nil,
+        remoteHost: String? = nil
     ) throws -> SessionInfo {
         var req: [String: Any] = ["op": "spawn", "cols": Int(cols), "rows": Int(rows)]
         if let title { req["title"] = title }
+        if let category { req["category"] = category }
+        if let harness { req["harness"] = harness }
         if let program { req["program"] = program }
         if let args { req["args"] = args }
         if let cwd { req["cwd"] = cwd }
+        if let model { req["model"] = model }
+        if let effort { req["effort"] = effort }
+        if let conversationPath { req["conversation_path"] = conversationPath }
+        if let remoteHost { req["remote_host"] = remoteHost }
         let data = try callRaw(req)
         struct Wrapper: Decodable {
             let kind: String
@@ -81,6 +103,49 @@ public struct DaemonClient: Sendable {
 
     public func send(id: String, text: String) throws {
         _ = try call(["op": "send", "id": id, "text": text])
+    }
+
+    public func sendPrompt(id: String, text: String) throws -> String {
+        let obj = try call(["op": "sendPrompt", "id": id, "text": text])
+        return (obj["sha256"] as? String) ?? ""
+    }
+
+    public func focusAgent(id: String) throws {
+        _ = try call(["op": "focusAgent", "id": id])
+    }
+
+    public func setViewMode(id: String, mode: String) throws {
+        _ = try call(["op": "setViewMode", "id": id, "mode": mode])
+    }
+
+    public func setModel(id: String, model: String, effort: String) throws {
+        _ = try call(["op": "setModel", "id": id, "model": model, "effort": effort])
+    }
+
+    public func browserOpen(url: String) throws {
+        _ = try call(["op": "browserOpen", "url": url])
+    }
+
+    public func transcript(id: String, maxItems: Int = 200) throws -> TranscriptResponse {
+        let data = try callRaw(["op": "transcript", "id": id, "max_items": maxItems])
+        struct Wrapper: Decodable {
+            let kind: String
+            let id: String?
+            let model: String?
+            let effort: String?
+            let items: [TranscriptItem]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error {
+            throw DaemonError.serverError(err)
+        }
+        return TranscriptResponse(
+            id: decoded.id ?? id,
+            model: decoded.model ?? "",
+            effort: decoded.effort ?? "",
+            items: decoded.items ?? []
+        )
     }
 
     public func capture(id: String) throws -> CapturedScreen {
@@ -140,13 +205,18 @@ public struct DaemonClient: Sendable {
 
     #if os(macOS)
     /// Ensures `lapisd` is running at `socketPath`, spawning `daemonBinary` if needed.
-    public func ensureDaemonRunning(daemonBinary: String) throws {
+    public func ensureDaemonRunning(daemonBinary: String, gatewayAddr: String? = nil) throws {
         if (try? ping()) != nil {
             return
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: daemonBinary)
-        proc.arguments = ["--socket", socketPath, "daemon"]
+        var args = ["--socket", socketPath]
+        if let gatewayAddr, !gatewayAddr.isEmpty {
+            args += ["--gateway", gatewayAddr]
+        }
+        args.append("daemon")
+        proc.arguments = args
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
@@ -174,7 +244,7 @@ public struct DaemonClient: Sendable {
 
     private func callRaw(_ payload: [String: Any]) throws -> Data {
         var encoded = try JSONSerialization.data(withJSONObject: payload)
-        encoded.append(0x0A) // newline delimiter
+        encoded.append(0x0A)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {

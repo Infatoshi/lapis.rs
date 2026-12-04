@@ -1,8 +1,24 @@
 import Foundation
 
+public struct OfferInfo: Codable, Equatable, Sendable {
+    public let key: String
+    public let text: String
+    public let author: String
+    public let seen: Bool
+
+    public init(key: String, text: String, author: String, seen: Bool) {
+        self.key = key
+        self.text = text
+        self.author = author
+        self.seen = seen
+    }
+}
+
 public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
+    public let category: String
+    public let harness: String
     public let program: String
     public let cwd: String
     public let cols: UInt16
@@ -11,10 +27,19 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let pid: UInt32
     public let model: String
     public let effort: String
+    public let viewMode: String
+    public let status: String
+    public let needsMe: Bool
+    public let judgeReason: String
+    public let conversationPath: String
+    public let remoteHost: String
+    public let offer: OfferInfo?
 
     public init(
         id: String,
         title: String,
+        category: String = "general",
+        harness: String = "shell",
         program: String,
         cwd: String,
         cols: UInt16,
@@ -22,10 +47,19 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         alive: Bool,
         pid: UInt32,
         model: String = "",
-        effort: String = ""
+        effort: String = "",
+        viewMode: String = "terminal",
+        status: String = "idle",
+        needsMe: Bool = false,
+        judgeReason: String = "",
+        conversationPath: String = "",
+        remoteHost: String = "",
+        offer: OfferInfo? = nil
     ) {
         self.id = id
         self.title = title
+        self.category = category
+        self.harness = harness
         self.program = program
         self.cwd = cwd
         self.cols = cols
@@ -34,7 +68,55 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         self.pid = pid
         self.model = model
         self.effort = effort
+        self.viewMode = viewMode
+        self.status = status
+        self.needsMe = needsMe
+        self.judgeReason = judgeReason
+        self.conversationPath = conversationPath
+        self.remoteHost = remoteHost
+        self.offer = offer
     }
+}
+
+public enum TranscriptKind: String, Codable, Sendable {
+    case prompt
+    case thinking
+    case tool
+    case reply
+    case media
+    case error
+}
+
+public struct TranscriptItem: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: TranscriptKind
+    public let title: String
+    public let text: String
+    public let mediaPath: String?
+    public let timestamp: String?
+
+    public init(
+        id: String,
+        kind: TranscriptKind,
+        title: String,
+        text: String,
+        mediaPath: String? = nil,
+        timestamp: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.text = text
+        self.mediaPath = mediaPath
+        self.timestamp = timestamp
+    }
+}
+
+public struct TranscriptResponse: Sendable, Equatable {
+    public let id: String
+    public let model: String
+    public let effort: String
+    public let items: [TranscriptItem]
 }
 
 public enum EffortTone: String, CaseIterable, Sendable {
@@ -55,9 +137,25 @@ public enum EffortTone: String, CaseIterable, Sendable {
         }
     }
 
+    public var rgbComponents: (Double, Double, Double) {
+        switch self {
+        case .low: return (0.612, 0.639, 0.686)
+        case .medium: return (0.220, 0.741, 0.973)
+        case .high: return (0.918, 0.702, 0.031)
+        case .xhigh: return (0.976, 0.451, 0.086)
+        case .max: return (0.659, 0.333, 0.969)
+        }
+    }
+
     public static func from(_ raw: String) -> EffortTone? {
         EffortTone(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
+}
+
+public struct SessionsSnapshot: Sendable, Equatable {
+    public let sessions: [SessionInfo]
+    public let focusedId: String?
+    public let browserUrl: String?
 }
 
 public struct DaemonPong: Sendable, Equatable {

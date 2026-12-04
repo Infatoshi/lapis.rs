@@ -1,6 +1,12 @@
+pub mod transcript;
+
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::path::PathBuf;
+pub use transcript::{
+    ParsedTranscript, TranscriptItem, TranscriptKind, normalize_effort, normalize_model_display,
+    parse_transcript_file,
+};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -22,9 +28,20 @@ pub fn default_socket_path() -> PathBuf {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct OfferInfo {
+    pub key: String,
+    pub text: String,
+    pub author: String,
+    pub seen: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
     pub title: String,
+    pub category: String,
+    pub harness: String,
     pub program: String,
     pub cwd: String,
     pub cols: u16,
@@ -33,6 +50,13 @@ pub struct SessionInfo {
     pub pid: u32,
     pub model: String,
     pub effort: String,
+    pub view_mode: String,
+    pub status: String,
+    pub needs_me: bool,
+    pub judge_reason: String,
+    pub conversation_path: String,
+    pub remote_host: String,
+    pub offer: Option<OfferInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,15 +88,32 @@ pub enum DaemonRequest {
     List,
     Spawn {
         title: Option<String>,
+        category: Option<String>,
+        harness: Option<String>,
         program: Option<String>,
         args: Option<Vec<String>>,
         cwd: Option<String>,
         cols: Option<u16>,
         rows: Option<u16>,
+        model: Option<String>,
+        effort: Option<String>,
+        conversation_path: Option<String>,
+        remote_host: Option<String>,
     },
     Send {
         id: String,
         text: String,
+    },
+    DraftPrompt {
+        id: String,
+        text: String,
+    },
+    SendPrompt {
+        id: String,
+        text: String,
+    },
+    FocusAgent {
+        id: String,
     },
     Capture {
         id: String,
@@ -81,6 +122,32 @@ pub enum DaemonRequest {
         id: String,
         #[serde(default)]
         since_revision: Option<u64>,
+    },
+    Transcript {
+        id: String,
+        #[serde(default)]
+        max_items: Option<usize>,
+    },
+    SetViewMode {
+        id: String,
+        mode: String,
+    },
+    SetModel {
+        id: String,
+        model: String,
+        effort: String,
+    },
+    MarkOfferSeen {
+        id: String,
+        key: String,
+    },
+    UseOffer {
+        id: String,
+        key: String,
+        send: bool,
+    },
+    BrowserOpen {
+        url: String,
     },
     Resize {
         id: String,
@@ -103,6 +170,8 @@ pub enum DaemonResponse {
     },
     Sessions {
         sessions: Vec<SessionInfo>,
+        focused_id: Option<String>,
+        browser_url: Option<String>,
     },
     Spawned {
         session: SessionInfo,
@@ -118,6 +187,17 @@ pub enum DaemonResponse {
         unchanged: bool,
         alive: bool,
         frame: Option<RenderFrameDto>,
+    },
+    Transcript {
+        id: String,
+        model: String,
+        effort: String,
+        items: Vec<TranscriptItem>,
+    },
+    PromptAck {
+        id: String,
+        sha256: String,
+        sent: bool,
     },
     Ok {
         message: String,
@@ -135,17 +215,30 @@ mod tests {
     fn round_trips_protocol_json() {
         let req = DaemonRequest::Spawn {
             title: Some("shell".into()),
+            category: Some("apps".into()),
+            harness: Some("agy".into()),
             program: Some("/bin/zsh".into()),
             args: Some(vec!["-l".into()]),
             cwd: Some("/tmp".into()),
             cols: Some(100),
             rows: Some(30),
+            model: Some("gemini-4-neon-high".into()),
+            effort: Some("high".into()),
+            conversation_path: None,
+            remote_host: None,
         };
         let encoded = serde_json::to_string(&req).expect("encode");
         let decoded: DaemonRequest = serde_json::from_str(&encoded).expect("decode");
         match decoded {
-            DaemonRequest::Spawn { title, cols, rows, .. } => {
+            DaemonRequest::Spawn {
+                title,
+                harness,
+                cols,
+                rows,
+                ..
+            } => {
                 assert_eq!(title.as_deref(), Some("shell"));
+                assert_eq!(harness.as_deref(), Some("agy"));
                 assert_eq!((cols, rows), (Some(100), Some(30)));
             }
             other => panic!("unexpected variant: {other:?}"),

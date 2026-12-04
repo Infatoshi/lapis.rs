@@ -10,12 +10,17 @@ public final class WorkspaceStore {
             if selectedSessionId != oldValue {
                 frameRevision = nil
                 renderFrame = nil
+                transcriptItems = []
+                if let id = selectedSessionId {
+                    try? client.focusAgent(id: id)
+                }
                 captureSelected()
             }
         }
     }
     public var renderFrame: RenderFrame?
-    public var screenText: String = ""
+    public var transcriptItems: [TranscriptItem] = []
+    public var browserURL: String?
     public var daemonPid: UInt32 = 0
     public var lastError: String?
 
@@ -31,15 +36,30 @@ public final class WorkspaceStore {
         sessions.first { $0.id == selectedSessionId }
     }
 
+    public var categories: [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for s in sessions {
+            if seen.insert(s.category).inserted {
+                ordered.append(s.category)
+            }
+        }
+        return ordered
+    }
+
+    public func sessions(in category: String) -> [SessionInfo] {
+        sessions.filter { $0.category == category }
+    }
+
     #if os(macOS)
-    public func bootstrap(daemonBinary: String) {
+    public func bootstrap(daemonBinary: String, gatewayAddr: String? = "127.0.0.1:7350") {
         do {
-            try client.ensureDaemonRunning(daemonBinary: daemonBinary)
+            try client.ensureDaemonRunning(daemonBinary: daemonBinary, gatewayAddr: gatewayAddr)
             let pong = try client.ping()
             daemonPid = pong.pid
             try refresh()
             if sessions.isEmpty {
-                let created = try client.spawn(title: "shell")
+                let created = try client.spawn(title: "shell", category: "general", harness: "shell")
                 sessions = [created]
                 selectedSessionId = created.id
             } else if selectedSessionId == nil {
@@ -54,16 +74,40 @@ public final class WorkspaceStore {
     #endif
 
     public func refresh() throws {
-        sessions = try client.listSessions()
+        let snap = try client.listSnapshot()
+        sessions = snap.sessions
+        if let url = snap.browserUrl, !url.isEmpty {
+            browserURL = url
+        }
         if let sel = selectedSessionId, !sessions.contains(where: { $0.id == sel }) {
             selectedSessionId = sessions.first?.id
         }
         lastError = nil
     }
 
-    public func spawnShell(title: String = "shell") {
+    public func spawnAgent(
+        title: String,
+        category: String = "general",
+        harness: String = "shell",
+        program: String? = nil,
+        args: [String]? = nil,
+        cwd: String? = nil,
+        model: String? = nil,
+        effort: String? = nil,
+        remoteHost: String? = nil
+    ) {
         do {
-            let session = try client.spawn(title: title)
+            let session = try client.spawn(
+                title: title,
+                category: category,
+                harness: harness,
+                program: program,
+                args: args,
+                cwd: cwd,
+                model: model,
+                effort: effort,
+                remoteHost: remoteHost
+            )
             sessions.append(session)
             selectedSessionId = session.id
             lastError = nil
@@ -83,8 +127,45 @@ public final class WorkspaceStore {
         }
     }
 
-    public func sendCommand(_ text: String) {
-        sendRaw(text + "\r")
+    public func sendPrompt(_ text: String) {
+        guard let id = selectedSessionId, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        do {
+            _ = try client.sendPrompt(id: id, text: text)
+            captureSelected()
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func toggleViewMode() {
+        guard let session = selectedSession else { return }
+        let next = session.viewMode == "thread" ? "terminal" : "thread"
+        do {
+            try client.setViewMode(id: session.id, mode: next)
+            try refresh()
+            captureSelected()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func selectModel(_ model: String, effort: String) {
+        guard let id = selectedSessionId else { return }
+        do {
+            try client.setModel(id: id, model: model, effort: effort)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func openBrowser(_ url: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        browserURL = trimmed.isEmpty ? nil : trimmed
+        try? client.browserOpen(url: trimmed)
     }
 
     public func resizeSelected(cols: UInt16, rows: UInt16) {
@@ -114,13 +195,17 @@ public final class WorkspaceStore {
     }
 
     public func captureSelected() {
-        guard let id = selectedSessionId else {
+        guard let session = selectedSession else {
             renderFrame = nil
-            screenText = ""
+            transcriptItems = []
             return
         }
         do {
-            let rendered = try client.render(id: id, sinceRevision: frameRevision)
+            if session.viewMode == "thread" && !session.conversationPath.isEmpty {
+                let t = try client.transcript(id: session.id, maxItems: 200)
+                transcriptItems = t.items
+            }
+            let rendered = try client.render(id: session.id, sinceRevision: frameRevision)
             frameRevision = rendered.revision
             if !rendered.unchanged, let frame = rendered.frame {
                 renderFrame = frame
