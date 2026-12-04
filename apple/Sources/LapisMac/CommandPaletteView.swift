@@ -2,54 +2,156 @@ import LapisKit
 import SwiftUI
 
 enum PaletteAction: String, CaseIterable, Identifiable {
-    case newAgent, toggleViewMode, toggleBrowser, toggleSidebar, syncMirror, nextAttention
+    case newAgent
+    case newTerminal
+    case newCategory
+    case resumeConversation
+    case searchAgents
+    case toggleViewMode
+    case toggleSidebar
+    case togglePreviews
+    case toggleSideTerminal
+    case pickTerminalMachine
+    case splitRight
+    case splitDown
+    case zoomTile
+    case findInTerminal
+    case reopenClosed
+    case openSettings
+    case openTools
+    case openUsage
+    case openAttention
+    case toggleBrowser
+    case nextAttention
+    case syncMirror
+    case textBigger
+    case textSmaller
+    case textReset
+
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .newAgent: return "New Agent"
+        case .newTerminal: return "New Terminal"
+        case .newCategory: return "New Category"
+        case .resumeConversation: return "Resume Conversation"
+        case .searchAgents: return "Search Agents & Transcripts"
         case .toggleViewMode: return "Toggle Thread / Terminal"
-        case .toggleBrowser: return "Toggle Browser Pane"
         case .toggleSidebar: return "Toggle Sidebar"
-        case .syncMirror: return "Sync Live Lapis Workspace"
+        case .togglePreviews: return "Toggle Bottom Previews"
+        case .toggleSideTerminal: return "Toggle Side Terminal"
+        case .pickTerminalMachine: return "Pick Side Terminal Machine"
+        case .splitRight: return "Split Right"
+        case .splitDown: return "Split Down"
+        case .zoomTile: return "Zoom Terminal Tile"
+        case .findInTerminal: return "Find in Terminal"
+        case .reopenClosed: return "Reopen Closed Session"
+        case .openSettings: return "Settings"
+        case .openTools: return "Tools Status"
+        case .openUsage: return "Usage Summary"
+        case .openAttention: return "Attention Requests"
+        case .toggleBrowser: return "Toggle Browser Pane"
         case .nextAttention: return "Jump to Next Attention"
+        case .syncMirror: return "Sync Live Lapis Workspace"
+        case .textBigger: return "Text Size Bigger"
+        case .textSmaller: return "Text Size Smaller"
+        case .textReset: return "Reset Text Size"
         }
     }
 
     var shortcut: String? {
         switch self {
-        case .newAgent: return "⌘N"
+        case .newAgent: return "⌘T"
+        case .newTerminal: return "⌘⇧N"
+        case .newCategory: return "⌘N"
+        case .resumeConversation: return "⌘O"
+        case .searchAgents: return "⌘K"
         case .toggleViewMode: return "Esc"
-        case .toggleBrowser: return "⌘⇧B"
         case .toggleSidebar: return "⌘B"
-        case .syncMirror: return nil
-        case .nextAttention: return "Tab"
+        case .togglePreviews: return nil
+        case .toggleSideTerminal: return "⌘`"
+        case .pickTerminalMachine: return "⌘~"
+        case .splitRight: return "⌘D"
+        case .splitDown: return "⌘⇧D"
+        case .zoomTile: return "⌘⇧↩"
+        case .findInTerminal: return "⌘F"
+        case .reopenClosed: return "⌘⇧T"
+        case .openSettings: return "⌘,"
+        case .openTools: return nil
+        case .openUsage: return nil
+        case .openAttention: return nil
+        case .toggleBrowser: return "⌘⇧B"
+        case .nextAttention: return "⌘J"
+        case .syncMirror: return "⌘⇧R"
+        case .textBigger: return "⌘="
+        case .textSmaller: return "⌘-"
+        case .textReset: return "⌘0"
         }
     }
 
     var symbolName: String {
         switch self {
         case .newAgent: return "plus.circle"
+        case .newTerminal: return "terminal"
+        case .newCategory: return "folder.badge.plus"
+        case .resumeConversation: return "clock.arrow.circlepath"
+        case .searchAgents: return "magnifyingglass"
         case .toggleViewMode: return "arrow.left.arrow.right"
-        case .toggleBrowser: return "globe"
         case .toggleSidebar: return "sidebar.left"
+        case .togglePreviews: return "rectangle.grid.3x2"
+        case .toggleSideTerminal: return "rectangle.righthalf.inset.filled"
+        case .pickTerminalMachine: return "server.rack"
+        case .splitRight: return "rectangle.split.2x1"
+        case .splitDown: return "rectangle.split.1x2"
+        case .zoomTile: return "arrow.up.left.and.arrow.down.right"
+        case .findInTerminal: return "doc.text.magnifyingglass"
+        case .reopenClosed: return "arrow.uturn.backward.circle"
+        case .openSettings: return "gearshape"
+        case .openTools: return "wrench.and.screwdriver"
+        case .openUsage: return "chart.bar"
+        case .openAttention: return "bell.badge"
+        case .toggleBrowser: return "globe"
+        case .nextAttention: return "arrow.forward.circle"
         case .syncMirror: return "arrow.triangle.2.circlepath"
-        case .nextAttention: return "bell.badge"
+        case .textBigger: return "textformat.size.larger"
+        case .textSmaller: return "textformat.size.smaller"
+        case .textReset: return "textformat.size"
         }
     }
 
     var searchKeywords: String {
         switch self {
-        case .newAgent: return "spawn create launch agent session"
-        case .toggleViewMode: return "thread terminal switch mode"
+        case .newAgent: return "spawn create launch wizard agent session"
+        case .newTerminal: return "zsh shell terminal tab new"
+        case .newCategory: return "category folder group create"
+        case .resumeConversation: return "resume history claude codex conversation"
+        case .searchAgents: return "search find transcript folder agents"
+        case .toggleViewMode: return "thread terminal switch reading view mode"
+        case .toggleSidebar: return "sidebar panel rail toggle hide show"
+        case .togglePreviews: return "previews bottom tiles strip"
+        case .toggleSideTerminal: return "side terminal quick drawer right"
+        case .pickTerminalMachine: return "ssh host machine remote side terminal"
+        case .splitRight: return "split pane right horizontal tile"
+        case .splitDown: return "split pane down vertical tile"
+        case .zoomTile: return "zoom maximize focus tile pane"
+        case .findInTerminal: return "find search terminal buffer"
+        case .reopenClosed: return "reopen undo restore closed session"
+        case .openSettings: return "settings preferences themes fonts config"
+        case .openTools: return "tools cli probe version status"
+        case .openUsage: return "usage tokens billing daily sparkline"
+        case .openAttention: return "attention requests approvals waiting"
         case .toggleBrowser: return "web preview browser pane"
-        case .toggleSidebar: return "sidebar panel toggle hide show"
+        case .nextAttention: return "attention needs me jump next"
         case .syncMirror: return "sync mirror live lapis workspace refresh"
-        case .nextAttention: return "attention needs me jump next tab"
+        case .textBigger: return "font zoom larger bigger increase text size"
+        case .textSmaller: return "font zoom smaller decrease text size"
+        case .textReset: return "font zoom reset default text size"
         }
     }
 }
 
+/// Full `⌘⇧P` Commands & Session switcher palette using calm matte `LapisTheme` tokens.
 struct CommandPaletteView: View {
     let sessions: [SessionInfo]
     let onSelectSession: (String) -> Void
@@ -76,26 +178,26 @@ struct CommandPaletteView: View {
     private var filteredEntries: [PaletteEntry] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            let sessionEntries = sessions.map { PaletteEntry.session($0) }
             let actionEntries = PaletteAction.allCases.map { PaletteEntry.action($0) }
-            return sessionEntries + actionEntries
+            let sessionEntries = sessions.map { PaletteEntry.session($0) }
+            return actionEntries + sessionEntries
         }
 
         var scored: [(score: Int, priority: Int, entry: PaletteEntry)] = []
+        for action in PaletteAction.allCases {
+            let haystack = "\(action.title) \(action.shortcut ?? "") \(action.searchKeywords)"
+            if let s = Self.fuzzyScore(query: trimmed, target: haystack) {
+                let titleBonus = Self.fuzzyScore(query: trimmed, target: action.title) != nil ? 45 : 0
+                scored.append((s + titleBonus, 2, .action(action)))
+            }
+        }
+
         for session in sessions {
-            let haystack = "\(session.title) \(session.category) \(session.harness) \(session.model) \(session.effort) \(session.remoteHost)"
+            let haystack = "\(session.title) \(session.category) \(session.harness) \(session.model) \(session.effort) \(session.remoteHost) \(session.cwd)"
             if let s = Self.fuzzyScore(query: trimmed, target: haystack) {
                 let titleBonus = Self.fuzzyScore(query: trimmed, target: session.title) != nil ? 40 : 0
                 let attnBonus = session.needsMe ? 15 : 0
                 scored.append((s + titleBonus + attnBonus, 1, .session(session)))
-            }
-        }
-
-        for action in PaletteAction.allCases {
-            let haystack = "\(action.title) \(action.searchKeywords)"
-            if let s = Self.fuzzyScore(query: trimmed, target: haystack) {
-                let titleBonus = Self.fuzzyScore(query: trimmed, target: action.title) != nil ? 40 : 0
-                scored.append((s + titleBonus, 0, .action(action)))
             }
         }
 
@@ -108,7 +210,7 @@ struct CommandPaletteView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55)
+            Color.black.opacity(0.45)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -117,20 +219,24 @@ struct CommandPaletteView: View {
 
             VStack(spacing: 0) {
                 searchHeader
-                Divider().overlay(LapisTheme.hairline)
+                Rectangle()
+                    .fill(LapisTheme.hairline)
+                    .frame(height: 1)
                 resultsList
-                Divider().overlay(LapisTheme.hairline)
+                Rectangle()
+                    .fill(LapisTheme.hairline)
+                    .frame(height: 1)
                 footerBar
             }
-            .frame(width: 560)
-            .frame(maxHeight: 440)
-            .background(LapisTheme.cardElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(width: 580)
+            .frame(maxHeight: 460)
+            .background(LapisTheme.sidebarBg)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(LapisTheme.hairlineBright, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(LapisTheme.hairline, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.55), radius: 28, x: 0, y: 16)
+            .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
             .padding(.top, 72)
             .frame(maxHeight: .infinity, alignment: .top)
         }
@@ -158,12 +264,12 @@ struct CommandPaletteView: View {
     private var searchHeader: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(LapisTheme.textSecondary)
 
-            TextField("Jump to agent or run command…", text: $query)
+            TextField("Run command or jump to agent…", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14.5))
+                .font(.system(size: 14))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .focused($isSearchFocused)
                 .onSubmit {
@@ -187,7 +293,7 @@ struct CommandPaletteView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(LapisTheme.textTertiary)
                 }
                 .buttonStyle(.plain)
@@ -196,7 +302,7 @@ struct CommandPaletteView: View {
             keycapBadge("ESC")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
         .background(LapisTheme.cardBg)
     }
 
@@ -208,10 +314,10 @@ struct CommandPaletteView: View {
                     if entries.isEmpty {
                         HStack {
                             Spacer()
-                            Text("No matching agents or commands")
+                            Text("No matching commands or agents")
                                 .font(.system(size: 13))
                                 .foregroundStyle(LapisTheme.textTertiary)
-                                .padding(.vertical, 28)
+                                .padding(.vertical, 32)
                             Spacer()
                         }
                     } else {
@@ -229,6 +335,7 @@ struct CommandPaletteView: View {
                 }
                 .padding(6)
             }
+            .background(LapisTheme.stageBg)
             .onChange(of: selectedIndex) { _, _ in
                 let idx = clampedIndex(entries.count)
                 if idx >= 0 && idx < entries.count {
@@ -245,16 +352,33 @@ struct CommandPaletteView: View {
 
         HStack(spacing: 10) {
             switch entry {
+            case .action(let action):
+                Image(systemName: action.symbolName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? LapisTheme.accent : LapisTheme.textSecondary)
+                    .frame(width: 18)
+
+                Text(action.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(LapisTheme.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if let shortcut = action.shortcut {
+                    keycapBadge(shortcut)
+                }
+
             case .session(let session):
                 HarnessMark(
                     harness: session.harness,
                     size: 14,
-                    tint: session.needsMe ? LapisTheme.accentAmber : LapisTheme.textSecondary
+                    tint: session.needsMe ? LapisTheme.accentAmber : (isSelected ? LapisTheme.accent : LapisTheme.textSecondary)
                 )
                 .frame(width: 18)
 
                 Text(session.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .lineLimit(1)
 
@@ -277,9 +401,8 @@ struct CommandPaletteView: View {
                 Spacer(minLength: 8)
 
                 if !session.model.isEmpty {
-                    let subtitle = session.effort.isEmpty
-                        ? session.model
-                        : "\(session.model) · \(session.effort)"
+                    let display = LapisTheme.displayModelName(session.model)
+                    let subtitle = session.effort.isEmpty ? display : "\(display) · \(session.effort)"
                     Text(subtitle)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(LapisTheme.effortColor(session.effort))
@@ -291,33 +414,21 @@ struct CommandPaletteView: View {
                         .fill(LapisTheme.accentAmber)
                         .frame(width: 6, height: 6)
                 }
-
-            case .action(let action):
-                Image(systemName: action.symbolName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(LapisTheme.accentTeal)
-                    .frame(width: 18)
-
-                Text(action.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                if let shortcut = action.shortcut {
-                    keycapBadge(shortcut)
-                }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
         .padding(.vertical, 7)
         .background(rowBg)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(isSelected ? LapisTheme.hairlineBright : .clear, lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(alignment: .leading) {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(LapisTheme.accent)
+                    .frame(width: 2, height: 18)
+                    .padding(.leading, 2)
+            }
+        }
         .contentShape(Rectangle())
     }
 
@@ -340,7 +451,7 @@ struct CommandPaletteView: View {
     private func keycapBadge(_ label: String) -> some View {
         Text(label)
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(LapisTheme.textTertiary)
+            .foregroundStyle(LapisTheme.textSecondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(LapisTheme.cardBg)

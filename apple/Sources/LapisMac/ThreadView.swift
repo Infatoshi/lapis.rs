@@ -5,119 +5,204 @@ import SwiftUI
 struct ThreadView: View {
     let session: SessionInfo
     let items: [TranscriptItem]
-    let onSendPrompt: (String) -> Void
+    let runningTasks: [RunningTaskInfo]
+    let terminalError: String
+    let liveThought: String
+    let workStartedAtMs: UInt64
+    let activeStepCount: UInt32
+    let queuedPrompts: [String]
+    let promptHistory: [String]
+    let slashCommands: [SlashCommandInfo]
+    let harnessCatalog: [HarnessCatalogEntry]
+    let onSendPrompt: (String, Bool) -> Void
     let onAcceptOffer: (Bool) -> Void
     let onJumpNextAttention: () -> Void
     let onToggleView: () -> Void
     let onSelectModel: (String, String) -> Void
+    let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
+    let onDismissError: () -> Void
 
-    @State private var expandedThinking: Set<String> = []
-    @State private var expandedTools: Set<String> = []
-    @State private var lightboxMedia: LightboxTarget?
+    @State private var expandedWorkBlocks: Set<String> = []
+    @State private var expandedSteps: Set<String> = []
+    @State private var expandedPeerTurns: Set<String> = []
+    @State private var isLiveWorkExpanded: Bool = false
+    @State private var isRunningTasksExpanded: Bool = false
+    @State private var expandedTaskIds: Set<String> = []
     @State private var isNearBottom: Bool = true
     @State private var viewportHeight: CGFloat = 0
     @State private var bottomAnchorMaxY: CGFloat = 0
     @State private var composerHeight: CGFloat = 96
 
-    private var entries: [ThreadEntry] {
-        buildThreadEntries(items)
+    private var themeStore: LapisThemeStore {
+        LapisThemeStore.shared
     }
 
-    private var lastItemSignature: String {
-        guard let last = items.last else { return "" }
-        return "\(last.id):\(last.text.count)"
+    private var isWorking: Bool {
+        switch session.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "working", "running", "busy", "thinking", "streaming":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var parsedTranscript: ParsedThreadTranscript {
+        buildThreadRows(items: items, isSessionWorking: isWorking)
+    }
+
+    private var showLiveStrip: Bool {
+        isWorking
+            || !parsedTranscript.trailingActiveSteps.isEmpty
+            || !liveThought.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !runningTasks.isEmpty
+    }
+
+    private var lastScrollSignature: String {
+        let lastItemSig = items.last.map { "\($0.id):\($0.text.count):\($0.status)" } ?? ""
+        return "\(lastItemSig)|\(liveThought.count)|\(activeStepCount)|\(runningTasks.count)|\(queuedPrompts.count)|\(terminalError.count)"
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ZStack(alignment: .bottom) {
-                LapisTheme.stageBg
-                    .ignoresSafeArea()
+        GeometryReader { containerGeo in
+            let colWidth = computeColumnWidth(
+                availableWidth: containerGeo.size.width,
+                widthPercent: themeStore.readingWidthPercent
+            )
+            let transcript = parsedTranscript
 
-                ScrollView {
-                    VStack(spacing: 0) {
-                        if items.isEmpty {
-                            emptyState
-                                .frame(maxWidth: 860)
+            ScrollViewReader { proxy in
+                ZStack(alignment: .bottom) {
+                    LapisTheme.stageBg
+                        .ignoresSafeArea()
+
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if items.isEmpty && !showLiveStrip && queuedPrompts.isEmpty && terminalError.isEmpty {
+                                emptyState
+                                    .frame(width: colWidth)
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                LazyVStack(alignment: .leading, spacing: 14) {
+                                    ForEach(transcript.rows) { row in
+                                        rowView(row, colWidth: colWidth)
+                                            .id(row.id)
+                                    }
+
+                                    if showLiveStrip {
+                                        LiveWorkingSection(
+                                            isWorking: isWorking,
+                                            workStartedAtMs: workStartedAtMs > 0 ? workStartedAtMs : session.turnStartedAtMs,
+                                            activeStepCount: activeStepCount,
+                                            liveThought: liveThought,
+                                            trailingSteps: transcript.trailingActiveSteps,
+                                            runningTasks: runningTasks,
+                                            isWorkExpanded: $isLiveWorkExpanded,
+                                            isTasksExpanded: $isRunningTasksExpanded,
+                                            expandedSteps: $expandedSteps,
+                                            expandedTaskIds: $expandedTaskIds
+                                        )
+                                        .id("live-working-section")
+                                    }
+
+                                    ForEach(Array(queuedPrompts.enumerated()), id: \.offset) { _, queuedText in
+                                        QueuedPromptRow(
+                                            text: queuedText,
+                                            maxBubbleWidth: colWidth * 0.8,
+                                            onSendNow: {
+                                                isNearBottom = true
+                                                onSendPrompt(queuedText, true)
+                                            }
+                                        )
+                                    }
+
+                                    if !terminalError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        FaultCalloutBar(
+                                            title: nil,
+                                            message: terminalError,
+                                            onDismiss: onDismissError
+                                        )
+                                    }
+                                }
+                                .padding(.top, 20)
+                                .frame(width: colWidth, alignment: .leading)
                                 .frame(maxWidth: .infinity)
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(entries) { entry in
-                                    entryView(entry)
-                                        .id(entry.id)
-                                }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.top, 20)
-                            .frame(maxWidth: 860, alignment: .leading)
-                            .frame(maxWidth: .infinity)
-                        }
 
-                        Color.clear
-                            .frame(height: 1)
-                            .padding(.top, max(composerHeight + 68, 168))
-                            .id(ThreadAnchor.bottom)
-                            .background(
-                                GeometryReader { geo in
-                                    Color.clear.preference(
-                                        key: BottomAnchorMaxYKey.self,
-                                        value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
-                                    )
-                                }
+                            Color.clear
+                                .frame(height: 1)
+                                .padding(.top, max(composerHeight + 48, 140))
+                                .id(ThreadAnchor.bottom)
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear.preference(
+                                            key: BottomAnchorMaxYKey.self,
+                                            value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
+                                        )
+                                    }
+                                )
+                        }
+                    }
+                    .coordinateSpace(.named(ThreadSpace.scroll))
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: ViewportHeightKey.self,
+                                value: geo.size.height
                             )
+                        }
+                    )
+                    .onPreferenceChange(ViewportHeightKey.self) { value in
+                        viewportHeight = value
+                        updateNearBottom()
                     }
-                }
-                .coordinateSpace(.named(ThreadSpace.scroll))
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: ViewportHeightKey.self,
-                            value: geo.size.height
-                        )
+                    .onPreferenceChange(BottomAnchorMaxYKey.self) { value in
+                        bottomAnchorMaxY = value
+                        updateNearBottom()
                     }
-                )
-                .onPreferenceChange(ViewportHeightKey.self) { value in
-                    viewportHeight = value
-                    updateNearBottom()
-                }
-                .onPreferenceChange(BottomAnchorMaxYKey.self) { value in
-                    bottomAnchorMaxY = value
-                    updateNearBottom()
-                }
-                .onAppear {
-                    isNearBottom = true
-                    scrollToBottom(proxy: proxy, animated: false)
-                }
-                .onChange(of: session.id) { _, _ in
-                    isNearBottom = true
-                    expandedThinking.removeAll()
-                    expandedTools.removeAll()
-                    scrollToBottom(proxy: proxy, animated: false)
-                }
-                .onChange(of: items.count) { _, _ in
-                    if isNearBottom {
-                        scrollToBottom(proxy: proxy, animated: true)
-                    }
-                }
-                .onChange(of: lastItemSignature) { _, _ in
-                    if isNearBottom {
+                    .onAppear {
+                        isNearBottom = true
                         scrollToBottom(proxy: proxy, animated: false)
                     }
-                }
+                    .onChange(of: session.id) { _, _ in
+                        isNearBottom = true
+                        expandedWorkBlocks.removeAll()
+                        expandedSteps.removeAll()
+                        expandedPeerTurns.removeAll()
+                        expandedTaskIds.removeAll()
+                        isLiveWorkExpanded = false
+                        isRunningTasksExpanded = false
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                    .onChange(of: items.count) { _, _ in
+                        if isNearBottom {
+                            scrollToBottom(proxy: proxy, animated: true)
+                        }
+                    }
+                    .onChange(of: lastScrollSignature) { _, _ in
+                        if isNearBottom {
+                            scrollToBottom(proxy: proxy, animated: false)
+                        }
+                    }
 
-                bottomDock(proxy: proxy)
+                    bottomDock(proxy: proxy, colWidth: colWidth)
+                }
             }
         }
-        .sheet(item: $lightboxMedia) { target in
-            MediaLightboxSheet(path: target.path, caption: target.caption)
-        }
+    }
+
+    private func computeColumnWidth(availableWidth: CGFloat, widthPercent: CGFloat) -> CGFloat {
+        let horizontalMargin: CGFloat = 48
+        let maxFitting = max(280, availableWidth - horizontalMargin)
+        let pct = max(40, min(100, widthPercent)) / 100.0
+        let desired = min(980, max(480, availableWidth * pct))
+        return min(maxFitting, desired)
     }
 
     // MARK: - Bottom Dock & Floating Latest Pill
 
     @ViewBuilder
-    private func bottomDock(proxy: ScrollViewProxy) -> some View {
+    private func bottomDock(proxy: ScrollViewProxy, colWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
                 LinearGradient(
@@ -126,32 +211,28 @@ struct ThreadView: View {
                     endPoint: .bottom
                 )
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
+                .frame(height: 28)
                 .allowsHitTesting(false)
 
-                if !isNearBottom && !items.isEmpty {
+                if !isNearBottom && (!items.isEmpty || showLiveStrip) {
                     Button {
                         isNearBottom = true
                         scrollToBottom(proxy: proxy, animated: true)
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("Latest")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(ThreadPalette.promptBg.opacity(0.96))
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(ThreadPalette.promptBorder, lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(0.45), radius: 10, y: 4)
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(LapisTheme.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .background(LapisTheme.cardBg.opacity(0.96))
+                            .clipShape(Circle())
+                            .overlay(
+                                Circle()
+                                    .stroke(LapisTheme.hairline, lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(LapisTheme.isLight ? 0.12 : 0.35), radius: 8, y: 3)
                     }
                     .buttonStyle(.plain)
+                    .help("Scroll to latest")
                     .padding(.bottom, 8)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -159,18 +240,22 @@ struct ThreadView: View {
 
             ComposerView(
                 session: session,
-                onSendPrompt: { prompt in
+                promptHistory: promptHistory,
+                slashCommands: slashCommands,
+                harnessCatalog: harnessCatalog,
+                onSendPrompt: { prompt, sendNow in
                     isNearBottom = true
-                    onSendPrompt(prompt)
+                    onSendPrompt(prompt, sendNow)
                     scrollToBottom(proxy: proxy, animated: true)
                 },
                 onAcceptOffer: onAcceptOffer,
                 onJumpNextAttention: onJumpNextAttention,
                 onToggleView: onToggleView,
                 onSelectModel: onSelectModel,
+                onSwitchHarness: onSwitchHarness,
                 onStop: onStop
             )
-            .frame(maxWidth: 860)
+            .frame(width: colWidth)
             .background(
                 GeometryReader { geo in
                     Color.clear.preference(key: ComposerHeightKey.self, value: geo.size.height)
@@ -181,12 +266,11 @@ struct ThreadView: View {
                     composerHeight = height
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity)
             .background(LapisTheme.stageBg)
         }
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: isNearBottom)
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isNearBottom)
     }
 
     private func updateNearBottom() {
@@ -211,11 +295,11 @@ struct ThreadView: View {
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            HarnessMark(harness: session.harness, size: 28, tint: LapisTheme.textTertiary)
+            HarnessMark(harness: session.harness, size: 26, tint: LapisTheme.textTertiary)
 
             VStack(spacing: 4) {
                 Text(session.title.isEmpty ? "Ready" : session.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(LapisTheme.readingFont(size: 15, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
 
                 if !session.model.isEmpty {
@@ -227,531 +311,1199 @@ struct ThreadView: View {
                 }
             }
 
-            Text("No transcript turns yet. Send a message below or switch to Terminal.")
-                .font(.system(size: 13))
+            Text("Send a message below or switch to Terminal.")
+                .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
                 .foregroundStyle(LapisTheme.textSecondary)
                 .multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 72)
+        .padding(.top, 80)
     }
 
-    // MARK: - Entry Rendering
+    // MARK: - Row Rendering
 
     @ViewBuilder
-    private func entryView(_ entry: ThreadEntry) -> some View {
-        switch entry {
-        case .item(let item):
-            singleItemView(item)
-
-        case .toolGroup(let tools):
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(tools) { toolItem in
-                    ToolStepPill(
-                        item: toolItem,
-                        isExpanded: expandedTools.contains(toolItem.id),
-                        onToggle: {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                if expandedTools.contains(toolItem.id) {
-                                    expandedTools.remove(toolItem.id)
-                                } else {
-                                    expandedTools.insert(toolItem.id)
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private func singleItemView(_ item: TranscriptItem) -> some View {
-        switch item.kind {
-        case .prompt:
-            HStack {
-                Spacer(minLength: 64)
-                Text(item.text)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(ThreadPalette.promptBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(ThreadPalette.promptBorder, lineWidth: 1)
-                    )
-                    .frame(maxWidth: 640, alignment: .trailing)
-            }
-
-        case .reply:
-            MarkdownContentView(text: item.text)
-
-        case .thinking:
-            ThoughtCard(
-                item: item,
-                isExpanded: expandedThinking.contains(item.id),
-                onToggle: {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        if expandedThinking.contains(item.id) {
-                            expandedThinking.remove(item.id)
-                        } else {
-                            expandedThinking.insert(item.id)
-                        }
-                    }
-                }
+    private func rowView(_ row: ThreadRow, colWidth: CGFloat) -> some View {
+        switch row {
+        case .prompt(let item):
+            UserPromptBubble(
+                text: item.text,
+                steered: item.steered,
+                maxWidth: colWidth * 0.8
             )
 
-        case .tool:
-            ToolStepPill(
-                item: item,
-                isExpanded: expandedTools.contains(item.id),
+        case .workBlock(let group):
+            WorkBlockFoldView(
+                group: group,
+                isExpanded: expandedWorkBlocks.contains(group.id),
+                expandedSteps: $expandedSteps,
                 onToggle: {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        if expandedTools.contains(item.id) {
-                            expandedTools.remove(item.id)
+                        if expandedWorkBlocks.contains(group.id) {
+                            expandedWorkBlocks.remove(group.id)
                         } else {
-                            expandedTools.insert(item.id)
+                            expandedWorkBlocks.insert(group.id)
                         }
                     }
                 }
             )
 
-        case .media:
+        case .reply(let item):
+            MarkdownContentView(text: item.text)
+
+        case .media(let item):
             if let path = item.mediaPath, !path.isEmpty {
-                MediaAttachmentCard(
-                    path: path,
-                    caption: item.text,
-                    onOpenLightbox: {
-                        lightboxMedia = LightboxTarget(path: path, caption: item.text)
-                    }
-                )
+                MediaPlaybackView(path: path, caption: item.text)
             } else {
                 Text(item.text)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(LapisTheme.codeFont(size: 12.5, weight: .regular))
                     .foregroundStyle(LapisTheme.textSecondary)
             }
 
-        case .error:
-            ErrorBannerCard(title: item.title, message: item.text)
-        }
-    }
-}
+        case .error(let item):
+            FaultCalloutBar(
+                title: item.title.isEmpty ? nil : item.title,
+                message: item.text,
+                onDismiss: nil
+            )
 
-// MARK: - Subviews
-
-private struct ThoughtCard: View {
-    let item: TranscriptItem
-    let isExpanded: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button(action: onToggle) {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .foregroundStyle(LapisTheme.textTertiary)
-
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(LapisTheme.textSecondary)
-
-                    Text("Thought · \(item.text.count.formatted()) chars")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(ThreadPalette.cardBg)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(ThreadPalette.cardBorder, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                Text(item.text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .italic()
-                    .foregroundStyle(LapisTheme.textSecondary)
-                    .lineSpacing(3.5)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ThreadPalette.cardBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(ThreadPalette.cardBorder, lineWidth: 1)
-                    )
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-}
-
-private struct ToolStepPill: View {
-    let item: TranscriptItem
-    let isExpanded: Bool
-    let onToggle: () -> Void
-
-    private var toolName: String {
-        let trimmed = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Tool" : trimmed
-    }
-
-    private var conciseSummary: String {
-        item.text
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var shouldShowSummary: Bool {
-        !conciseSummary.isEmpty
-            && conciseSummary.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                != toolName.lowercased()
-    }
-
-    private var canExpand: Bool {
-        item.text.contains("\n") || item.text.count > 96
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if canExpand {
-                    onToggle()
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(LapisTheme.textTertiary)
-
-                    Text(toolName)
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.88))
-
-                    if shouldShowSummary {
-                        Text(conciseSummary)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(LapisTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    if canExpand {
-                        Spacer(minLength: 6)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .foregroundStyle(LapisTheme.textTertiary)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                Rectangle()
-                    .fill(ThreadPalette.cardBorder)
-                    .frame(height: 1)
-
-                ScrollView(.horizontal, showsIndicators: true) {
-                    Text(item.text)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .background(ThreadPalette.cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(ThreadPalette.cardBorder, lineWidth: 1)
-        )
-    }
-}
-
-private struct MediaAttachmentCard: View {
-    let path: String
-    let caption: String
-    let onOpenLightbox: () -> Void
-
-    @State private var loadedImage: NSImage?
-    @State private var isHovered = false
-
-    private var filename: String {
-        URL(fileURLWithPath: path).lastPathComponent
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let image = loadedImage {
-                Button(action: onOpenLightbox) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 640, maxHeight: 340, alignment: .leading)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(
-                                        isHovered ? LapisTheme.hairlineBright : ThreadPalette.cardBorder,
-                                        lineWidth: 1
-                                    )
-                            )
-
-                        if isHovered {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(filename)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(LapisTheme.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.72))
-                            .clipShape(Capsule())
-                            .padding(8)
-                            .transition(.opacity)
+        case .peerTurn(let peer):
+            PeerTurnFoldView(
+                group: peer,
+                colWidth: colWidth,
+                isExpanded: expandedPeerTurns.contains(peer.id),
+                expandedWorkBlocks: $expandedWorkBlocks,
+                expandedSteps: $expandedSteps,
+                onToggle: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        if expandedPeerTurns.contains(peer.id) {
+                            expandedPeerTurns.remove(peer.id)
+                        } else {
+                            expandedPeerTurns.insert(peer.id)
                         }
                     }
                 }
-                .buttonStyle(.plain)
+            )
+        }
+    }
+}
+
+// MARK: - User Prompt Bubble
+
+private struct UserPromptBubble: View {
+    let text: String
+    let steered: Bool
+    let maxWidth: CGFloat
+
+    @State private var isHovered = false
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    private var fontSize: CGFloat {
+        LapisThemeStore.shared.readingSize
+    }
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 32)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                ZStack(alignment: .topTrailing) {
+                    Text(text)
+                        .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
+                        .foregroundStyle(LapisTheme.textPrimary)
+                        .lineSpacing(4.5)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(LapisTheme.cardBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 15))
+                        .frame(maxWidth: maxWidth, alignment: .trailing)
+
+                    if isHovered || copied {
+                        Button {
+                            copyText()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                if copied {
+                                    Text("Copied")
+                                        .font(.system(size: 10, weight: .medium))
+                                }
+                            }
+                            .foregroundStyle(copied ? LapisTheme.added : LapisTheme.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(LapisTheme.stageBg.opacity(0.9))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(LapisTheme.hairline, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: -6, y: 6)
+                        .transition(.opacity)
+                    }
+                }
                 .onHover { hovering in
                     withAnimation(.easeInOut(duration: 0.14)) {
                         isHovered = hovering
                     }
                 }
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "photo")
-                        .font(.system(size: 12))
+
+                if steered {
+                    Text("Steered")
+                        .font(LapisTheme.readingFont(size: 11, weight: .regular))
                         .foregroundStyle(LapisTheme.textTertiary)
-                    Text(caption.isEmpty ? filename : caption)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                        .lineLimit(1)
-                    if FileManager.default.fileExists(atPath: path) {
-                        Button("Reveal") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .buttonStyle(.plain)
-                        .foregroundStyle(LapisTheme.accentTeal)
-                    }
+                        .padding(.trailing, 6)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(ThreadPalette.cardBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(ThreadPalette.cardBorder, lineWidth: 1)
-                )
             }
         }
-        .task(id: path) {
-            loadedImage = NSImage(contentsOfFile: path)
+    }
+
+    private func copyText() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+
+        resetTask?.cancel()
+        withAnimation(.easeOut(duration: 0.14)) {
+            copied = true
+        }
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                copied = false
+            }
         }
     }
 }
 
-private struct MediaLightboxSheet: View {
-    let path: String
-    let caption: String
+private struct QueuedPromptRow: View {
+    let text: String
+    let maxBubbleWidth: CGFloat
+    let onSendNow: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var image: NSImage?
-
-    private var fileURL: URL {
-        URL(fileURLWithPath: path)
+    private var fontSize: CGFloat {
+        LapisThemeStore.shared.readingSize
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "photo")
-                    .font(.system(size: 13))
-                    .foregroundStyle(LapisTheme.textSecondary)
+        HStack {
+            Spacer(minLength: 32)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(fileURL.lastPathComponent)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .lineLimit(1)
-                    if !caption.isEmpty && caption != fileURL.lastPathComponent {
-                        Text(caption)
-                            .font(.system(size: 11))
-                            .foregroundStyle(LapisTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer()
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(text)
+                    .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
+                    .foregroundStyle(LapisTheme.textPrimary)
+                    .lineSpacing(4.5)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(LapisTheme.cardBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 15))
+                    .opacity(0.6)
+                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
 
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                    onSendNow()
                 } label: {
-                    Label("Open in Finder", systemImage: "folder")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(ThreadPalette.promptBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(ThreadPalette.promptBorder, lineWidth: 1)
-                        )
+                    Text("Queued · Send now")
+                        .font(LapisTheme.readingFont(size: 11.5, weight: .medium))
+                        .foregroundStyle(LapisTheme.accent)
                 }
                 .buttonStyle(.plain)
-
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
+                .padding(.trailing, 6)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(ThreadPalette.cardBg)
-
-            Rectangle()
-                .fill(ThreadPalette.cardBorder)
-                .frame(height: 1)
-
-            ZStack {
-                ThreadPalette.lightboxBg
-
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(24)
-                } else {
-                    Text("Unable to load image at \(path)")
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 760, idealWidth: 960, minHeight: 540, idealHeight: 700)
-        .preferredColorScheme(.dark)
-        .task(id: path) {
-            image = NSImage(contentsOfFile: path)
         }
     }
 }
 
-private struct ErrorBannerCard: View {
-    let title: String
-    let message: String
+// MARK: - Peer Turn Folding
+
+private struct PeerTurnFoldView: View {
+    let group: PeerTurnGroup
+    let colWidth: CGFloat
+    let isExpanded: Bool
+    @Binding var expandedWorkBlocks: Set<String>
+    @Binding var expandedSteps: Set<String>
+    let onToggle: () -> Void
+
+    private var innerRows: [ThreadRow] {
+        buildThreadRows(items: group.items, isSessionWorking: false).rows
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Text("From \(group.from)")
+                        .font(LapisTheme.readingFont(size: 12.5, weight: .medium))
+                        .foregroundStyle(LapisTheme.textSecondary)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .foregroundStyle(LapisTheme.textTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                HStack(alignment: .top, spacing: 12) {
+                    Rectangle()
+                        .fill(LapisTheme.hairline)
+                        .frame(width: 1)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let prompt = group.prompt {
+                            Text(prompt.text)
+                                .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
+                                .foregroundStyle(LapisTheme.textSecondary)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: colWidth - 16, alignment: .leading)
+                        }
+
+                        ForEach(innerRows) { row in
+                            switch row {
+                            case .prompt(let item):
+                                Text(item.text)
+                                    .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
+                                    .foregroundStyle(LapisTheme.textSecondary)
+                                    .textSelection(.enabled)
+                            case .workBlock(let work):
+                                WorkBlockFoldView(
+                                    group: work,
+                                    isExpanded: expandedWorkBlocks.contains(work.id),
+                                    expandedSteps: $expandedSteps,
+                                    onToggle: {
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            if expandedWorkBlocks.contains(work.id) {
+                                                expandedWorkBlocks.remove(work.id)
+                                            } else {
+                                                expandedWorkBlocks.insert(work.id)
+                                            }
+                                        }
+                                    }
+                                )
+                            case .reply(let item):
+                                MarkdownContentView(text: item.text)
+                            case .media(let item):
+                                if let path = item.mediaPath, !path.isEmpty {
+                                    MediaPlaybackView(path: path, caption: item.text)
+                                }
+                            case .error(let item):
+                                FaultCalloutBar(
+                                    title: item.title.isEmpty ? nil : item.title,
+                                    message: item.text,
+                                    onDismiss: nil
+                                )
+                            case .peerTurn:
+                                EmptyView()
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 4)
+            }
+        }
+    }
+}
+
+// MARK: - Finished Work Block Folding & Step Rows
+
+private struct WorkBlockFoldView: View {
+    let group: WorkBlockGroup
+    let isExpanded: Bool
+    @Binding var expandedSteps: Set<String>
+    let onToggle: () -> Void
+
+    private var headerTitle: String {
+        if group.totalDurationMs > 0 {
+            return "Worked for \(formatDurationMs(group.totalDurationMs))"
+        }
+        return "Worked"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Text(headerTitle)
+                        .font(LapisTheme.readingFont(size: 12.5, weight: .medium))
+                        .foregroundStyle(LapisTheme.textSecondary)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .foregroundStyle(LapisTheme.textTertiary)
+
+                    if !group.summary.isEmpty {
+                        Text(group.summary)
+                            .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(group.steps) { step in
+                        StepRowView(
+                            item: step,
+                            isExpanded: expandedSteps.contains(step.id),
+                            onToggle: {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    if expandedSteps.contains(step.id) {
+                                        expandedSteps.remove(step.id)
+                                    } else {
+                                        expandedSteps.insert(step.id)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+                .padding(.leading, 4)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+private struct StepRowView: View {
+    let item: TranscriptItem
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    private var category: StepCategory {
+        classifyStep(item)
+    }
+
+    private var verb: String {
+        switch category {
+        case .thinking: return "Thought"
+        case .command: return "Ran"
+        case .edit: return "Edited"
+        case .read: return "Read"
+        case .search: return "Searched"
+        case .web: return "Fetched"
+        case .subagent: return "Subagent"
+        case .tool:
+            let name = item.toolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? "Tool" : name
+        }
+    }
+
+    private var targetText: String {
+        let rawTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawTitle.isEmpty {
+            return rawTitle
+        }
+        let firstLine = item.text
+            .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+            .first
+            .map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return firstLine
+    }
+
+    private var hasDetail: Bool {
+        !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !item.diffPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if hasDetail {
+                    onToggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    StepKindMark(category: category)
+                        .frame(width: 10, height: 10)
+
+                    Text(verb)
+                        .font(LapisTheme.readingFont(size: 12, weight: .regular))
+                        .foregroundStyle(LapisTheme.textSecondary)
+
+                    if !targetText.isEmpty && targetText.lowercased() != verb.lowercased() {
+                        Text(targetText)
+                            .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textPrimary.opacity(0.84))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    if item.addedLines > 0 {
+                        Text("+\(item.addedLines)")
+                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(LapisTheme.added)
+                    }
+
+                    if item.removedLines > 0 {
+                        Text("−\(item.removedLines)")
+                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(LapisTheme.removed)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    if item.durationMs > 0 {
+                        Text(formatDurationMs(item.durationMs))
+                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(LapisTheme.textTertiary)
+                    }
+
+                    if hasDetail {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .foregroundStyle(LapisTheme.textTertiary)
+                    }
+                }
+                .frame(minHeight: 21)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded && hasDetail {
+                StepDetailView(item: item)
+                    .padding(.leading, 14)
+                    .padding(.bottom, 4)
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+private struct StepKindMark: View {
+    let category: StepCategory
+
+    var body: some View {
+        switch category {
+        case .thinking:
+            Circle()
+                .stroke(LapisTheme.textTertiary, lineWidth: 1.2)
+                .frame(width: 6, height: 6)
+        case .edit:
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(LapisTheme.accent.opacity(0.85))
+                .frame(width: 6, height: 6)
+        case .subagent:
+            Rectangle()
+                .fill(LapisTheme.activity)
+                .frame(width: 5, height: 5)
+                .rotationEffect(.degrees(45))
+        case .command, .read, .search, .web, .tool:
+            Circle()
+                .fill(LapisTheme.textTertiary)
+                .frame(width: 5, height: 5)
+        }
+    }
+}
+
+private struct StepDetailView: View {
+    let item: TranscriptItem
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 13))
-                .foregroundStyle(LapisTheme.attentionCoral)
-                .padding(.top, 1)
+            Rectangle()
+                .fill(LapisTheme.hairline)
+                .frame(width: 1)
 
-            VStack(alignment: .leading, spacing: 4) {
-                if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(LapisTheme.attentionCoral)
+            Group {
+                if !item.diffPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    UnifiedDiffPreview(diff: item.diffPreview)
+                } else if item.kind == .thinking {
+                    Text(item.text)
+                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                        .foregroundStyle(LapisTheme.textSecondary)
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        Text(item.text)
+                            .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textSecondary)
+                            .lineSpacing(3.5)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
+            }
+        }
+    }
+}
+
+private struct UnifiedDiffPreview: View {
+    let diff: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, rawLine in
+                    let line = String(rawLine)
+                    Text(line.isEmpty ? " " : line)
+                        .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                        .foregroundStyle(lineColor(for: line))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(lineBackground(for: line))
+                }
+            }
+            .textSelection(.enabled)
+        }
+        .padding(.vertical, 4)
+        .background(LapisTheme.codeBg)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    private func lineColor(for line: String) -> Color {
+        if line.hasPrefix("+") && !line.hasPrefix("+++") {
+            return LapisTheme.added
+        }
+        if line.hasPrefix("-") && !line.hasPrefix("---") {
+            return LapisTheme.removed
+        }
+        if line.hasPrefix("@@") {
+            return LapisTheme.accent.opacity(0.85)
+        }
+        return LapisTheme.textSecondary
+    }
+
+    private func lineBackground(for line: String) -> Color {
+        if line.hasPrefix("+") && !line.hasPrefix("+++") {
+            return LapisTheme.added.opacity(0.08)
+        }
+        if line.hasPrefix("-") && !line.hasPrefix("---") {
+            return LapisTheme.removed.opacity(0.08)
+        }
+        return .clear
+    }
+}
+
+// MARK: - Live Working Header & Subagent Strip
+
+private struct LiveWorkingSection: View {
+    let isWorking: Bool
+    let workStartedAtMs: UInt64
+    let activeStepCount: UInt32
+    let liveThought: String
+    let trailingSteps: [TranscriptItem]
+    let runningTasks: [RunningTaskInfo]
+    @Binding var isWorkExpanded: Bool
+    @Binding var isTasksExpanded: Bool
+    @Binding var expandedSteps: Set<String>
+    @Binding var expandedTaskIds: Set<String>
+
+    private var stepTotal: Int {
+        max(Int(activeStepCount), trailingSteps.count)
+    }
+
+    private var trimmedThought: String {
+        liveThought.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canExpandWork: Bool {
+        !trailingSteps.isEmpty || !trimmedThought.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isWorking || !trailingSteps.isEmpty || !trimmedThought.isEmpty {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let elapsedSec = elapsedSeconds(sinceMs: workStartedAtMs, now: context.date)
+                    Button {
+                        if canExpandWork {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isWorkExpanded.toggle()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            PulsingActivityDot(color: LapisTheme.activity, active: isWorking)
+
+                            Text(workingHeadline(elapsedSec: elapsedSec, steps: stepTotal))
+                                .font(LapisTheme.readingFont(size: 13, weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(LapisTheme.textSecondary)
+
+                            if canExpandWork {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .rotationEffect(.degrees(isWorkExpanded ? 90 : 0))
+                                    .foregroundStyle(LapisTheme.textTertiary)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !isWorkExpanded && !trimmedThought.isEmpty {
+                    Text(trimmedThought)
+                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                        .foregroundStyle(LapisTheme.textSecondary.opacity(0.85))
+                        .lineLimit(2)
+                        .lineSpacing(3)
+                        .padding(.leading, 13)
+                }
+
+                if isWorkExpanded {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !trimmedThought.isEmpty && !trailingSteps.contains(where: { $0.kind == .thinking }) {
+                            HStack(alignment: .top, spacing: 8) {
+                                StepKindMark(category: .thinking)
+                                    .frame(width: 10, height: 10)
+                                    .padding(.top, 5)
+                                Text(trimmedThought)
+                                    .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                    .foregroundStyle(LapisTheme.textSecondary)
+                                    .lineSpacing(3.5)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        ForEach(trailingSteps) { step in
+                            StepRowView(
+                                item: step,
+                                isExpanded: expandedSteps.contains(step.id),
+                                onToggle: {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        if expandedSteps.contains(step.id) {
+                                            expandedSteps.remove(step.id)
+                                        } else {
+                                            expandedSteps.insert(step.id)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    .padding(.leading, 4)
+                }
+            }
+
+            if !runningTasks.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    if runningTasks.count > 4 && !isTasksExpanded {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isTasksExpanded = true
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                PulsingActivityDot(color: LapisTheme.activity, active: true)
+                                Text("\(runningTasks.count) subagents running")
+                                    .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                    .foregroundStyle(LapisTheme.textSecondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(LapisTheme.textTertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        if runningTasks.count > 4 {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    isTasksExpanded = false
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    PulsingActivityDot(color: LapisTheme.activity, active: true)
+                                    Text("\(runningTasks.count) subagents running")
+                                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                        .foregroundStyle(LapisTheme.textSecondary)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(LapisTheme.textTertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(runningTasks) { task in
+                            RunningTaskStripRow(
+                                task: task,
+                                isExpanded: expandedTaskIds.contains(task.id),
+                                onToggle: {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        if expandedTaskIds.contains(task.id) {
+                                            expandedTaskIds.remove(task.id)
+                                        } else {
+                                            expandedTaskIds.insert(task.id)
+                                        }
+                                    }
+                                }
+                            )
+                            .padding(.leading, runningTasks.count > 4 ? 12 : 0)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func workingHeadline(elapsedSec: Int?, steps: Int) -> String {
+        var parts: [String] = [isWorking ? "Working" : "Worked"]
+        if let elapsedSec {
+            parts.append(formatDurationSeconds(elapsedSec))
+        }
+        if steps > 0 {
+            parts.append("\(steps) \(steps == 1 ? "step" : "steps")")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct RunningTaskStripRow: View {
+    let task: RunningTaskInfo
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    private var kindLabel: String {
+        switch task.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "subagent": return "Subagent"
+        case "monitor": return "Monitor"
+        case "background": return "Background"
+        case "": return "Task"
+        default: return task.kind.capitalized
+        }
+    }
+
+    private var hasDetail: Bool {
+        !task.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !task.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let elapsedSec = elapsedSeconds(sinceMs: task.startedAtMs, now: context.date)
+                Button {
+                    if hasDetail {
+                        onToggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        PulsingActivityDot(
+                            color: LapisTheme.activity,
+                            active: task.status.lowercased() == "running"
+                        )
+
+                        Text(taskSummaryText(elapsedSec: elapsedSec))
+                            .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(LapisTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if hasDetail {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                .foregroundStyle(LapisTheme.textTertiary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isExpanded && hasDetail {
+                HStack(alignment: .top, spacing: 10) {
+                    Rectangle()
+                        .fill(LapisTheme.hairline)
+                        .frame(width: 1)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !task.model.isEmpty {
+                            Text(task.model)
+                                .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                                .foregroundStyle(LapisTheme.textTertiary)
+                        }
+                        if !task.subtitle.isEmpty {
+                            Text(task.subtitle)
+                                .font(LapisTheme.readingFont(size: 12, weight: .regular))
+                                .foregroundStyle(LapisTheme.textSecondary)
+                                .lineLimit(4)
+                        }
+                    }
+                }
+                .padding(.leading, 12)
+            }
+        }
+    }
+
+    private func taskSummaryText(elapsedSec: Int?) -> String {
+        var parts: [String] = [kindLabel]
+        let cleanTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty {
+            parts.append(cleanTitle)
+        }
+        if task.stepCount > 0 {
+            parts.append("\(task.stepCount) \(task.stepCount == 1 ? "step" : "steps")")
+        }
+        if let elapsedSec {
+            parts.append(formatDurationSeconds(elapsedSec))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct PulsingActivityDot: View {
+    let color: Color
+    let active: Bool
+
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+            .opacity(active ? (pulse ? 0.45 : 1.0) : 0.7)
+            .onAppear {
+                guard active else { return }
+                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
+            .onChange(of: active) { _, isActive in
+                if isActive {
+                    withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+                        pulse = true
+                    }
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        pulse = false
+                    }
+                }
+            }
+    }
+}
+
+// MARK: - Fault / Terminal Error Callout
+
+private struct FaultCalloutBar: View {
+    let title: String?
+    let message: String
+    let onDismiss: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Rectangle()
+                .fill(LapisTheme.fault)
+                .frame(width: 2)
+
+            VStack(alignment: .leading, spacing: 3) {
+                if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(title)
+                        .font(LapisTheme.codeFont(size: 12, weight: .semibold))
+                        .foregroundStyle(LapisTheme.fault)
+                }
+
                 Text(message)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textPrimary.opacity(0.92))
-                    .lineSpacing(3)
+                    .font(LapisTheme.codeFont(size: 12, weight: .regular))
+                    .foregroundStyle(LapisTheme.textPrimary)
+                    .lineSpacing(3.5)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(LapisTheme.textTertiary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss error")
+            }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
-        .background(LapisTheme.attentionCoral.opacity(0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(LapisTheme.attentionCoral.opacity(0.38), lineWidth: 1)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(LapisTheme.fault.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
-// MARK: - Grouping & Helpers
+// MARK: - Grouping, Work Summary & Duration Helpers
 
-private enum ThreadEntry: Identifiable, Equatable {
-    case item(TranscriptItem)
-    case toolGroup([TranscriptItem])
+private enum ThreadRow: Identifiable, Equatable {
+    case prompt(TranscriptItem)
+    case workBlock(WorkBlockGroup)
+    case reply(TranscriptItem)
+    case media(TranscriptItem)
+    case error(TranscriptItem)
+    case peerTurn(PeerTurnGroup)
 
     var id: String {
         switch self {
-        case .item(let item):
-            return "item-\(item.id)"
-        case .toolGroup(let items):
-            return "tools-\(items.first?.id ?? "")"
+        case .prompt(let item): return "prompt-\(item.id)"
+        case .workBlock(let group): return "work-\(group.id)"
+        case .reply(let item): return "reply-\(item.id)"
+        case .media(let item): return "media-\(item.id)"
+        case .error(let item): return "error-\(item.id)"
+        case .peerTurn(let peer): return "peer-\(peer.id)"
         }
     }
 }
 
-private func buildThreadEntries(_ items: [TranscriptItem]) -> [ThreadEntry] {
-    var result: [ThreadEntry] = []
-    var toolBatch: [TranscriptItem] = []
-
-    func flushTools() {
-        guard !toolBatch.isEmpty else { return }
-        if toolBatch.count == 1, let only = toolBatch.first {
-            result.append(.item(only))
-        } else {
-            result.append(.toolGroup(toolBatch))
-        }
-        toolBatch.removeAll(keepingCapacity: true)
-    }
-
-    for item in items {
-        if item.kind == .tool {
-            toolBatch.append(item)
-        } else {
-            flushTools()
-            result.append(.item(item))
-        }
-    }
-    flushTools()
-    return result
+private struct WorkBlockGroup: Identifiable, Equatable {
+    let id: String
+    let steps: [TranscriptItem]
+    let summary: String
+    let totalDurationMs: UInt64
 }
 
-private struct LightboxTarget: Identifiable {
-    let path: String
-    let caption: String
-
-    var id: String { path }
+private struct PeerTurnGroup: Identifiable, Equatable {
+    let id: String
+    let from: String
+    let prompt: TranscriptItem?
+    let items: [TranscriptItem]
 }
+
+private struct ParsedThreadTranscript {
+    let rows: [ThreadRow]
+    let trailingActiveSteps: [TranscriptItem]
+}
+
+private func buildThreadRows(items: [TranscriptItem], isSessionWorking: Bool) -> ParsedThreadTranscript {
+    var rows: [ThreadRow] = []
+    var stepBatch: [TranscriptItem] = []
+
+    func flushFinishedWorkBlock() {
+        guard !stepBatch.isEmpty else { return }
+        let totalMs = stepBatch.reduce(UInt64(0)) { $0 + $1.durationMs }
+        let group = WorkBlockGroup(
+            id: stepBatch[0].id,
+            steps: stepBatch,
+            summary: workSummary(stepBatch),
+            totalDurationMs: totalMs
+        )
+        rows.append(.workBlock(group))
+        stepBatch.removeAll(keepingCapacity: true)
+    }
+
+    var idx = 0
+    while idx < items.count {
+        let item = items[idx]
+
+        if item.isPeer {
+            flushFinishedWorkBlock()
+            let sender = item.peerFrom.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fromLabel = sender.isEmpty ? "Peer" : sender
+            var following: [TranscriptItem] = []
+            var scan = idx + 1
+            if item.kind == .prompt {
+                while scan < items.count && items[scan].kind != .prompt {
+                    following.append(items[scan])
+                    scan += 1
+                }
+                rows.append(.peerTurn(PeerTurnGroup(id: item.id, from: fromLabel, prompt: item, items: following)))
+            } else {
+                following.append(item)
+                while scan < items.count && items[scan].isPeer && items[scan].kind != .prompt {
+                    following.append(items[scan])
+                    scan += 1
+                }
+                rows.append(.peerTurn(PeerTurnGroup(id: item.id, from: fromLabel, prompt: nil, items: following)))
+            }
+            idx = scan
+            continue
+        }
+
+        switch item.kind {
+        case .thinking, .tool:
+            stepBatch.append(item)
+        case .prompt:
+            flushFinishedWorkBlock()
+            rows.append(.prompt(item))
+        case .reply:
+            flushFinishedWorkBlock()
+            rows.append(.reply(item))
+        case .media:
+            flushFinishedWorkBlock()
+            rows.append(.media(item))
+        case .error:
+            flushFinishedWorkBlock()
+            rows.append(.error(item))
+        }
+
+        idx += 1
+    }
+
+    let hasRunningStep = stepBatch.contains {
+        let st = $0.status.lowercased()
+        return st == "running" || st == "working"
+    }
+
+    if !stepBatch.isEmpty && (isSessionWorking || hasRunningStep) {
+        return ParsedThreadTranscript(rows: rows, trailingActiveSteps: stepBatch)
+    }
+
+    flushFinishedWorkBlock()
+    return ParsedThreadTranscript(rows: rows, trailingActiveSteps: [])
+}
+
+private enum StepCategory {
+    case thinking
+    case command
+    case edit
+    case read
+    case search
+    case web
+    case subagent
+    case tool
+}
+
+private func classifyStep(_ item: TranscriptItem) -> StepCategory {
+    if item.kind == .thinking {
+        return .thinking
+    }
+    if item.addedLines > 0 || item.removedLines > 0 {
+        return .edit
+    }
+    let key = (item.toolName.isEmpty ? item.title : item.toolName).lowercased()
+
+    if key.contains("edit") || key.contains("write") || key.contains("patch")
+        || key.contains("replace") || key.contains("create_file")
+    {
+        return .edit
+    }
+    if key.contains("bash") || key.contains("shell") || key.contains("exec")
+        || key.contains("run_command") || key.contains("command") || key == "run"
+        || key.contains("terminal") || key == "zsh" || key == "sh"
+    {
+        return .command
+    }
+    if key.contains("read") || key.contains("view_file") || key == "view"
+        || key.contains("cat") || key.contains("inspect")
+    {
+        return .read
+    }
+    if key.contains("grep") || key.contains("glob") || key.contains("search")
+        || key.contains("find") || key == "rg" || key.contains("list_dir")
+    {
+        return .search
+    }
+    if key.contains("web") || key.contains("fetch") || key.contains("curl")
+        || key.contains("http") || key.contains("browser") || key.contains("url")
+    {
+        return .web
+    }
+    if key.contains("subagent") || key.contains("agent") || key.contains("spawn")
+        || key.contains("delegate") || key.contains("task")
+    {
+        return .subagent
+    }
+    return .tool
+}
+
+func workSummary(_ steps: [TranscriptItem]) -> String {
+    var commands = 0
+    var edits = 0
+    var reads = 0
+    var searches = 0
+    var webCalls = 0
+    var subagents = 0
+    var tools = 0
+    var thoughts = 0
+
+    for step in steps {
+        switch classifyStep(step) {
+        case .thinking: thoughts += 1
+        case .command: commands += 1
+        case .edit: edits += 1
+        case .read: reads += 1
+        case .search: searches += 1
+        case .web: webCalls += 1
+        case .subagent: subagents += 1
+        case .tool: tools += 1
+        }
+    }
+
+    var parts: [String] = []
+    if commands > 0 {
+        parts.append(commands == 1 ? "ran 1 command" : "ran \(commands) commands")
+    }
+    if edits > 0 {
+        parts.append(edits == 1 ? "edited 1 file" : "edited \(edits) files")
+    }
+    if reads > 0 {
+        parts.append(reads == 1 ? "read 1 file" : "read \(reads) files")
+    }
+    if searches > 0 {
+        parts.append(searches == 1 ? "1 search" : "\(searches) searches")
+    }
+    if webCalls > 0 {
+        parts.append(webCalls == 1 ? "1 web call" : "\(webCalls) web calls")
+    }
+    if subagents > 0 {
+        parts.append(subagents == 1 ? "started 1 subagent" : "started \(subagents) subagents")
+    }
+    if tools > 0 {
+        parts.append(tools == 1 ? "called 1 tool" : "called \(tools) tools")
+    }
+    if parts.isEmpty && thoughts > 0 {
+        parts.append(thoughts == 1 ? "thought" : "\(thoughts) thoughts")
+    }
+
+    return parts.joined(separator: ", ")
+}
+
+private func elapsedSeconds(sinceMs: UInt64, now: Date) -> Int? {
+    guard sinceMs > 0 else { return nil }
+    let nowMs = UInt64(max(0, now.timeIntervalSince1970 * 1000.0))
+    guard nowMs >= sinceMs else { return 0 }
+    return Int((nowMs - sinceMs) / 1000)
+}
+
+private func formatDurationSeconds(_ seconds: Int) -> String {
+    let s = max(0, seconds)
+    if s < 60 {
+        return "\(s)s"
+    }
+    let mins = s / 60
+    let rem = s % 60
+    if mins < 60 {
+        return rem == 0 ? "\(mins)m" : "\(mins)m \(rem)s"
+    }
+    let hours = mins / 60
+    let remMins = mins % 60
+    return remMins == 0 ? "\(hours)h" : "\(hours)h \(remMins)m"
+}
+
+private func formatDurationMs(_ ms: UInt64) -> String {
+    if ms < 1000 {
+        return "\(ms)ms"
+    }
+    return formatDurationSeconds(Int(ms / 1000))
+}
+
+// MARK: - Preference Keys & Anchors
 
 private enum ThreadSpace {
     static let scroll = "lapis-thread-scroll"
@@ -783,12 +1535,4 @@ private struct ComposerHeightKey: PreferenceKey {
             value = next
         }
     }
-}
-
-private enum ThreadPalette {
-    static let cardBg = Color(red: 0x11 / 255.0, green: 0x16 / 255.0, blue: 0x20 / 255.0)       // #111620
-    static let cardBorder = Color(red: 0x23 / 255.0, green: 0x2D / 255.0, blue: 0x3F / 255.0)   // #232D3F
-    static let promptBg = Color(red: 0x18 / 255.0, green: 0x20 / 255.0, blue: 0x30 / 255.0)     // #182030
-    static let promptBorder = Color(red: 0x28 / 255.0, green: 0x35 / 255.0, blue: 0x4C / 255.0) // #28354C
-    static let lightboxBg = Color(red: 0x08 / 255.0, green: 0x0B / 255.0, blue: 0x10 / 255.0)
 }

@@ -1,5 +1,5 @@
 use crate::context_meter::{measure_transcript_context, window_for_model};
-use lapis_core::{OfferInfo, normalize_effort, normalize_model_display};
+use lapis_core::{AttentionRequestDto, OfferInfo, normalize_effort, normalize_model_display};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -10,13 +10,16 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const CATEGORY_PALETTE: [&str; 6] = [
-    "#E59B4B", // amber
-    "#38BDF8", // sky
-    "#A855F7", // violet
-    "#34D399", // emerald
-    "#F472B6", // rose
-    "#2DD4BF", // teal
+/// Exact auto-cycle palette from Lapis `category_colors.hpp` ({1, 4, 6, 3, 7, 5, 2, 0}).
+const CATEGORY_PALETTE: [&str; 8] = [
+    "#6fa6ff", // blue
+    "#71cf8a", // green
+    "#b69cff", // purple
+    "#e6c36a", // yellow
+    "#56d0e0", // cyan
+    "#f29ac6", // pink
+    "#f2777e", // red
+    "#9ba5b2", // grey
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,6 +44,30 @@ pub struct MirroredSession {
     pub context_tokens: u64,
     pub context_window: u64,
     pub offer: Option<OfferInfo>,
+    #[serde(default)]
+    pub attention_requests: Vec<AttentionRequestDto>,
+    #[serde(default)]
+    pub turn_started_at_ms: u64,
+    #[serde(default)]
+    pub queue_mode: String,
+}
+
+pub fn named_category_color(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "blue" => Some("#6fa6ff"),
+        "green" => Some("#71cf8a"),
+        "purple" => Some("#b69cff"),
+        "yellow" => Some("#e6c36a"),
+        "cyan" => Some("#56d0e0"),
+        "pink" => Some("#f29ac6"),
+        "red" => Some("#f2777e"),
+        "grey" | "gray" => Some("#9ba5b2"),
+        _ => None,
+    }
+}
+
+pub fn category_color_by_order(order: usize) -> &'static str {
+    CATEGORY_PALETTE[order % CATEGORY_PALETTE.len()]
 }
 
 /// Deterministic command-deck color for a category name.
@@ -80,6 +107,7 @@ pub fn load_live_lapis_mirror() -> Vec<MirroredSession> {
 struct CategoryMeta {
     order: usize,
     name: String,
+    color: String,
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +119,8 @@ struct LiveAgentState {
     unseen: bool,
     judge_reason: String,
     offer: Option<OfferInfo>,
+    attention_requests: Vec<AttentionRequestDto>,
+    turn_started_at_ms: u64,
 }
 
 /// Testable core loader operating on explicit `workspace.json`, `agent_state.json`,
@@ -122,17 +152,22 @@ pub fn load_mirror_from_paths(
         }
         let title = str_field(a, &["title"]).unwrap_or_else(|| "agent".to_string());
         let cat_id = str_field(a, &["category"]).unwrap_or_default();
-        let (cat_order, category) = if let Some(meta) = categories.get(&cat_id) {
-            (meta.order, meta.name.clone())
+        let (cat_order, category, category_color) = if let Some(meta) = categories.get(&cat_id) {
+            let color = if !meta.color.is_empty() {
+                meta.color.clone()
+            } else {
+                category_color_by_order(meta.order).to_string()
+            };
+            (meta.order, meta.name.clone(), color)
         } else {
             let fallback = if !cat_id.is_empty() {
                 cat_id
             } else {
                 "general".to_string()
             };
-            (usize::MAX, fallback)
+            let color = category_color_for(&fallback).to_string();
+            (usize::MAX, fallback, color)
         };
-        let category_color = category_color_for(&category).to_string();
 
         let harness = str_field(a, &["harness"]).unwrap_or_else(|| "shell".to_string());
         let program = str_field(a, &["program"]).unwrap_or_else(|| "/bin/zsh".to_string());
@@ -206,6 +241,16 @@ pub fn load_mirror_from_paths(
             usage.window
         };
 
+        let attention_requests = live
+            .map(|st| st.attention_requests.clone())
+            .unwrap_or_default();
+        let turn_started_at_ms = live.map(|st| st.turn_started_at_ms).unwrap_or(0);
+        let queue_mode = match harness.as_str() {
+            "codex" => "steer".to_string(),
+            "agy" => "queue".to_string(),
+            _ => "queue".to_string(),
+        };
+
         keyed.push((
             cat_order,
             MirroredSession {
@@ -228,6 +273,9 @@ pub fn load_mirror_from_paths(
                 context_tokens: usage.tokens,
                 context_window,
                 offer,
+                attention_requests,
+                turn_started_at_ms,
+                queue_mode,
             },
         ));
     }
@@ -245,11 +293,20 @@ fn parse_categories(ws_root: &Value) -> HashMap<String, CategoryMeta> {
                 c.get("id").and_then(Value::as_str),
                 c.get("name").and_then(Value::as_str),
             ) {
+                let raw_color = c.get("color").and_then(Value::as_str).unwrap_or("");
+                let color = if raw_color.starts_with('#') {
+                    raw_color.to_string()
+                } else if let Some(mapped) = named_category_color(raw_color) {
+                    mapped.to_string()
+                } else {
+                    category_color_by_order(order).to_string()
+                };
                 map.insert(
                     id.to_string(),
                     CategoryMeta {
                         order,
                         name: name.to_string(),
+                        color,
                     },
                 );
             }
@@ -344,6 +401,45 @@ fn parse_single_agent_state(entry: &Value) -> LiveAgentState {
         String::new()
     };
 
+    let mut attention_requests = Vec::new();
+    if let Some(req_str) = str_field(entry, &["request"])
+        && !req_str.trim().is_empty()
+    {
+        attention_requests.push(AttentionRequestDto {
+            id: format!("req-{}", u64_field(entry, &["turnAtMs"]).unwrap_or(0)),
+            summary: req_str,
+            command: String::new(),
+            cwd: String::new(),
+            reason: judge_reason.clone(),
+            options: Vec::new(),
+        });
+    }
+    if let Some(arr) = entry.get("attentionRequests").and_then(Value::as_array) {
+        for (i, item) in arr.iter().enumerate() {
+            let summary = str_field(item, &["summary", "title", "message"]).unwrap_or_default();
+            if summary.is_empty() {
+                continue;
+            }
+            attention_requests.push(AttentionRequestDto {
+                id: str_field(item, &["id"]).unwrap_or_else(|| format!("att-{i}")),
+                summary,
+                command: str_field(item, &["command"]).unwrap_or_default(),
+                cwd: str_field(item, &["cwd", "directory"]).unwrap_or_default(),
+                reason: str_field(item, &["reason"]).unwrap_or_default(),
+                options: item
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|opts| {
+                        opts.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
+        }
+    }
+
     LiveAgentState {
         model: str_field(entry, &["model"]).unwrap_or_default(),
         effort: str_field(entry, &["effort"]).unwrap_or_default(),
@@ -355,6 +451,8 @@ fn parse_single_agent_state(entry: &Value) -> LiveAgentState {
             .unwrap_or(false),
         judge_reason,
         offer,
+        attention_requests,
+        turn_started_at_ms: u64_field(entry, &["turnAtMs", "turn_at_ms"]).unwrap_or(0),
     }
 }
 
@@ -834,7 +932,7 @@ mod tests {
         assert!(agy.unseen);
         assert_eq!(agy.judge_reason, "approval gate");
         assert_eq!(agy.category, "apps");
-        assert_eq!(agy.category_color, category_color_for("apps"));
+        assert_eq!(agy.category_color, category_color_by_order(0));
         assert_eq!(agy.context_tokens, 1050);
         assert_eq!(agy.context_window, 1_048_576);
         assert_eq!(agy.offer.as_ref().unwrap().text, "ship it");

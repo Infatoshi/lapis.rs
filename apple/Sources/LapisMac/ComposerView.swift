@@ -3,13 +3,18 @@ import LapisKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Matte, whisper-minimal prompt composer matching real live Lapis (`overnight/moonshot-20261124`).
 struct ComposerView: View {
     let session: SessionInfo
-    let onSendPrompt: (String) -> Void
+    let promptHistory: [String]
+    let slashCommands: [SlashCommandInfo]
+    let harnessCatalog: [HarnessCatalogEntry]
+    let onSendPrompt: (String, Bool) -> Void // (text, sendNow)
     let onAcceptOffer: (Bool) -> Void
     let onJumpNextAttention: () -> Void
     let onToggleView: () -> Void
     let onSelectModel: (String, String) -> Void
+    let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
 
     @State private var draft: String = ""
@@ -18,9 +23,14 @@ struct ComposerView: View {
     @State private var isFocused: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var editorHeight: CGFloat = 40
-    @State private var isOfferPillHovered: Bool = false
+    @State private var isAttachHovered: Bool = false
+    @State private var isEffortHovered: Bool = false
+    @State private var isOfferTagHovered: Bool = false
+    @State private var isActionHovered: Bool = false
     @State private var completionSelectedIndex: Int = 0
     @State private var completionDismissed: Bool = false
+    @State private var historyCursor: Int?
+    @State private var stashedDraft: String = ""
     @State private var fileMatches: [String] = []
     @State private var cachedCwd: String = ""
     @State private var cachedFiles: [String] = []
@@ -33,27 +43,24 @@ struct ComposerView: View {
         var onPaths: (([String]) -> Void)?
     }
 
-    private static let cardObsidian = Color(red: 0x12 / 255.0, green: 0x17 / 255.0, blue: 0x21 / 255.0)
-    private static let popoverBorder = Color(red: 0x2A / 255.0, green: 0x36 / 255.0, blue: 0x4B / 255.0)
-    private static let footerMuted = LapisTheme.color(hex: "#64748B")
-
-    private struct SlashCommand: Identifiable, Equatable {
+    private struct SlashItem: Identifiable, Equatable {
         let id: String
         let command: String
         let description: String
-        let insertText: String
+        let source: String
+        let opensTerminal: Bool
     }
 
-    private static let slashCommands: [SlashCommand] = [
-        SlashCommand(id: "model", command: "/model", description: "Switch active model", insertText: "/model "),
-        SlashCommand(id: "effort", command: "/effort", description: "Set thinking depth (low, medium, high, xhigh, max)", insertText: "/effort "),
-        SlashCommand(id: "clear", command: "/clear", description: "Clear current conversation", insertText: "/clear"),
-        SlashCommand(id: "compact", command: "/compact", description: "Compact context window", insertText: "/compact"),
-        SlashCommand(id: "status", command: "/status", description: "Show session status & context", insertText: "/status"),
+    private static let fallbackSlashCommands: [SlashItem] = [
+        SlashItem(id: "builtin:/model", command: "/model", description: "Switch active model", source: "builtin", opensTerminal: false),
+        SlashItem(id: "builtin:/effort", command: "/effort", description: "Set thinking depth (low, medium, high, xhigh, max)", source: "builtin", opensTerminal: false),
+        SlashItem(id: "builtin:/compact", command: "/compact", description: "Compact context window", source: "builtin", opensTerminal: false),
+        SlashItem(id: "builtin:/clear", command: "/clear", description: "Clear current conversation", source: "builtin", opensTerminal: false),
+        SlashItem(id: "builtin:/status", command: "/status", description: "Show session status & context", source: "builtin", opensTerminal: false),
     ]
 
     private enum CompletionMode: Equatable {
-        case slash([SlashCommand])
+        case slash([SlashItem])
         case file(range: Range<String.Index>, paths: [String])
 
         var count: Int {
@@ -77,15 +84,47 @@ struct ComposerView: View {
         }
     }
 
+    private var mergedSlashCommands: [SlashItem] {
+        var items: [SlashItem] = []
+        var seen: Set<String> = []
+
+        for cmd in slashCommands {
+            let trimmed = cmd.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let normalized = trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
+            let key = normalized.lowercased()
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            items.append(
+                SlashItem(
+                    id: cmd.id,
+                    command: normalized,
+                    description: cmd.description,
+                    source: cmd.source.isEmpty ? "builtin" : cmd.source,
+                    opensTerminal: cmd.opensTerminal
+                )
+            )
+        }
+
+        for fallback in Self.fallbackSlashCommands where !seen.contains(fallback.command.lowercased()) {
+            seen.insert(fallback.command.lowercased())
+            items.append(fallback)
+        }
+
+        return items
+    }
+
     private var activeCompletion: CompletionMode? {
         guard !completionDismissed else { return nil }
 
         if draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") {
             let query = String(draft.dropFirst()).lowercased()
-            let matches = Self.slashCommands.filter {
-                query.isEmpty || $0.command.dropFirst().lowercased().contains(query)
+            let matches = mergedSlashCommands.filter { item in
+                query.isEmpty
+                    || item.command.dropFirst().lowercased().contains(query)
+                    || item.description.lowercased().contains(query)
             }
-            return matches.isEmpty ? nil : .slash(matches)
+            return matches.isEmpty ? nil : .slash(Array(matches.prefix(10)))
         }
 
         if let (range, _) = activeAtQuery(in: draft), !fileMatches.isEmpty {
@@ -95,30 +134,66 @@ struct ComposerView: View {
         return nil
     }
 
-    private var hasReadyOfferBorder: Bool {
-        session.offer != nil && draft.isEmpty
+    private var hasUnreadOfferReady: Bool {
+        guard let offer = session.offer else { return false }
+        return !offer.seen && draft.isEmpty
+    }
+
+    private var cardFillColor: Color {
+        LapisTheme.isLight ? LapisTheme.cardBg : LapisTheme.codeBg
     }
 
     private var cardBorderColor: Color {
-        if isDropTargeted {
-            return LapisTheme.accentTeal.opacity(0.9)
+        if isFocused || isAgentBusy || isDropTargeted {
+            return LapisTheme.accent.opacity(0.65)
         }
-        if isFocused {
-            return effortAccent.opacity(0.55)
+        if hasUnreadOfferReady {
+            return LapisTheme.accent.opacity(0.40)
         }
-        if hasReadyOfferBorder {
-            return LapisTheme.accentAmber.opacity(0.32)
-        }
-        return LapisTheme.hairlineBright.opacity(0.75)
+        return LapisTheme.hairline
     }
 
-    private var effortAccent: Color {
-        session.effort.isEmpty ? LapisTheme.accentAmber : LapisTheme.effortColor(session.effort)
+    private var placeholderColor: Color {
+        LapisTheme.isLight
+            ? LapisTheme.textTertiary.opacity(0.75)
+            : LapisTheme.color(hex: "#A6A39A").opacity(0.60)
+    }
+
+    private var invertedInk: Color {
+        LapisTheme.isLight ? LapisTheme.cardBg : LapisTheme.stageBg
+    }
+
+    private var availableEfforts: [String] {
+        let currentModelLower = session.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !currentModelLower.isEmpty {
+            for entry in harnessCatalog {
+                if let match = entry.models.first(where: { $0.id.lowercased() == currentModelLower }),
+                   !match.efforts.isEmpty
+                {
+                    return match.efforts
+                }
+            }
+        }
+        return EffortTone.allCases.map(\.rawValue)
+    }
+
+    private var footerCaption: String {
+        if isAgentBusy {
+            let isSteer = session.queueMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "steer"
+            if isSteer {
+                return "Return to steer · ⌘-Return to interrupt and send · Esc to stop"
+            }
+            return "Return to queue · ⌘-Return to send now · Esc to stop"
+        }
+        if session.offer != nil {
+            return "Tab to accept · Tab again to send · Esc for the terminal"
+        }
+        return "Return to send · Shift-Return for newline · Esc for the terminal"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            floatingCard
+        VStack(alignment: .center, spacing: 6) {
+            composerCard
                 .overlay(alignment: .topLeading) {
                     if let completion = activeCompletion {
                         completionPopover(completion)
@@ -127,23 +202,21 @@ struct ComposerView: View {
                     }
                 }
 
-            Text("Return to send · Shift-Return for newline · Tab to autocomplete or jump · Esc for terminal")
+            Text(footerCaption)
                 .font(.system(size: 11))
-                .foregroundStyle(Self.footerMuted)
+                .foregroundStyle(LapisTheme.textTertiary)
+                .multilineTextAlignment(.center)
                 .lineLimit(1)
-                .padding(.top, 5)
-                .padding(.horizontal, 6)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
         .onChange(of: session.id) { _, _ in
             draft = ""
             filledOfferText = nil
-            isOfferPillHovered = false
+            isOfferTagHovered = false
             attachments = []
             completionSelectedIndex = 0
             completionDismissed = false
+            historyCursor = nil
+            stashedDraft = ""
             fileMatches = []
             cachedCwd = ""
             cachedFiles = []
@@ -153,23 +226,26 @@ struct ComposerView: View {
         .onChange(of: session.offer?.key) { _, _ in
             if session.offer == nil {
                 filledOfferText = nil
-                isOfferPillHovered = false
+                isOfferTagHovered = false
             }
         }
         .onChange(of: draft) { _, newValue in
             completionDismissed = false
             completionSelectedIndex = 0
-            if filledOfferText != nil && newValue != filledOfferText {
-                // User edited the accepted suggestion; keep draft but clear exact-match state
-                if newValue.isEmpty {
-                    filledOfferText = nil
-                }
+            if let cursor = historyCursor,
+               promptHistory.indices.contains(cursor),
+               newValue != promptHistory[cursor]
+            {
+                historyCursor = nil
+            }
+            if filledOfferText != nil && newValue != filledOfferText && newValue.isEmpty {
+                filledOfferText = nil
             }
             refreshFileMatches(for: newValue)
         }
     }
 
-    private var floatingCard: some View {
+    private var composerCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty {
                 attachmentsStrip
@@ -180,23 +256,19 @@ struct ComposerView: View {
                     if let offer = session.offer {
                         Text(offer.text)
                             .font(.system(size: 13.5))
-                            .foregroundStyle(LapisTheme.textTertiary)
+                            .foregroundStyle(placeholderColor)
                             .multilineTextAlignment(.leading)
-                            .padding(.leading, 5)
-                            .padding(.trailing, 5)
-                            .padding(.top, 4)
-                            .padding(.bottom, 4)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 4)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                             .allowsHitTesting(false)
                     } else {
-                        Text("Message \(session.title.isEmpty ? "agent" : session.title)...")
+                        Text("Message the agent")
                             .font(.system(size: 13.5))
-                            .foregroundStyle(LapisTheme.textTertiary.opacity(0.75))
+                            .foregroundStyle(placeholderColor)
                             .multilineTextAlignment(.leading)
-                            .padding(.leading, 5)
-                            .padding(.trailing, 5)
-                            .padding(.top, 4)
-                            .padding(.bottom, 4)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 4)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                             .allowsHitTesting(false)
                     }
@@ -207,11 +279,16 @@ struct ComposerView: View {
                     isFocused: $isFocused,
                     measuredHeight: $editorHeight,
                     focusRequestToken: focusRequestToken,
-                    onSubmit: { handleReturnSubmit() },
+                    textColor: NSColor(LapisTheme.textPrimary),
+                    insertionColor: NSColor(LapisTheme.textPrimary),
+                    onSubmit: { sendNow in
+                        handleReturnSubmit(sendNow: sendNow)
+                    },
                     onTabKey: { handleTabKey() },
                     onEscapeKey: { handleEscapeKey() },
-                    onUpArrow: { moveCompletionSelection(-1) },
-                    onDownArrow: { moveCompletionSelection(1) },
+                    onUpArrow: { handleUpArrow() },
+                    onDownArrow: { handleDownArrow() },
+                    onBackspaceEmpty: { handleBackspaceOnEmpty() },
                     onDropFilePaths: { addAttachments($0) }
                 )
                 .frame(height: editorHeight)
@@ -221,25 +298,21 @@ struct ComposerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
-        .padding(.bottom, 9)
+        .padding(.bottom, 8)
         .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Self.cardObsidian)
+            RoundedRectangle(cornerRadius: 13)
+                .fill(cardFillColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(cardBorderColor, lineWidth: 1.2)
-        )
-        .shadow(
-            color: isFocused ? effortAccent.opacity(0.13) : .black.opacity(0.42),
-            radius: isFocused ? 18 : 14,
-            y: 6
+            RoundedRectangle(cornerRadius: 13)
+                .stroke(cardBorderColor, lineWidth: 1)
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleSwiftUIDrop(providers)
         }
-        .animation(.easeOut(duration: 0.14), value: isFocused)
-        .animation(.easeOut(duration: 0.14), value: hasReadyOfferBorder)
+        .animation(.easeOut(duration: 0.12), value: isFocused)
+        .animation(.easeOut(duration: 0.12), value: isAgentBusy)
+        .animation(.easeOut(duration: 0.12), value: hasUnreadOfferReady)
         .animation(.easeOut(duration: 0.12), value: isDropTargeted)
     }
 
@@ -247,14 +320,14 @@ struct ComposerView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(attachments, id: \.self) { path in
-                    attachmentPill(path)
+                    attachmentChip(path)
                 }
             }
             .padding(.horizontal, 2)
         }
     }
 
-    private func attachmentPill(_ path: String) -> some View {
+    private func attachmentChip(_ path: String) -> some View {
         let url = URL(fileURLWithPath: path)
         let ext = url.pathExtension.lowercased()
         let isImage = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "svg"].contains(ext)
@@ -262,18 +335,21 @@ struct ComposerView: View {
         return HStack(spacing: 5) {
             Image(systemName: isImage ? "photo" : "doc")
                 .font(.system(size: 10.5))
-                .foregroundStyle(LapisTheme.accentTeal)
+                .foregroundStyle(LapisTheme.textSecondary)
 
             Text(url.lastPathComponent)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 11.5))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 200, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 attachments.removeAll { $0 == path }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
             .buttonStyle(.plain)
@@ -281,67 +357,60 @@ struct ComposerView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            Capsule()
-                .fill(LapisTheme.cardElevated)
+            RoundedRectangle(cornerRadius: 8)
+                .fill(LapisTheme.textPrimary.opacity(0.06))
         )
         .overlay(
-            Capsule()
+            RoundedRectangle(cornerRadius: 8)
                 .stroke(LapisTheme.hairline, lineWidth: 1)
         )
         .help(path)
     }
 
     private var bottomToolbar: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 10) {
             attachButton
 
             ModelFlyoutPicker(
                 currentHarness: session.harness,
                 currentModel: session.model,
                 currentEffort: session.effort,
-                onSelectModel: onSelectModel
+                harnessCatalog: harnessCatalog,
+                onSelectModel: onSelectModel,
+                onSwitchHarness: onSwitchHarness
             )
 
-            effortPickerPill
+            effortMenu
 
-            threadSwitchPill
+            ViewKnob(
+                isThread: session.viewMode == "thread",
+                onToggle: onToggleView
+            )
 
-            if let offer = session.offer, draft.isEmpty || draft == filledOfferText {
-                if !offer.author.isEmpty {
-                    Button {
-                        acceptOrSendOffer(focusEditor: true)
-                    } label: {
-                        Text("from \(offer.author)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(LapisTheme.accentAmber)
-                            .brightness(isOfferPillHovered ? 0.08 : 0)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule()
-                                    .fill(LapisTheme.accentAmber.opacity(isOfferPillHovered ? 0.22 : 0.12))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(LapisTheme.accentAmber.opacity(isOfferPillHovered ? 0.52 : 0.28), lineWidth: 1)
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        isOfferPillHovered = hovering
-                    }
-                    .animation(.easeOut(duration: 0.12), value: isOfferPillHovered)
-                    .help("Click or press Tab to accept suggested prompt")
+            if let offer = session.offer,
+               !offer.author.isEmpty,
+               draft.isEmpty || draft == filledOfferText
+            {
+                Button {
+                    acceptOrSendOffer(focusEditor: true)
+                } label: {
+                    Text("from \(offer.author)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(isOfferTagHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isOfferTagHovered ? LapisTheme.textPrimary.opacity(0.06) : .clear)
+                        )
                 }
-
-                Text(draft.isEmpty ? "Tab to use · again to send" : "Tab or Return to send")
-                    .font(.system(size: 11))
-                    .foregroundStyle(LapisTheme.textTertiary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    isOfferTagHovered = hovering
+                }
+                .help("Click or press Tab to accept suggested prompt")
             }
 
             Spacer(minLength: 6)
@@ -357,90 +426,57 @@ struct ComposerView: View {
             openFilePanel()
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(LapisTheme.textSecondary)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(isAttachHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                 .frame(width: 24, height: 24)
                 .background(
-                    Circle()
-                        .fill(LapisTheme.cardElevated)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isAttachHovered ? LapisTheme.textPrimary.opacity(0.08) : .clear)
                 )
-                .overlay(
-                    Circle()
-                        .stroke(LapisTheme.hairline, lineWidth: 1)
-                )
+                .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            isAttachHovered = hovering
+        }
         .help("Attach files or images")
     }
 
-    private var effortPickerPill: some View {
-        Menu {
-            ForEach(EffortTone.allCases, id: \.self) { tone in
+    private var effortMenu: some View {
+        let currentNorm = Self.normalizeEffort(session.effort)
+        return Menu {
+            ForEach(availableEfforts, id: \.self) { effortKey in
                 Button {
-                    onSelectModel(session.model, tone.rawValue)
+                    onSelectModel(session.model, effortKey)
                 } label: {
                     HStack {
-                        Text(Self.effortLabel(tone.rawValue))
-                        if session.effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == tone.rawValue {
+                        Text(Self.effortLabel(effortKey))
+                        if Self.normalizeEffort(effortKey) == currentNorm {
                             Image(systemName: "checkmark")
                         }
                     }
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(effortAccent)
-                    .frame(width: 6, height: 6)
-                Text(session.effort.isEmpty ? "Effort" : Self.effortLabel(session.effort))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(LapisTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4.5)
-            .background(
-                Capsule()
-                    .fill(LapisTheme.cardElevated)
-            )
-            .overlay(
-                Capsule()
-                    .stroke(LapisTheme.hairline, lineWidth: 1)
-            )
+            Text("\(session.effort.isEmpty ? "Effort" : Self.effortLabel(session.effort))  ⌄")
+                .font(.system(size: 12.5))
+                .foregroundStyle(isEffortHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isEffortHovered ? LapisTheme.textPrimary.opacity(0.08) : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
-    }
-
-    private var threadSwitchPill: some View {
-        let isThread = session.viewMode == "thread"
-
-        return Button {
-            onToggleView()
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(isThread ? LapisTheme.accentTeal : LapisTheme.textTertiary.opacity(0.6))
-                    .frame(width: 6, height: 6)
-                Text("Thread")
-                    .font(.system(size: 11.5, weight: isThread ? .semibold : .medium))
-                    .foregroundStyle(isThread ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(
-                Capsule()
-                    .fill(isThread ? LapisTheme.selectedBg : LapisTheme.cardElevated)
-            )
-            .overlay(
-                Capsule()
-                    .stroke(isThread ? LapisTheme.accentTeal.opacity(0.45) : LapisTheme.hairline, lineWidth: 1)
-            )
+        .onHover { hovering in
+            isEffortHovered = hovering
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help("Toggle between Thread and Terminal view")
+        .help("Set thinking effort")
     }
 
     private var actionCircleButton: some View {
@@ -449,130 +485,159 @@ struct ComposerView: View {
                 Button {
                     onStop()
                 } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(LapisTheme.attentionCoral)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(LapisTheme.attentionCoral.opacity(0.18))
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(LapisTheme.attentionCoral.opacity(0.5), lineWidth: 1)
-                        )
+                    ZStack {
+                        Circle()
+                            .fill(isActionHovered ? LapisTheme.textPrimary.opacity(0.85) : LapisTheme.textPrimary)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(invertedInk)
+                            .frame(width: 8.5, height: 8.5)
+                    }
+                    .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .help("Stop agent")
+                .onHover { hovering in
+                    isActionHovered = hovering
+                }
+                .help("Stop agent (Esc)")
             } else {
                 Button {
-                    handleReturnSubmit()
+                    handleReturnSubmit(sendNow: false)
                 } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(hasPayload ? Color.black : LapisTheme.textTertiary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(hasPayload ? effortAccent : LapisTheme.cardElevated)
-                        )
-                        .overlay(
-                            Circle()
-                                .stroke(hasPayload ? .clear : LapisTheme.hairline, lineWidth: 1)
-                        )
+                    ZStack {
+                        Circle()
+                            .fill(
+                                hasPayload
+                                    ? (isActionHovered ? LapisTheme.textPrimary.opacity(0.85) : LapisTheme.textPrimary)
+                                    : LapisTheme.textPrimary.opacity(0.18)
+                            )
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(hasPayload ? invertedInk : LapisTheme.textTertiary)
+                    }
+                    .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasPayload)
-                .help("Send prompt (Return)")
+                .onHover { hovering in
+                    isActionHovered = hovering
+                }
+                .help(isAgentBusy ? "Queue prompt (Return) · Send now (⌘-Return)" : "Send prompt (Return)")
             }
         }
     }
 
     private func completionPopover(_ completion: CompletionMode) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch completion {
-            case .slash(let commands):
-                ForEach(Array(commands.enumerated()), id: \.element.id) { idx, item in
-                    let isSelected = idx == min(completionSelectedIndex, commands.count - 1)
-                    Button {
-                        applyCompletion(completion, index: idx)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(item.command)
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(LapisTheme.accentAmber)
-                                .frame(width: 82, alignment: .leading)
-                            Text(item.description)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(isSelected ? LapisTheme.hoverBg : .clear)
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                switch completion {
+                case .slash(let commands):
+                    ForEach(Array(commands.enumerated()), id: \.element.id) { idx, item in
+                        let isSelected = idx == min(completionSelectedIndex, commands.count - 1)
+                        Button {
+                            applyCompletion(completion, index: idx)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(item.command)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(LapisTheme.accent)
+                                    .frame(minWidth: 82, alignment: .leading)
 
-            case .file(_, let paths):
-                ForEach(Array(paths.enumerated()), id: \.element) { idx, path in
-                    let isSelected = idx == min(completionSelectedIndex, paths.count - 1)
-                    Button {
-                        applyCompletion(completion, index: idx)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 11))
-                                .foregroundStyle(LapisTheme.accentTeal)
-                            Text(path)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
+                                Text(item.description)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 8)
+
+                                Text(item.source)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(LapisTheme.textTertiary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(LapisTheme.textPrimary.opacity(0.06))
+                                    )
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(isSelected ? LapisTheme.hoverBg : .clear)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(isSelected ? LapisTheme.hoverBg : .clear)
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+
+                case .file(_, let paths):
+                    ForEach(Array(paths.enumerated()), id: \.element) { idx, path in
+                        let isSelected = idx == min(completionSelectedIndex, paths.count - 1)
+                        Button {
+                            applyCompletion(completion, index: idx)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(LapisTheme.textSecondary)
+                                Text(path)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 8)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(isSelected ? LapisTheme.hoverBg : .clear)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
+            .padding(5)
         }
-        .padding(5)
-        .frame(minWidth: 320, maxWidth: 480)
-        .background(Self.cardObsidian)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .frame(minWidth: 340, maxWidth: 520, maxHeight: 220)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(LapisTheme.cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Self.popoverBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(LapisTheme.hairline, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.45), radius: 14, y: 4)
     }
 
     // MARK: - Actions & Key Handling
 
-    private func handleReturnSubmit() {
+    private func handleReturnSubmit(sendNow: Bool) {
+        if !sendNow, let completion = activeCompletion, completion.count > 0 {
+            let idx = min(max(completionSelectedIndex, 0), completion.count - 1)
+            if case .slash(let commands) = completion,
+               commands.indices.contains(idx),
+               commands[idx].command.caseInsensitiveCompare(draft.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+            {
+                // Exact slash command typed; submit directly.
+            } else {
+                applyCompletion(completion, index: idx)
+                return
+            }
+        }
+
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
 
         let matchesFilledOffer = (filledOfferText != nil && draft == filledOfferText && attachments.isEmpty)
-        sendCurrentPayload()
+        sendCurrentPayload(sendNow: sendNow)
         if matchesFilledOffer {
             onAcceptOffer(true)
         }
     }
 
-    private func sendCurrentPayload() {
+    private func sendCurrentPayload(sendNow: Bool) {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = attachments.map { "@\($0)" }.joined(separator: " ")
         let payload: String
@@ -591,8 +656,10 @@ struct ComposerView: View {
         filledOfferText = nil
         attachments = []
         completionDismissed = false
+        historyCursor = nil
+        stashedDraft = ""
         fileMatches = []
-        onSendPrompt(payload)
+        onSendPrompt(payload, sendNow)
     }
 
     private func handleTabKey() -> Bool {
@@ -627,7 +694,7 @@ struct ComposerView: View {
         }
 
         if let filled = filledOfferText, draft == filled, !draft.isEmpty {
-            sendCurrentPayload()
+            sendCurrentPayload(sendNow: false)
             onAcceptOffer(true)
             return true
         }
@@ -640,16 +707,60 @@ struct ComposerView: View {
             completionDismissed = true
             return true
         }
+        if isAgentBusy && !hasPayload {
+            onStop()
+            return true
+        }
         onToggleView()
         return true
     }
 
-    private func moveCompletionSelection(_ delta: Int) -> Bool {
-        guard let completion = activeCompletion, completion.count > 0 else {
-            return false
+    private func handleUpArrow() -> Bool {
+        if let completion = activeCompletion, completion.count > 0 {
+            let count = completion.count
+            completionSelectedIndex = (completionSelectedIndex - 1 + count) % count
+            return true
         }
-        let count = completion.count
-        completionSelectedIndex = (completionSelectedIndex + delta + count) % count
+
+        guard !promptHistory.isEmpty else { return false }
+        if historyCursor == nil {
+            stashedDraft = draft
+            let idx = promptHistory.count - 1
+            historyCursor = idx
+            draft = promptHistory[idx]
+            return true
+        }
+        if let current = historyCursor, current > 0 {
+            let idx = current - 1
+            historyCursor = idx
+            draft = promptHistory[idx]
+            return true
+        }
+        return true
+    }
+
+    private func handleDownArrow() -> Bool {
+        if let completion = activeCompletion, completion.count > 0 {
+            let count = completion.count
+            completionSelectedIndex = (completionSelectedIndex + 1) % count
+            return true
+        }
+
+        guard let current = historyCursor else { return false }
+        if current + 1 < promptHistory.count {
+            let idx = current + 1
+            historyCursor = idx
+            draft = promptHistory[idx]
+        } else {
+            historyCursor = nil
+            draft = stashedDraft
+        }
+        return true
+    }
+
+    private func handleBackspaceOnEmpty() -> Bool {
+        guard draft.isEmpty, !attachments.isEmpty else { return false }
+        attachments.removeLast()
         return true
     }
 
@@ -657,7 +768,8 @@ struct ComposerView: View {
         switch completion {
         case .slash(let commands):
             guard commands.indices.contains(index) else { return }
-            draft = commands[index].insertText
+            let cmd = commands[index].command
+            draft = (cmd == "/model" || cmd == "/effort") ? "\(cmd) " : cmd
             completionDismissed = true
         case .file(let range, let paths):
             guard paths.indices.contains(index) else { return }
@@ -819,14 +931,23 @@ struct ComposerView: View {
         return Array(sorted.prefix(6))
     }
 
+    private static func normalizeEffort(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "med": return "medium"
+        case "extra_high", "extra high", "extrahigh": return "xhigh"
+        default: return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+
     private static func effortLabel(_ raw: String) -> String {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "minimal": return "Minimal"
         case "low": return "Low"
-        case "medium": return "Medium"
+        case "medium", "med": return "Medium"
         case "high": return "High"
-        case "xhigh": return "XHigh"
+        case "xhigh", "extra_high", "extra high", "extrahigh": return "Extra High"
         case "max": return "Max"
-        default: return raw.capitalized
+        default: return raw.isEmpty ? "Effort" : raw.capitalized
         }
     }
 }
@@ -838,11 +959,14 @@ struct ComposerTextEditor: NSViewRepresentable {
     @Binding var isFocused: Bool
     @Binding var measuredHeight: CGFloat
     let focusRequestToken: Int
-    let onSubmit: () -> Void
+    let textColor: NSColor
+    let insertionColor: NSColor
+    let onSubmit: (Bool) -> Void // sendNow
     let onTabKey: () -> Bool
     let onEscapeKey: () -> Bool
     let onUpArrow: () -> Bool
     let onDownArrow: () -> Bool
+    let onBackspaceEmpty: () -> Bool
     let onDropFilePaths: ([String]) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -869,8 +993,8 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.allowsUndo = true
         textView.font = NSFont.systemFont(ofSize: 13.5)
-        textView.textColor = NSColor(white: 0.94, alpha: 1.0)
-        textView.insertionPointColor = NSColor.white
+        textView.textColor = textColor
+        textView.insertionPointColor = insertionColor
         textView.textContainerInset = NSSize(width: 2, height: 4)
         textView.textContainer?.lineFragmentPadding = 3
         textView.textContainer?.widthTracksTextView = true
@@ -894,6 +1018,13 @@ struct ComposerTextEditor: NSViewRepresentable {
         context.coordinator.syncCallbacks(from: self)
 
         guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
+        if textView.textColor != textColor {
+            textView.textColor = textColor
+        }
+        if textView.insertionPointColor != insertionColor {
+            textView.insertionPointColor = insertionColor
+        }
+
         if textView.string != text && !textView.hasMarkedText() {
             textView.string = text
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
@@ -932,6 +1063,7 @@ struct ComposerTextEditor: NSViewRepresentable {
             textView.onEscapeKey = editor.onEscapeKey
             textView.onUpArrow = editor.onUpArrow
             textView.onDownArrow = editor.onDownArrow
+            textView.onBackspaceEmpty = editor.onBackspaceEmpty
             textView.onDropFilePaths = editor.onDropFilePaths
             textView.onFocusChange = { [weak self] focused in
                 Task { @MainActor [weak self] in
@@ -998,11 +1130,12 @@ struct ComposerTextEditor: NSViewRepresentable {
 }
 
 final class ComposerNSTextView: NSTextView {
-    var onSubmit: (() -> Void)?
+    var onSubmit: ((Bool) -> Void)?
     var onTabKey: (() -> Bool)?
     var onEscapeKey: (() -> Bool)?
     var onUpArrow: (() -> Bool)?
     var onDownArrow: (() -> Bool)?
+    var onBackspaceEmpty: (() -> Bool)?
     var onFocusChange: ((Bool) -> Void)?
     var onDropFilePaths: (([String]) -> Void)?
 
@@ -1022,6 +1155,38 @@ final class ComposerNSTextView: NSTextView {
         return resigned
     }
 
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: fileOptions) as? [URL] {
+            let paths = urls.filter(\.isFileURL).map(\.path)
+            if !paths.isEmpty {
+                onDropFilePaths?(paths)
+                return
+            }
+        }
+        if let pngData = pb.data(forType: .png) {
+            let outPath = "/tmp/lapis-paste-\(UUID().uuidString).png"
+            if (try? pngData.write(to: URL(fileURLWithPath: outPath))) != nil {
+                onDropFilePaths?([outPath])
+                return
+            }
+        }
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let image = images.first,
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:])
+        {
+            let outPath = "/tmp/lapis-paste-\(UUID().uuidString).png"
+            if (try? pngData.write(to: URL(fileURLWithPath: outPath))) != nil {
+                onDropFilePaths?([outPath])
+                return
+            }
+        }
+        super.paste(sender)
+    }
+
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText() {
             let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
@@ -1031,12 +1196,20 @@ final class ComposerNSTextView: NSTextView {
                     insertNewline(nil)
                     return
                 }
+                if modifiers == .command {
+                    onSubmit?(true)
+                    return
+                }
                 if modifiers.isEmpty {
-                    onSubmit?()
+                    onSubmit?(false)
                     return
                 }
             case 48: // Tab
                 if modifiers.isEmpty, onTabKey?() == true {
+                    return
+                }
+            case 51: // Backspace
+                if modifiers.isEmpty, string.isEmpty, onBackspaceEmpty?() == true {
                     return
                 }
             case 53: // Escape
@@ -1044,11 +1217,11 @@ final class ComposerNSTextView: NSTextView {
                     return
                 }
             case 126: // Up arrow
-                if modifiers.isEmpty, onUpArrow?() == true {
+                if modifiers.isEmpty, isCursorOnFirstVisualLine(), onUpArrow?() == true {
                     return
                 }
             case 125: // Down arrow
-                if modifiers.isEmpty, onDownArrow?() == true {
+                if modifiers.isEmpty, isCursorOnLastVisualLine(), onDownArrow?() == true {
                     return
                 }
             default:
@@ -1079,6 +1252,42 @@ final class ComposerNSTextView: NSTextView {
             return true
         }
         return super.performDragOperation(sender)
+    }
+
+    private func isCursorOnFirstVisualLine() -> Bool {
+        let sel = selectedRange()
+        guard sel.length == 0 else { return false }
+        let len = (string as NSString).length
+        if len == 0 || sel.location == 0 { return true }
+        if sel.location == len && string.hasSuffix("\n") { return false }
+        guard let layoutManager, let textContainer else {
+            return !(string as NSString).substring(to: sel.location).contains("\n")
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphCount = layoutManager.numberOfGlyphs
+        guard glyphCount > 0 else { return true }
+        let firstRect = layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let glyphIdx = layoutManager.glyphIndexForCharacter(at: min(sel.location, len - 1))
+        let curRect = layoutManager.lineFragmentRect(forGlyphAt: min(glyphIdx, glyphCount - 1), effectiveRange: nil)
+        return abs(curRect.minY - firstRect.minY) < 1.0
+    }
+
+    private func isCursorOnLastVisualLine() -> Bool {
+        let sel = selectedRange()
+        guard sel.length == 0 else { return false }
+        let len = (string as NSString).length
+        if len == 0 || sel.location >= len { return true }
+        if string.hasSuffix("\n") { return false }
+        guard let layoutManager, let textContainer else {
+            return !(string as NSString).substring(from: sel.location).contains("\n")
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphCount = layoutManager.numberOfGlyphs
+        guard glyphCount > 0 else { return true }
+        let lastRect = layoutManager.lineFragmentRect(forGlyphAt: glyphCount - 1, effectiveRange: nil)
+        let glyphIdx = layoutManager.glyphIndexForCharacter(at: min(sel.location, len - 1))
+        let curRect = layoutManager.lineFragmentRect(forGlyphAt: min(glyphIdx, glyphCount - 1), effectiveRange: nil)
+        return abs(curRect.minY - lastRect.minY) < 1.0
     }
 
     private func extractDroppedFilePaths(from sender: any NSDraggingInfo) -> [String] {

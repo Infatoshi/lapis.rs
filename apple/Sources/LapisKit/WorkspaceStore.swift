@@ -5,27 +5,64 @@ import Observation
 @Observable
 public final class WorkspaceStore {
     public var sessions: [SessionInfo] = []
+    public var categoryMetas: [CategoryMeta] = []
+    public var closedCount: Int = 0
     public var selectedSessionId: String? {
         didSet {
             if selectedSessionId != oldValue {
                 frameRevision = nil
                 renderFrame = nil
                 transcriptItems = []
+                runningTasks = []
+                terminalError = ""
+                liveThought = ""
+                workStartedAtMs = 0
+                activeStepCount = 0
                 if let id = selectedSessionId {
                     try? client.focusAgent(id: id)
+                    refreshSlashCommandsForSelected()
                 }
                 captureSelected(forceTranscript: true)
             }
         }
     }
     public var renderFrame: RenderFrame?
+    public var sideTerminalSessionId: String?
+    public var sideTerminalFrame: RenderFrame?
+    public var sideTerminalOpen: Bool = false
+    public var previewFrames: [String: RenderFrame] = [:]
+
     public var transcriptItems: [TranscriptItem] = []
+    public var runningTasks: [RunningTaskInfo] = []
+    public var terminalError: String = ""
+    public var liveThought: String = ""
+    public var workStartedAtMs: UInt64 = 0
+    public var activeStepCount: UInt32 = 0
+    public var queueMode: String = "queue"
+    public var pendingQueuedPrompts: [String: [String]] = [:]
+
     public var browserURL: String?
     public var daemonPid: UInt32 = 0
     public var lastError: String?
 
+    public var config: LapisConfig = .default
+    public var conversations: [ConversationSummary] = []
+    public var hotFolders: [String] = []
+    public var toolStatuses: [ToolStatusInfo] = []
+    public var harnessCatalog: [HarnessCatalogEntry] = []
+    public var sshHosts: [String] = []
+    public var slashCommands: [SlashCommandInfo] = []
+    public var usageSummary: UsageSummary?
+    public var searchHits: [SearchHit] = []
+    public var promptHistory: [String: [String]] = [:]
+    public var dismissedTerminalErrors: Set<String> = []
+
+    // Multi-select in sidebar for batch category moves
+    public var selectedAgentIds: Set<String> = []
+
     private let client: DaemonClient
     private var frameRevision: UInt64?
+    private var sideFrameRevision: UInt64?
     private var pollTask: Task<Void, Never>?
 
     public init(client: DaemonClient = DaemonClient()) {
@@ -36,9 +73,18 @@ public final class WorkspaceStore {
         sessions.first { $0.id == selectedSessionId }
     }
 
+    public var activeCategoryName: String? {
+        selectedSession?.category ?? categories.first
+    }
+
     public var categories: [String] {
         var seen = Set<String>()
         var ordered: [String] = []
+        for meta in categoryMetas {
+            if seen.insert(meta.name).inserted {
+                ordered.append(meta.name)
+            }
+        }
         for s in sessions {
             if seen.insert(s.category).inserted {
                 ordered.append(s.category)
@@ -47,8 +93,48 @@ public final class WorkspaceStore {
         return ordered
     }
 
+    public func categoryColorHex(for category: String) -> String {
+        if let custom = config.categoryColors[category], !custom.isEmpty {
+            return custom
+        }
+        if let meta = categoryMetas.first(where: { $0.name == category }), !meta.color.isEmpty {
+            return meta.color
+        }
+        if let s = sessions.first(where: { $0.category == category && !$0.categoryColor.isEmpty }) {
+            return s.categoryColor
+        }
+        let cycle = ["#6fa6ff", "#71cf8a", "#b69cff", "#e6c36a", "#56d0e0", "#f29ac6", "#f2777e", "#9ba5b2"]
+        let idx = categories.firstIndex(of: category) ?? 0
+        return cycle[idx % cycle.count]
+    }
+
     public func sessions(in category: String) -> [SessionInfo] {
-        sessions.filter { $0.category == category }
+        sessions.filter { $0.category == category && $0.id != sideTerminalSessionId }
+    }
+
+    /// Disambiguates duplicate folder-based titles in the same category (`~`, `~ · 2`, `~ · 3`).
+    public func displayTitle(for session: SessionInfo) -> String {
+        let base = baseDisplayTitle(for: session)
+        let peers = sessions(in: session.category)
+        let matching = peers.filter { baseDisplayTitle(for: $0) == base }
+        guard matching.count > 1, let idx = matching.firstIndex(where: { $0.id == session.id }) else {
+            return base
+        }
+        return idx == 0 ? base : "\(base) · \(idx + 1)"
+    }
+
+    private func baseDisplayTitle(for session: SessionInfo) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let homeLeaf = (home as NSString).lastPathComponent
+        let trimmed = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == homeLeaf && (session.cwd == home || session.cwd == "\(home)/" || session.cwd == "~") {
+            return "~"
+        }
+        if trimmed.isEmpty {
+            if session.cwd == home { return "~" }
+            return (session.cwd as NSString).lastPathComponent
+        }
+        return trimmed
     }
 
     #if os(macOS)
@@ -57,6 +143,9 @@ public final class WorkspaceStore {
             try client.ensureDaemonRunning(daemonBinary: daemonBinary, gatewayAddr: gatewayAddr)
             let pong = try client.ping()
             daemonPid = pong.pid
+            if let cfg = try? client.getConfig() {
+                config = cfg
+            }
             try refresh()
             if sessions.isEmpty {
                 let created = try client.spawn(title: "shell", category: "general", harness: "shell")
@@ -69,6 +158,7 @@ public final class WorkspaceStore {
                     ?? sessions.first?.id
             }
             captureSelected(forceTranscript: true)
+            refreshCatalogInBackground()
             startPolling()
         } catch {
             lastError = error.localizedDescription
@@ -79,13 +169,282 @@ public final class WorkspaceStore {
     public func refresh() throws {
         let snap = try client.listSnapshot()
         sessions = snap.sessions
+        categoryMetas = snap.categories
+        closedCount = snap.closedCount
         if let url = snap.browserUrl, !url.isEmpty {
             browserURL = url
         }
         if let sel = selectedSessionId, !sessions.contains(where: { $0.id == sel }) {
-            selectedSessionId = sessions.first?.id
+            selectedSessionId = sessions.first(where: { $0.id != sideTerminalSessionId })?.id
         }
         lastError = nil
+    }
+
+    public func saveConfig(_ next: LapisConfig) {
+        config = next
+        if let saved = try? client.updateConfig(next) {
+            config = saved
+        }
+    }
+
+    public func refreshCatalogInBackground() {
+        let cli = client
+        Task.detached(priority: .utility) {
+            let cat = try? cli.listHarnessModels()
+            let convs = try? cli.listConversations(query: nil, limit: 80)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if let cat {
+                    self.harnessCatalog = cat.harnesses
+                    self.sshHosts = cat.sshHosts
+                }
+                if let convs {
+                    self.conversations = convs.items
+                    self.hotFolders = convs.hotFolders
+                }
+            }
+        }
+    }
+
+    public func refreshSlashCommandsForSelected() {
+        guard let session = selectedSession else {
+            slashCommands = []
+            return
+        }
+        let harness = session.harness
+        let cwd = session.cwd
+        let cli = client
+        Task.detached(priority: .utility) {
+            let cmds = (try? cli.listSlashCommands(harness: harness, cwd: cwd)) ?? []
+            await MainActor.run { [weak self] in
+                self?.slashCommands = cmds
+            }
+        }
+    }
+
+    public func refreshConversations(query: String = "") {
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            if let res = try? cli.listConversations(query: query.isEmpty ? nil : query, limit: 80) {
+                await MainActor.run { [weak self] in
+                    self?.conversations = res.items
+                    self?.hotFolders = res.hotFolders
+                }
+            }
+        }
+    }
+
+    public func resumeConversation(_ conv: ConversationSummary, category: String? = nil) {
+        do {
+            let session = try client.resumeConversation(
+                harness: conv.harness,
+                conversationId: conv.id,
+                conversationPath: conv.path,
+                cwd: conv.cwd,
+                title: conv.title,
+                category: category ?? activeCategoryName
+            )
+            try refresh()
+            selectedSessionId = session.id
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func probeTools(force: Bool = false) {
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            if let tools = try? cli.probeTools(force: force) {
+                await MainActor.run { [weak self] in
+                    self?.toolStatuses = tools
+                }
+            }
+        }
+    }
+
+    public func refreshUsage() {
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            if let summary = try? cli.getUsage() {
+                await MainActor.run { [weak self] in
+                    self?.usageSummary = summary
+                }
+            }
+        }
+    }
+
+    public func searchAllSessions(query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            searchHits = sessions.filter { $0.id != sideTerminalSessionId }.map { s in
+                SearchHit(
+                    sessionId: s.id,
+                    title: displayTitle(for: s),
+                    category: s.category,
+                    harness: s.harness,
+                    cwd: s.cwd,
+                    snippet: s.judgeReason.isEmpty ? s.model : s.judgeReason,
+                    matchSource: "meta"
+                )
+            }
+            return
+        }
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            let hits = (try? cli.searchSessions(query: trimmed)) ?? []
+            await MainActor.run { [weak self] in
+                self?.searchHits = hits
+            }
+        }
+    }
+
+    public func playChime(kind: String = "finished") {
+        try? client.playChime(kind: kind)
+    }
+
+    // MARK: - Category & Session Mutations
+
+    public func createCategory(name: String, color: String? = nil) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try client.createCategory(name: trimmed, color: color)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func renameCategory(oldName: String, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldName else { return }
+        do {
+            try client.renameCategory(oldName: oldName, newName: trimmed)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func setCategoryColor(name: String, color: String) {
+        do {
+            try client.setCategoryColor(name: name, color: color)
+            var nextCfg = config
+            nextCfg.categoryColors[name] = color
+            saveConfig(nextCfg)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func removeCategory(name: String) {
+        do {
+            try client.removeCategory(name: name)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func reorderCategory(name: String, to index: Int) {
+        do {
+            try client.reorderCategory(name: name, index: index)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func renameSession(id: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try client.renameSession(id: id, title: trimmed)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func moveSession(id: String, toCategory category: String, index: Int? = nil) {
+        do {
+            try client.moveSession(id: id, category: category, index: index)
+            try refresh()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func restartSession(id: String) {
+        do {
+            let restarted = try client.restartSession(id: id)
+            try refresh()
+            selectedSessionId = restarted.id
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func reopenClosedSession() {
+        do {
+            let reopened = try client.reopenClosed()
+            try refresh()
+            selectedSessionId = reopened.id
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func switchHarness(id: String, harness: String, model: String? = nil, effort: String? = nil, carryContext: Bool = true) {
+        do {
+            let created = try client.switchHarness(id: id, harness: harness, model: model, effort: effort, carryContext: carryContext)
+            try refresh()
+            selectedSessionId = created.id
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func toggleSideTerminal(remoteHost: String? = nil) {
+        if sideTerminalOpen && remoteHost == nil {
+            sideTerminalOpen = false
+            return
+        }
+        if sideTerminalSessionId == nil || remoteHost != nil {
+            do {
+                let sess = try client.openSideTerminal(remoteHost: remoteHost, cwd: selectedSession?.cwd)
+                sideTerminalSessionId = sess.id
+                sideFrameRevision = nil
+                try refresh()
+            } catch {
+                lastError = error.localizedDescription
+                return
+            }
+        }
+        sideTerminalOpen = true
+        captureSideTerminal()
+    }
+
+    public func sendSideTerminalRaw(_ text: String) {
+        guard let id = sideTerminalSessionId, !text.isEmpty else { return }
+        try? client.send(id: id, text: text)
+        captureSideTerminal()
+    }
+
+    public func resizeSideTerminal(cols: UInt16, rows: UInt16) {
+        guard let id = sideTerminalSessionId, cols >= 4, rows >= 2 else { return }
+        try? client.resize(id: id, cols: cols, rows: rows)
+        sideFrameRevision = nil
+        captureSideTerminal()
+    }
+
+    public func scrollSideTerminal(delta: Int32) {
+        guard let id = sideTerminalSessionId, delta != 0 else { return }
+        try? client.scroll(id: id, delta: delta)
+        sideFrameRevision = nil
+        captureSideTerminal()
     }
 
     public func spawnAgent(
@@ -97,7 +456,8 @@ public final class WorkspaceStore {
         cwd: String? = nil,
         model: String? = nil,
         effort: String? = nil,
-        remoteHost: String? = nil
+        remoteHost: String? = nil,
+        mode: String? = nil
     ) {
         do {
             let session = try client.spawn(
@@ -109,9 +469,10 @@ public final class WorkspaceStore {
                 cwd: cwd,
                 model: model,
                 effort: effort,
-                remoteHost: remoteHost
+                remoteHost: remoteHost,
+                mode: mode
             )
-            sessions.append(session)
+            try refresh()
             selectedSessionId = session.id
             lastError = nil
         } catch {
@@ -130,12 +491,27 @@ public final class WorkspaceStore {
         }
     }
 
-    public func sendPrompt(_ text: String) {
-        guard let id = selectedSessionId, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
+    public func sendPrompt(_ text: String, sendNow: Bool = false) {
+        guard let id = selectedSessionId else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var hist = promptHistory[id] ?? []
+        if hist.last != trimmed {
+            hist.append(trimmed)
+            if hist.count > 100 { hist.removeFirst(hist.count - 100) }
+            promptHistory[id] = hist
         }
+        let wasWorking = selectedSession?.status == "working"
         do {
-            _ = try client.sendPrompt(id: id, text: text)
+            if sendNow {
+                _ = try client.sendNow(id: id, text: text)
+                pendingQueuedPrompts[id]?.removeAll()
+            } else {
+                if wasWorking {
+                    pendingQueuedPrompts[id, default: []].append(trimmed)
+                }
+                _ = try client.sendPrompt(id: id, text: text)
+            }
             captureSelected(forceTranscript: true)
             lastError = nil
         } catch {
@@ -206,8 +582,12 @@ public final class WorkspaceStore {
     }
 
     public func jumpToNextAttention() {
-        let candidates = sessions.filter { $0.id != selectedSessionId && ($0.needsMe || $0.offer != nil || $0.unseen) }
-        if let priority = candidates.first(where: { $0.needsMe }) ?? candidates.first {
+        let visible = sessions.filter { $0.id != sideTerminalSessionId }
+        let candidates = visible.filter { $0.id != selectedSessionId && ($0.needsMe || !$0.attentionRequests.isEmpty || $0.offer != nil || $0.unseen) }
+        if let priority = candidates.first(where: { !$0.attentionRequests.isEmpty })
+            ?? candidates.first(where: { $0.needsMe })
+            ?? candidates.first
+        {
             selectedSessionId = priority.id
         }
     }
@@ -230,21 +610,46 @@ public final class WorkspaceStore {
 
     public func stopSelected() {
         guard let id = selectedSessionId else { return }
+        try? client.send(id: id, text: "\u{1b}")
         try? client.send(id: id, text: "\u{03}")
+    }
+
+    public func captureSideTerminal() {
+        guard sideTerminalOpen, let id = sideTerminalSessionId else { return }
+        if let rendered = try? client.render(id: id, sinceRevision: sideFrameRevision) {
+            sideFrameRevision = rendered.revision
+            if !rendered.unchanged, let frame = rendered.frame {
+                sideTerminalFrame = frame
+            }
+        }
     }
 
     public func captureSelected(forceTranscript: Bool = false) {
         guard let session = selectedSession else {
             renderFrame = nil
             transcriptItems = []
+            runningTasks = []
+            terminalError = ""
+            liveThought = ""
             return
         }
         do {
             if session.viewMode == "thread" {
                 if forceTranscript && !session.conversationPath.isEmpty {
-                    let t = try client.transcript(id: session.id, maxItems: 200)
+                    let t = try client.transcript(id: session.id, maxItems: 240)
                     if t.items != transcriptItems {
                         transcriptItems = t.items
+                    }
+                    runningTasks = t.runningTasks
+                    terminalError = dismissedTerminalErrors.contains("\(session.id):\(t.terminalError)") ? "" : t.terminalError
+                    liveThought = t.liveThought
+                    workStartedAtMs = t.workStartedAtMs
+                    activeStepCount = t.activeStepCount
+                    if !t.queueMode.isEmpty {
+                        queueMode = t.queueMode
+                    }
+                    if session.status != "working" {
+                        pendingQueuedPrompts[session.id]?.removeAll()
                     }
                 }
             } else {
@@ -257,6 +662,26 @@ public final class WorkspaceStore {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    public func dismissTerminalError() {
+        guard let id = selectedSessionId, !terminalError.isEmpty else { return }
+        dismissedTerminalErrors.insert("\(id):\(terminalError)")
+        terminalError = ""
+    }
+
+    public func renderFrame(for sessionId: String) -> RenderFrame? {
+        if sessionId == selectedSessionId, let frame = renderFrame {
+            return frame
+        }
+        if let cached = previewFrames[sessionId] {
+            return cached
+        }
+        if let rendered = try? client.render(id: sessionId, sinceRevision: nil), let frame = rendered.frame {
+            previewFrames[sessionId] = frame
+            return frame
+        }
+        return nil
     }
 
     private func startPolling() {
@@ -272,6 +697,9 @@ public final class WorkspaceStore {
                     _ = try? self.refresh()
                 }
                 self.captureSelected(forceTranscript: shouldRefreshList)
+                if self.sideTerminalOpen {
+                    self.captureSideTerminal()
+                }
             }
         }
     }

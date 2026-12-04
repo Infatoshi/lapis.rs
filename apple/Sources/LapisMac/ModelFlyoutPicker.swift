@@ -1,21 +1,21 @@
 import LapisKit
 import SwiftUI
 
+/// Borderless model trigger (`Neon ⌄`) and dynamic harness-catalog flyout picker matching real Lapis.
 struct ModelFlyoutPicker: View {
     let currentHarness: String
     let currentModel: String
     let currentEffort: String
+    var harnessCatalog: [HarnessCatalogEntry] = []
     let onSelectModel: (String, String) -> Void
+    var onSwitchHarness: ((String, String, String) -> Void)? = nil
 
     @State private var isOpen = false
-    @State private var isHoveringPill = false
+    @State private var isHoveringTrigger = false
     @State private var hoveredRowId: String?
     @State private var activeFlyoutHarness: String?
     @State private var isHoveringFlyout = false
     @State private var clearFlyoutTask: Task<Void, Never>?
-
-    private static let obsidianBg = Color(red: 0x12 / 255.0, green: 0x17 / 255.0, blue: 0x21 / 255.0)
-    private static let popoverBorder = Color(red: 0x2A / 255.0, green: 0x36 / 255.0, blue: 0x4B / 255.0)
 
     private struct ModelOption: Identifiable, Equatable {
         let id: String
@@ -23,14 +23,14 @@ struct ModelFlyoutPicker: View {
         let defaultEffort: String
     }
 
-    private struct HarnessCatalog: Identifiable, Equatable {
+    private struct HarnessGroup: Identifiable, Equatable {
         let id: String
         let displayName: String
         let models: [ModelOption]
     }
 
-    private static let catalog: [HarnessCatalog] = [
-        HarnessCatalog(
+    private static let fallbackCatalog: [HarnessGroup] = [
+        HarnessGroup(
             id: "agy",
             displayName: "Antigravity",
             models: [
@@ -39,7 +39,7 @@ struct ModelFlyoutPicker: View {
                 ModelOption(id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen", defaultEffort: "medium"),
             ]
         ),
-        HarnessCatalog(
+        HarnessGroup(
             id: "claude",
             displayName: "Claude",
             models: [
@@ -49,7 +49,7 @@ struct ModelFlyoutPicker: View {
                 ModelOption(id: "claude-haiku-4-5", label: "Haiku 4.5", defaultEffort: "low"),
             ]
         ),
-        HarnessCatalog(
+        HarnessGroup(
             id: "codex",
             displayName: "Codex",
             models: [
@@ -57,93 +57,146 @@ struct ModelFlyoutPicker: View {
                 ModelOption(id: "gpt-6.2-sol", label: "GPT-6.2 Sol", defaultEffort: "high"),
             ]
         ),
-        HarnessCatalog(
+        HarnessGroup(
             id: "omp",
             displayName: "OMP",
             models: [
                 ModelOption(id: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", defaultEffort: "high"),
             ]
         ),
+        HarnessGroup(
+            id: "opencode",
+            displayName: "OpenCode",
+            models: [
+                ModelOption(id: "anthropic/claude-opus-4-5", label: "Opus 4.5", defaultEffort: "high"),
+                ModelOption(id: "openai/gpt-5.3-codex", label: "GPT-5.3 Codex", defaultEffort: "high"),
+            ]
+        ),
+        HarnessGroup(
+            id: "grok",
+            displayName: "Grok",
+            models: [
+                ModelOption(id: "grok-4", label: "Grok 4", defaultEffort: "high"),
+                ModelOption(id: "grok-3-mini", label: "Grok 3 Mini", defaultEffort: "medium"),
+            ]
+        ),
+        HarnessGroup(
+            id: "kimi",
+            displayName: "Kimi",
+            models: [
+                ModelOption(id: "kimi-k2.5", label: "Kimi K2.5", defaultEffort: "high"),
+                ModelOption(id: "kimi-k2-thinking", label: "Kimi K2 Thinking", defaultEffort: "xhigh"),
+            ]
+        ),
     ]
+
+    private var resolvedCatalog: [HarnessGroup] {
+        guard !harnessCatalog.isEmpty else {
+            return Self.fallbackCatalog
+        }
+
+        let fallbackById = Dictionary(uniqueKeysWithValues: Self.fallbackCatalog.map { ($0.id, $0) })
+        var mapped: [HarnessGroup] = []
+        var seenIds: Set<String> = []
+
+        for entry in harnessCatalog {
+            let normId = Self.canonicalHarnessId(entry.id)
+            guard !normId.isEmpty, !seenIds.contains(normId) else { continue }
+            seenIds.insert(normId)
+
+            let models: [ModelOption]
+            if !entry.models.isEmpty {
+                models = entry.models.map {
+                    ModelOption(
+                        id: $0.id,
+                        label: $0.label.isEmpty ? LapisTheme.displayModelName($0.id) : $0.label,
+                        defaultEffort: $0.defaultEffort.isEmpty ? ($0.efforts.first ?? "") : $0.defaultEffort
+                    )
+                }
+            } else if let fallback = fallbackById[normId] {
+                models = fallback.models
+            } else {
+                models = []
+            }
+
+            guard !models.isEmpty else { continue }
+            let displayName = entry.label.isEmpty ? (fallbackById[normId]?.displayName ?? normId.capitalized) : entry.label
+            mapped.append(HarnessGroup(id: normId, displayName: displayName, models: models))
+        }
+
+        return mapped.isEmpty ? Self.fallbackCatalog : mapped
+    }
 
     private var normalizedCurrentModel: String {
         currentModel.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var primaryHarness: HarnessCatalog {
-        let h = currentHarness.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let mapped: String
-        switch h {
-        case "agy", "antigravity": mapped = "agy"
-        case "claude", "claude-code": mapped = "claude"
-        case "codex": mapped = "codex"
-        case "omp": mapped = "omp"
-        default:
-            if let inferred = Self.catalog.first(where: { cat in
-                cat.models.contains { $0.id.caseInsensitiveCompare(normalizedCurrentModel) == .orderedSame }
-            }) {
-                return inferred
-            }
-            return Self.catalog[0]
+    private var primaryHarness: HarnessGroup {
+        let catalog = resolvedCatalog
+        let mapped = Self.canonicalHarnessId(currentHarness)
+        if let match = catalog.first(where: { $0.id == mapped }) {
+            return match
         }
-        return Self.catalog.first { $0.id == mapped } ?? Self.catalog[0]
+        if !normalizedCurrentModel.isEmpty,
+           let inferred = catalog.first(where: { group in
+               group.models.contains { $0.id.caseInsensitiveCompare(normalizedCurrentModel) == .orderedSame }
+           })
+        {
+            return inferred
+        }
+        return catalog[0]
     }
 
-    private var otherHarnesses: [HarnessCatalog] {
+    private var otherHarnesses: [HarnessGroup] {
         let primaryId = primaryHarness.id
-        return Self.catalog.filter { $0.id != primaryId }
+        return resolvedCatalog.filter { $0.id != primaryId }
     }
 
     private var displayModelName: String {
         if normalizedCurrentModel.isEmpty {
             return "Model"
         }
-        for group in Self.catalog {
+        for group in resolvedCatalog {
             if let match = group.models.first(where: { $0.id.caseInsensitiveCompare(normalizedCurrentModel) == .orderedSame }) {
-                return match.label
+                let short = LapisTheme.displayModelName(match.label)
+                return short.isEmpty ? match.label : short
             }
         }
-        return normalizedCurrentModel
+        let short = LapisTheme.displayModelName(normalizedCurrentModel)
+        return short.isEmpty ? normalizedCurrentModel : short
     }
 
     var body: some View {
         Button {
             isOpen.toggle()
         } label: {
-            HStack(spacing: 5) {
-                HarnessMark(
-                    harness: primaryHarness.id,
-                    size: 12,
-                    tint: LapisTheme.effortColor(currentEffort)
-                )
+            HStack(spacing: 4) {
                 EffortAuraText(
-                    text: displayModelName,
+                    displayModelName,
                     effort: currentEffort,
-                    fontSize: 12
+                    fontSize: 12.5
                 )
                 .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
+
+                Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
             .background(
-                Capsule()
-                    .fill(isOpen ? LapisTheme.selectedBg : (isHoveringPill ? LapisTheme.hoverBg : LapisTheme.cardElevated))
+                RoundedRectangle(cornerRadius: 6)
+                    .fill((isOpen || isHoveringTrigger) ? LapisTheme.textPrimary.opacity(0.08) : .clear)
             )
-            .overlay(
-                Capsule()
-                    .stroke(isOpen ? Self.popoverBorder : LapisTheme.hairline, lineWidth: 1)
-            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            isHoveringPill = hovering
+            isHoveringTrigger = hovering
         }
         .popover(isPresented: $isOpen, arrowEdge: .top) {
             popoverContent
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(LapisTheme.isLight ? .light : .dark)
         }
         .onChange(of: isOpen) { _, open in
             if !open {
@@ -154,91 +207,65 @@ struct ModelFlyoutPicker: View {
                 isHoveringFlyout = false
             }
         }
+        .help("Switch model or harness")
     }
 
     private var popoverContent: some View {
         HStack(alignment: .top, spacing: 0) {
             mainPanel
-                .frame(width: 236)
+                .frame(width: 248)
 
             if let flyoutId = activeFlyoutHarness,
                let flyoutHarness = otherHarnesses.first(where: { $0.id == flyoutId })
             {
                 Rectangle()
-                    .fill(Self.popoverBorder.opacity(0.75))
+                    .fill(LapisTheme.hairline)
                     .frame(width: 1)
 
                 flyoutPanel(for: flyoutHarness)
-                    .frame(width: 224)
+                    .frame(width: 236)
                     .transition(.opacity.combined(with: .move(edge: .leading)))
             }
         }
-        .background(Self.obsidianBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(LapisTheme.cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Self.popoverBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(LapisTheme.hairline, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.48), radius: 18, y: 8)
         .fixedSize()
         .animation(.easeOut(duration: 0.14), value: activeFlyoutHarness)
     }
 
     private var mainPanel: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                HarnessMark(
-                    harness: primaryHarness.id,
-                    size: 11,
-                    tint: LapisTheme.textSecondary
-                )
-                Text(primaryHarness.displayName.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(LapisTheme.textTertiary)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            sectionHeader(harnessId: primaryHarness.id, title: primaryHarness.displayName)
 
             ForEach(primaryHarness.models) { model in
-                modelRow(model)
+                modelRow(model, harnessId: primaryHarness.id, isSwitchingHarness: false)
             }
 
-            Rectangle()
-                .fill(Self.popoverBorder.opacity(0.65))
-                .frame(height: 1)
-                .padding(.vertical, 5)
-                .padding(.horizontal, 8)
+            if !otherHarnesses.isEmpty {
+                Rectangle()
+                    .fill(LapisTheme.hairline)
+                    .frame(height: 1)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 8)
 
-            ForEach(otherHarnesses) { harness in
-                harnessFlyoutRow(harness)
+                ForEach(otherHarnesses) { harness in
+                    harnessFlyoutRow(harness)
+                }
             }
         }
         .padding(.bottom, 6)
     }
 
-    private func flyoutPanel(for harness: HarnessCatalog) -> some View {
+    private func flyoutPanel(for harness: HarnessGroup) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                HarnessMark(
-                    harness: harness.id,
-                    size: 11,
-                    tint: LapisTheme.textSecondary
-                )
-                Text(harness.displayName.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(LapisTheme.textTertiary)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            sectionHeader(harnessId: harness.id, title: harness.displayName)
 
             ForEach(harness.models) { model in
-                modelRow(model)
+                modelRow(model, harnessId: harness.id, isSwitchingHarness: true)
             }
 
             Spacer(minLength: 0)
@@ -256,19 +283,43 @@ struct ModelFlyoutPicker: View {
         }
     }
 
-    private func modelRow(_ model: ModelOption) -> some View {
-        let isSelected = model.id.caseInsensitiveCompare(normalizedCurrentModel) == .orderedSame
-        let rowKey = "model:\(model.id)"
+    private func sectionHeader(harnessId: String, title: String) -> some View {
+        HStack(spacing: 6) {
+            HarnessMark(
+                harness: harnessId,
+                size: 11,
+                tint: LapisTheme.textSecondary
+            )
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(LapisTheme.textTertiary)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func modelRow(_ model: ModelOption, harnessId: String, isSwitchingHarness: Bool) -> some View {
+        let isSelected = !isSwitchingHarness
+            && model.id.caseInsensitiveCompare(normalizedCurrentModel) == .orderedSame
+        let rowKey = "model:\(harnessId):\(model.id)"
         let isHovered = hoveredRowId == rowKey
+        let effort = model.defaultEffort
 
         return Button {
-            onSelectModel(model.id, model.defaultEffort)
+            if isSwitchingHarness, let onSwitchHarness {
+                onSwitchHarness(harnessId, model.id, effort)
+            } else {
+                onSelectModel(model.id, effort)
+            }
             isOpen = false
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(LapisTheme.effortColor(model.defaultEffort))
+                    .foregroundStyle(LapisTheme.effortColor(effort))
                     .opacity(isSelected ? 1 : 0)
                     .frame(width: 12)
 
@@ -279,9 +330,18 @@ struct ModelFlyoutPicker: View {
 
                 Spacer(minLength: 6)
 
-                Circle()
-                    .fill(LapisTheme.effortColor(model.defaultEffort).opacity(0.85))
-                    .frame(width: 5.5, height: 5.5)
+                if let badge = Self.effortBadgeLabel(effort) {
+                    let toneColor = LapisTheme.effortColor(effort)
+                    Text(badge)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(toneColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(toneColor.opacity(0.12))
+                        )
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -296,14 +356,16 @@ struct ModelFlyoutPicker: View {
         .onHover { hovering in
             if hovering {
                 hoveredRowId = rowKey
-                scheduleFlyoutClear()
+                if !isSwitchingHarness {
+                    scheduleFlyoutClear()
+                }
             } else if hoveredRowId == rowKey {
                 hoveredRowId = nil
             }
         }
     }
 
-    private func harnessFlyoutRow(_ harness: HarnessCatalog) -> some View {
+    private func harnessFlyoutRow(_ harness: HarnessGroup) -> some View {
         let rowKey = "harness:\(harness.id)"
         let isActive = activeFlyoutHarness == harness.id
         let isHovered = hoveredRowId == rowKey
@@ -365,6 +427,30 @@ struct ModelFlyoutPicker: View {
             if !isHoveringFlyout && !(hoveredRowId?.hasPrefix("harness:") ?? false) {
                 activeFlyoutHarness = nil
             }
+        }
+    }
+
+    private static func canonicalHarnessId(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "agy", "antigravity": return "agy"
+        case "claude", "claude-code", "claude code": return "claude"
+        case "codex": return "codex"
+        case "omp": return "omp"
+        case "opencode", "open-code": return "opencode"
+        case "grok": return "grok"
+        case "kimi": return "kimi"
+        default: return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+
+    private static func effortBadgeLabel(_ raw: String) -> String? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "low", "minimal": return "Low"
+        case "medium", "med": return "Med"
+        case "high": return "High"
+        case "xhigh", "extra_high", "extra high", "extrahigh": return "XHigh"
+        case "max": return "Max"
+        default: return nil
         }
     }
 }

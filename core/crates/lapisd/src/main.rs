@@ -1,17 +1,22 @@
 mod attention_judge;
+mod config;
 mod context_meter;
+mod conversation_index;
 mod gateway;
 mod importer;
 mod next_prompt;
 mod pty;
+mod tools_and_models;
 mod turn_watcher;
+mod usage_meter;
 mod workspace_mirror;
 
 use attention_judge::sha256_hex;
 use context_meter::{measure_transcript_context, window_for_model};
 use lapis_core::{
-    DaemonRequest, DaemonResponse, OfferInfo, PROTOCOL_VERSION, RenderFrameDto, SessionInfo,
-    StyledRunDto, default_socket_path, normalize_model_display, parse_transcript_file,
+    AttentionRequestDto, CategoryMetaDto, DaemonRequest, DaemonResponse, LapisConfigDto,
+    OfferInfo, PROTOCOL_VERSION, RenderFrameDto, SearchHitDto, SessionInfo, StyledRunDto,
+    default_socket_path, detect_terminal_error, normalize_model_display, parse_transcript_file,
 };
 use pty::PtySession;
 use serde::{Deserialize, Serialize};
@@ -26,10 +31,11 @@ use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use workspace_mirror::{
-    MirroredSession, category_color_for, forward_to_lapis_control_sock, load_live_lapis_mirror,
+    MirroredSession, category_color_by_order, category_color_for, forward_to_lapis_control_sock,
+    load_live_lapis_mirror, named_category_color,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,10 +63,25 @@ struct PersistedState {
     sessions: Vec<SavedSession>,
 }
 
+#[derive(Debug, Clone)]
+struct ClosedAgentSpec {
+    title: String,
+    category: String,
+    harness: String,
+    program: String,
+    args: Vec<String>,
+    cwd: String,
+    model: String,
+    effort: String,
+    conversation_path: String,
+    remote_host: String,
+}
+
 struct SessionRecord {
     id: String,
     title: String,
     program: String,
+    args: Vec<String>,
     cwd: String,
     pty: Option<PtySession>,
     mirrored: bool,
@@ -79,13 +100,19 @@ struct SessionRecord {
     context_tokens: u64,
     context_window: u64,
     offer: Option<OfferInfo>,
+    attention_requests: Vec<AttentionRequestDto>,
+    turn_started_at_ms: u64,
+    queue_mode: String,
     draft_text: String,
 }
 
 impl SessionRecord {
+    #[allow(clippy::too_many_arguments)]
     fn from_pty(
         pty: PtySession,
+        args: Vec<String>,
         category: String,
+        category_color: String,
         harness: String,
         model: String,
         effort: String,
@@ -97,12 +124,13 @@ impl SessionRecord {
         let title = pty.title.clone();
         let program = pty.program.clone();
         let cwd = pty.cwd.clone();
-        let category_color = category_color_for(&category).to_string();
         let context_window = window_for_model(&model, &model);
+        let queue_mode = default_queue_mode(&harness);
         Self {
             id,
             title,
             program,
+            args,
             cwd,
             pty: Some(pty),
             mirrored: false,
@@ -121,15 +149,24 @@ impl SessionRecord {
             context_tokens: 0,
             context_window,
             offer: None,
+            attention_requests: Vec::new(),
+            turn_started_at_ms: 0,
+            queue_mode,
             draft_text: String::new(),
         }
     }
 
     fn from_mirrored(m: MirroredSession) -> Self {
+        let queue_mode = if m.queue_mode.is_empty() {
+            default_queue_mode(&m.harness)
+        } else {
+            m.queue_mode
+        };
         Self {
             id: m.id,
             title: m.title,
             program: m.program,
+            args: Vec::new(),
             cwd: m.cwd,
             pty: None,
             mirrored: true,
@@ -152,15 +189,20 @@ impl SessionRecord {
             context_tokens: m.context_tokens,
             context_window: m.context_window,
             offer: m.offer,
+            attention_requests: m.attention_requests,
+            turn_started_at_ms: m.turn_started_at_ms,
+            queue_mode,
             draft_text: String::new(),
         }
     }
 
-    fn update_from_mirrored(&mut self, m: MirroredSession) -> bool {
+    fn update_from_mirrored(&mut self, m: MirroredSession, custom_cat_color: Option<&str>) -> bool {
         let prev_needs_me = self.needs_me;
         self.title = m.title;
         self.category = m.category;
-        self.category_color = m.category_color;
+        self.category_color = custom_cat_color
+            .map(str::to_string)
+            .unwrap_or(m.category_color);
         self.harness = m.harness;
         self.program = m.program;
         self.cwd = m.cwd;
@@ -185,6 +227,10 @@ impl SessionRecord {
             self.context_window = m.context_window;
         }
         self.offer = m.offer;
+        self.attention_requests = m.attention_requests;
+        if m.turn_started_at_ms > 0 {
+            self.turn_started_at_ms = m.turn_started_at_ms;
+        }
         !prev_needs_me && self.needs_me
     }
 
@@ -225,53 +271,131 @@ impl SessionRecord {
             context_window: self.context_window,
             mirrored: self.mirrored,
             offer: self.offer.clone(),
+            attention_requests: self.attention_requests.clone(),
+            turn_started_at_ms: self.turn_started_at_ms,
+            queue_mode: self.queue_mode.clone(),
         }
     }
+
+    fn to_closed_spec(&self) -> ClosedAgentSpec {
+        ClosedAgentSpec {
+            title: self.title.clone(),
+            category: self.category.clone(),
+            harness: self.harness.clone(),
+            program: self.program.clone(),
+            args: self.args.clone(),
+            cwd: self.cwd.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            conversation_path: self.conversation_path.clone(),
+            remote_host: self.remote_host.clone(),
+        }
+    }
+}
+
+fn default_queue_mode(harness: &str) -> String {
+    match harness {
+        "codex" => "steer".into(),
+        _ => "queue".into(),
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 struct DaemonState {
     sessions: HashMap<String, SessionRecord>,
     order: Vec<String>,
+    categories: Vec<CategoryMetaDto>,
+    closed_stack: Vec<ClosedAgentSpec>,
     dismissed_mirrors: HashSet<String>,
     focused_id: Option<String>,
     browser_url: Option<String>,
     state_path: Option<PathBuf>,
+    config: LapisConfigDto,
 }
 
 impl DaemonState {
     fn new(state_path: Option<PathBuf>) -> Self {
+        let cfg = config::load_config();
         Self {
             sessions: HashMap::new(),
             order: Vec::new(),
+            categories: Vec::new(),
+            closed_stack: Vec::new(),
             dismissed_mirrors: HashSet::new(),
             focused_id: None,
             browser_url: None,
             state_path,
+            config: cfg,
         }
     }
 
+    fn ensure_category(&mut self, name: &str, explicit_color: Option<&str>) -> String {
+        let clean = name.trim();
+        let target = if clean.is_empty() { "general" } else { clean };
+        if let Some(existing) = self.categories.iter_mut().find(|c| c.name == target) {
+            if let Some(col) = explicit_color {
+                let resolved = resolve_color_hex(col).unwrap_or_else(|| existing.color.clone());
+                existing.color = resolved.clone();
+                return resolved;
+            }
+            return existing.color.clone();
+        }
+        let color = explicit_color
+            .and_then(resolve_color_hex)
+            .or_else(|| self.config.category_colors.get(target).cloned())
+            .unwrap_or_else(|| category_color_by_order(self.categories.len()).to_string());
+        self.categories.push(CategoryMetaDto {
+            name: target.to_string(),
+            color: color.clone(),
+        });
+        color
+    }
+
     fn list(&self) -> Vec<SessionInfo> {
-        self.order
+        let mut out: Vec<SessionInfo> = self
+            .order
             .iter()
             .filter_map(|id| self.sessions.get(id))
             .map(SessionRecord::info)
-            .collect()
+            .collect();
+        // Keep sessions grouped by self.categories order when reordered
+        let cat_rank: HashMap<&str, usize> = self
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.name.as_str(), i))
+            .collect();
+        out.sort_by_key(|s| cat_rank.get(s.category.as_str()).copied().unwrap_or(usize::MAX));
+        out
     }
 
     fn apply_mirror_snapshot(&mut self, mirrored: Vec<MirroredSession>, notify_chime: bool) {
         let mut live_ids = HashSet::with_capacity(mirrored.len());
         let mut flipped_needs_me = false;
 
-        for m in mirrored {
+        for mut m in mirrored {
             if self.dismissed_mirrors.contains(&m.id) {
                 continue;
             }
+            let cat_color = self.ensure_category(&m.category, Some(&m.category_color));
+            let custom_override = self.config.category_colors.get(&m.category).cloned();
+            if let Some(ref c) = custom_override {
+                m.category_color = c.clone();
+            } else {
+                m.category_color = cat_color;
+            }
             live_ids.insert(m.id.clone());
             if let Some(existing) = self.sessions.get_mut(&m.id) {
-                if existing.mirrored {
-                    if existing.update_from_mirrored(m) {
-                        flipped_needs_me = true;
-                    }
+                if existing.mirrored
+                    && existing.update_from_mirrored(m, custom_override.as_deref())
+                {
+                    flipped_needs_me = true;
                 }
             } else {
                 let id = m.id.clone();
@@ -280,7 +404,6 @@ impl DaemonState {
             }
         }
 
-        // Remove stale mirrored sessions that no longer exist in workspace.json.
         let stale: Vec<String> = self
             .sessions
             .iter()
@@ -305,8 +428,8 @@ impl DaemonState {
                 .cloned();
         }
 
-        if notify_chime {
-            turn_watcher::notify_if_needs_me_flipped(false, flipped_needs_me);
+        if notify_chime && flipped_needs_me && self.config.alert_sound {
+            turn_watcher::notify_if_needs_me_flipped(false, true);
         }
     }
 
@@ -352,6 +475,14 @@ impl DaemonState {
     }
 }
 
+fn resolve_color_hex(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('#') && trimmed.len() >= 4 {
+        return Some(trimmed.to_string());
+    }
+    named_category_color(trimmed).map(str::to_string)
+}
+
 fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
     RenderFrameDto {
         cols: frame.cols,
@@ -385,12 +516,12 @@ fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
 }
 
 fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
-    let bg = 0x0B0E14u32;
+    let bg = 0x262624u32;
     let lines = vec![
         vec![],
         vec![StyledRunDto {
             text: format!("  ● LIVE MIRRORED SESSION · {}", rec.title),
-            fg: 0x6EE7B7,
+            fg: 0x7FA86A,
             bg,
             flags: 1,
         }],
@@ -403,32 +534,32 @@ fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
                 rec.effort,
                 rec.status
             ),
-            fg: 0xCBD5E1,
+            fg: 0xE8E6DC,
             bg,
             flags: 0,
         }],
         vec![StyledRunDto {
             text: format!("  Directory: {}", rec.cwd),
-            fg: 0x94A3B8,
+            fg: 0xA6A39A,
             bg,
             flags: 0,
         }],
         vec![],
         vec![StyledRunDto {
             text: "  This session's PTY is owned by your live Lapis instance (zero process duplication).".into(),
-            fg: 0x94A3B8,
+            fg: 0xA6A39A,
             bg,
             flags: 0,
         }],
         vec![StyledRunDto {
-            text: "  Switch to Thread view to inspect the live transcript and forward prompts safely,".into(),
-            fg: 0xE59B4B,
+            text: "  Click Thread (bottom-right) to inspect the live transcript and forward prompts safely,".into(),
+            fg: 0xD97757,
             bg,
             flags: 0,
         }],
         vec![StyledRunDto {
-            text: "  or press ⌘N to launch a native libghostty-vt PTY session inside LapisNext.".into(),
-            fg: 0xE59B4B,
+            text: "  or press ⌘T / ⌘⇧N to launch a native libghostty-vt PTY session inside LapisNext.".into(),
+            fg: 0xD97757,
             bg,
             flags: 0,
         }],
@@ -445,10 +576,119 @@ fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
         scroll_total: 32,
         scroll_offset: 0,
         scroll_len: 32,
-        default_fg: 0xE2E8F0,
+        default_fg: 0xE8E6DC,
         default_bg: bg,
         lines,
     }
+}
+
+fn build_harness_launch(
+    harness: &str,
+    program_override: Option<String>,
+    args_override: Option<Vec<String>>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    mode: Option<&str>,
+    resume_id: Option<&str>,
+) -> (String, Vec<String>) {
+    if let Some(prog) = program_override {
+        if let Some(args) = args_override {
+            return (prog, args);
+        }
+        if harness == "shell" {
+            return (prog, Vec::new());
+        }
+    }
+
+    let resolve_bin = |name: &str| -> String {
+        if let Some(home) = env::var_os("HOME") {
+            let local = PathBuf::from(home).join(".local/bin").join(name);
+            if local.exists() {
+                return local.to_string_lossy().into_owned();
+            }
+        }
+        name.to_string()
+    };
+
+    let mut args = args_override.unwrap_or_default();
+    let prog = match harness {
+        "agy" => {
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                args.extend(["--model".into(), m.to_string()]);
+            }
+            if let Some(e) = effort.filter(|s| !s.is_empty()) {
+                args.extend(["--effort".into(), e.to_string()]);
+            }
+            if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
+                args.extend(["--conversation".into(), r.to_string()]);
+            }
+            resolve_bin("agy")
+        }
+        "claude" => {
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                args.extend(["--model".into(), m.to_string()]);
+            }
+            if let Some(e) = effort.filter(|s| !s.is_empty()) {
+                let eff = if e == "xhigh" { "high" } else { e };
+                args.extend(["--effort".into(), eff.to_string()]);
+            }
+            match mode.unwrap_or("edits") {
+                "auto" => args.extend(["--permission-mode".into(), "auto".into()]),
+                "full" => args.extend(["--permission-mode".into(), "bypassPermissions".into()]),
+                _ => args.extend(["--permission-mode".into(), "acceptEdits".into()]),
+            }
+            if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
+                args.extend(["--resume".into(), r.to_string()]);
+            }
+            resolve_bin("claude")
+        }
+        "codex" => {
+            args.extend([
+                "--no-alt-screen".into(),
+                "-c".into(),
+                "check_for_update_on_startup=false".into(),
+            ]);
+            if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
+                args.extend(["resume".into(), r.to_string()]);
+            }
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                args.extend(["-m".into(), m.to_string()]);
+            }
+            if let Some(e) = effort.filter(|s| !s.is_empty()) {
+                args.extend(["-c".into(), format!("model_reasoning_effort={e}")]);
+            }
+            match mode.unwrap_or("edits") {
+                "full" => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
+                "auto" => args.extend(["-a".into(), "never".into(), "-s".into(), "workspace-write".into()]),
+                _ => args.extend(["-a".into(), "on-request".into(), "-s".into(), "workspace-write".into()]),
+            }
+            resolve_bin("codex")
+        }
+        "omp" => {
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                args.push(format!("--model={m}"));
+            }
+            if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
+                args.extend(["--resume".into(), r.to_string()]);
+            }
+            resolve_bin("omp")
+        }
+        "opencode" | "grok" | "kimi" => {
+            if harness == "grok" {
+                args.push("--fullscreen".into());
+            }
+            if let Some(m) = model.filter(|s| !s.is_empty()) {
+                args.extend(["-m".into(), m.to_string()]);
+            }
+            if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
+                let flag = if harness == "grok" { "-r" } else { "--session" };
+                args.extend([flag.into(), r.to_string()]);
+            }
+            resolve_bin(harness)
+        }
+        _ => env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string()),
+    };
+    (prog, args)
 }
 
 fn build_remote_ssh_args(host: &str, cwd: &str, program: &str, args: &[String]) -> Vec<String> {
@@ -484,6 +724,133 @@ fn mirror_enabled() -> bool {
     env::var("LAPIS_NEXT_DISABLE_MIRROR").ok().as_deref() != Some("1")
 }
 
+#[allow(clippy::too_many_arguments)]
+fn spawn_native_session(
+    state: &Arc<Mutex<DaemonState>>,
+    title: Option<String>,
+    category: Option<String>,
+    harness: Option<String>,
+    program: Option<String>,
+    args: Option<Vec<String>>,
+    cwd: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    model: Option<String>,
+    effort: Option<String>,
+    conversation_path: Option<String>,
+    remote_host: Option<String>,
+    mode: Option<String>,
+    resume_id: Option<String>,
+) -> DaemonResponse {
+    let id = Uuid::new_v4().to_string();
+    let harness = harness.unwrap_or_else(|| "shell".into());
+    let category = category.unwrap_or_else(|| "general".into());
+    let remote_host = remote_host.unwrap_or_default();
+    let cwd = cwd.unwrap_or_else(|| env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()));
+    let (raw_program, raw_args) = build_harness_launch(
+        &harness,
+        program,
+        args,
+        model.as_deref(),
+        effort.as_deref(),
+        mode.as_deref(),
+        resume_id.as_deref(),
+    );
+    let title = title.unwrap_or_else(|| {
+        Path::new(&raw_program)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("shell")
+            .to_string()
+    });
+    let cols = cols.unwrap_or(100);
+    let rows = rows.unwrap_or(32);
+
+    let (spawn_prog, spawn_args, spawn_cwd) = if !remote_host.is_empty() {
+        (
+            "/usr/bin/ssh".to_string(),
+            build_remote_ssh_args(&remote_host, &cwd, &raw_program, &raw_args),
+            env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()),
+        )
+    } else {
+        (raw_program.clone(), raw_args.clone(), cwd.clone())
+    };
+
+    let (norm_model, norm_effort) =
+        normalize_model_display(model.as_deref().unwrap_or(""), effort.as_deref().unwrap_or(""));
+    let conv_path = conversation_path.unwrap_or_default();
+    let view_mode = if !conv_path.is_empty() || harness != "shell" {
+        "thread".to_string()
+    } else {
+        "terminal".to_string()
+    };
+
+    match PtySession::spawn(
+        id.clone(),
+        title,
+        spawn_prog,
+        spawn_args,
+        spawn_cwd,
+        cols,
+        rows,
+    ) {
+        Ok(pty) => {
+            let cat_color = state
+                .lock()
+                .map(|mut g| g.ensure_category(&category, None))
+                .unwrap_or_else(|_| category_color_for(&category).to_string());
+            let mut record = SessionRecord::from_pty(
+                pty,
+                raw_args,
+                category,
+                cat_color,
+                harness,
+                norm_model,
+                norm_effort,
+                view_mode,
+                conv_path,
+                remote_host,
+            );
+            if !record.conversation_path.is_empty() {
+                if let Ok(parsed) = parse_transcript_file(
+                    Path::new(&record.conversation_path),
+                    Some(&record.harness),
+                    5,
+                ) {
+                    if !parsed.model.is_empty() {
+                        record.model = parsed.model;
+                    }
+                    if !parsed.effort.is_empty() {
+                        record.effort = parsed.effort;
+                    }
+                }
+                let usage = measure_transcript_context(
+                    Path::new(&record.conversation_path),
+                    &record.harness,
+                    &record.model,
+                );
+                record.context_tokens = usage.tokens;
+                record.context_window = usage.window;
+            }
+            let info = record.info();
+            if let Ok(mut guard) = state.lock() {
+                guard.order.push(id.clone());
+                if guard.focused_id.is_none() {
+                    guard.focused_id = Some(id.clone());
+                }
+                guard.sessions.insert(id, record);
+                guard.persist();
+                DaemonResponse::Spawned { session: info }
+            } else {
+                DaemonResponse::Error {
+                    error: "daemon state poisoned".into(),
+                }
+            }
+        }
+        Err(error) => DaemonResponse::Error { error },
+    }
+}
+
 fn handle_request(
     req: DaemonRequest,
     state: &Arc<Mutex<DaemonState>>,
@@ -501,8 +868,10 @@ fn handle_request(
         DaemonRequest::List => match state.lock() {
             Ok(guard) => DaemonResponse::Sessions {
                 sessions: guard.list(),
+                categories: guard.categories.clone(),
                 focused_id: guard.focused_id.clone(),
                 browser_url: guard.browser_url.clone(),
+                closed_count: guard.closed_stack.len(),
             },
             Err(_) => DaemonResponse::Error {
                 error: "daemon state poisoned".into(),
@@ -541,108 +910,24 @@ fn handle_request(
             effort,
             conversation_path,
             remote_host,
-        } => {
-            let id = Uuid::new_v4().to_string();
-            let harness = harness.unwrap_or_else(|| "shell".into());
-            let category = category.unwrap_or_else(|| "general".into());
-            let remote_host = remote_host.unwrap_or_default();
-            let raw_program = program.unwrap_or_else(|| {
-                env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
-            });
-            let raw_args = args.unwrap_or_default();
-            let cwd = cwd.unwrap_or_else(|| {
-                env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())
-            });
-            let title = title.unwrap_or_else(|| {
-                Path::new(&raw_program)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("shell")
-                    .to_string()
-            });
-            let cols = cols.unwrap_or(100);
-            let rows = rows.unwrap_or(32);
-
-            let (spawn_prog, spawn_args, spawn_cwd) = if !remote_host.is_empty() {
-                (
-                    "/usr/bin/ssh".to_string(),
-                    build_remote_ssh_args(&remote_host, &cwd, &raw_program, &raw_args),
-                    env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()),
-                )
-            } else {
-                (raw_program.clone(), raw_args, cwd.clone())
-            };
-
-            let (norm_model, norm_effort) = normalize_model_display(
-                model.as_deref().unwrap_or(""),
-                effort.as_deref().unwrap_or(""),
-            );
-            let conv_path = conversation_path.unwrap_or_default();
-            let view_mode = if !conv_path.is_empty() || harness != "shell" {
-                "thread".to_string()
-            } else {
-                "terminal".to_string()
-            };
-
-            match PtySession::spawn(
-                id.clone(),
-                title,
-                spawn_prog,
-                spawn_args,
-                spawn_cwd,
-                cols,
-                rows,
-            ) {
-                Ok(pty) => {
-                    let mut record = SessionRecord::from_pty(
-                        pty,
-                        category,
-                        harness,
-                        norm_model,
-                        norm_effort,
-                        view_mode,
-                        conv_path,
-                        remote_host,
-                    );
-                    if !record.conversation_path.is_empty() {
-                        if let Ok(parsed) = parse_transcript_file(
-                            Path::new(&record.conversation_path),
-                            Some(&record.harness),
-                            5,
-                        ) {
-                            if !parsed.model.is_empty() {
-                                record.model = parsed.model;
-                            }
-                            if !parsed.effort.is_empty() {
-                                record.effort = parsed.effort;
-                            }
-                        }
-                        let usage = measure_transcript_context(
-                            Path::new(&record.conversation_path),
-                            &record.harness,
-                            &record.model,
-                        );
-                        record.context_tokens = usage.tokens;
-                        record.context_window = usage.window;
-                    }
-                    let info = record.info();
-                    if let Ok(mut guard) = state.lock() {
-                        guard.order.push(id.clone());
-                        if guard.focused_id.is_none() {
-                            guard.focused_id = Some(id.clone());
-                        }
-                        guard.sessions.insert(id, record);
-                        guard.persist();
-                        DaemonResponse::Spawned { session: info }
-                    } else {
-                        DaemonResponse::Error {
-                            error: "daemon state poisoned".into(),
-                        }
-                    }
-                }
-                Err(error) => DaemonResponse::Error { error },
-            }
-        }
+            mode,
+        } => spawn_native_session(
+            state,
+            title,
+            category,
+            harness,
+            program,
+            args,
+            cwd,
+            cols,
+            rows,
+            model,
+            effort,
+            conversation_path,
+            remote_host,
+            mode,
+            None,
+        ),
         DaemonRequest::Send { id, text } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
                 Some(rec) => {
@@ -712,6 +997,70 @@ fn handle_request(
                                     rec.draft_text.clear();
                                     rec.offer = None;
                                     rec.status = "working".into();
+                                    rec.turn_started_at_ms = now_ms();
+                                    false
+                                }
+                                Err(error) => return DaemonResponse::Error { error },
+                            }
+                        } else {
+                            return DaemonResponse::Error {
+                                error: "session has no PTY".into(),
+                            };
+                        }
+                    }
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored
+                && let Err(error) = forward_to_lapis_control_sock("sendPrompt", &id, Some(&text))
+            {
+                return DaemonResponse::Error { error };
+            }
+            DaemonResponse::PromptAck {
+                id,
+                sha256: hash,
+                sent: true,
+            }
+        }
+        DaemonRequest::SendNow { id, text } => {
+            let hash = sha256_hex(text.as_bytes());
+            let is_mirrored = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                    Some(rec) => {
+                        if rec.mirrored {
+                            rec.draft_text.clear();
+                            rec.offer = None;
+                            true
+                        } else if let Some(pty) = &rec.pty {
+                            // Harness-specific immediate steer / interrupt-and-send matching Moonshot:
+                            // Claude: prompt + Ctrl-X Ctrl-S; Codex: Esc then prompt; Agy: text + Alt-M
+                            let res = match rec.harness.as_str() {
+                                "claude" => pty
+                                    .write_input(format!("{text}\r").as_bytes())
+                                    .and_then(|()| pty.write_input(b"\x18\x13")),
+                                "codex" => pty
+                                    .write_input(b"\x1b")
+                                    .and_then(|()| pty.write_input(format!("{text}\r").as_bytes())),
+                                "agy" => pty.write_input(format!("{text}\x1bm").as_bytes()),
+                                _ => pty
+                                    .write_input(b"\x1b")
+                                    .and_then(|()| pty.write_input(format!("{text}\r").as_bytes())),
+                            };
+                            match res {
+                                Ok(()) => {
+                                    rec.draft_text.clear();
+                                    rec.offer = None;
+                                    rec.status = "working".into();
+                                    rec.turn_started_at_ms = now_ms();
                                     false
                                 }
                                 Err(error) => return DaemonResponse::Error { error },
@@ -856,13 +1205,18 @@ fn handle_request(
             },
         },
         DaemonRequest::Transcript { id, max_items } => {
-            let (conv_path, harness, model, effort) = match state.lock() {
+            let (conv_path, harness, model, effort, plain_screen, queue_mode) = match state.lock() {
                 Ok(guard) => match guard.sessions.get(&id) {
                     Some(rec) => (
                         rec.conversation_path.clone(),
                         rec.harness.clone(),
                         rec.model.clone(),
                         rec.effort.clone(),
+                        rec.pty
+                            .as_ref()
+                            .and_then(|p| p.capture_plain().ok())
+                            .unwrap_or_default(),
+                        rec.queue_mode.clone(),
                     ),
                     None => {
                         return DaemonResponse::Error {
@@ -877,17 +1231,28 @@ fn handle_request(
                 }
             };
 
+            let terminal_error = if !plain_screen.is_empty() {
+                detect_terminal_error(&plain_screen)
+            } else {
+                String::new()
+            };
+
             if conv_path.is_empty() {
                 return DaemonResponse::Transcript {
                     id,
                     model,
                     effort,
                     items: Vec::new(),
+                    running_tasks: Vec::new(),
+                    terminal_error,
+                    live_thought: String::new(),
+                    work_started_at_ms: 0,
+                    active_step_count: 0,
+                    queue_mode,
                 };
             }
 
-            let limit = max_items.unwrap_or(200);
-            // Parse transcript and measure context OUTSIDE the daemon state mutex.
+            let limit = max_items.unwrap_or(240);
             match parse_transcript_file(Path::new(&conv_path), Some(&harness), limit) {
                 Ok(parsed) => {
                     let eff_model = if !parsed.model.is_empty() {
@@ -900,7 +1265,13 @@ fn handle_request(
                     } else {
                         effort
                     };
-                    let usage = measure_transcript_context(Path::new(&conv_path), &harness, &eff_model);
+                    let eff_queue_mode = if !parsed.queue_mode.is_empty() {
+                        parsed.queue_mode.clone()
+                    } else {
+                        queue_mode
+                    };
+                    let usage =
+                        measure_transcript_context(Path::new(&conv_path), &harness, &eff_model);
                     if let Ok(mut guard) = state.lock()
                         && let Some(rec) = guard.sessions.get_mut(&id)
                     {
@@ -916,12 +1287,19 @@ fn handle_request(
                         if usage.window > 0 {
                             rec.context_window = usage.window;
                         }
+                        rec.queue_mode = eff_queue_mode.clone();
                     }
                     DaemonResponse::Transcript {
                         id,
                         model: eff_model,
                         effort: eff_effort,
                         items: parsed.items,
+                        running_tasks: parsed.running_tasks,
+                        terminal_error,
+                        live_thought: parsed.live_thought,
+                        work_started_at_ms: parsed.work_started_at_ms,
+                        active_step_count: parsed.active_step_count,
+                        queue_mode: eff_queue_mode,
                     }
                 }
                 Err(error) => DaemonResponse::Error { error },
@@ -1101,13 +1479,477 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
+        // MARK: - Category & Session Workspace Mutations
+        DaemonRequest::CreateCategory { name, color } => match state.lock() {
+            Ok(mut guard) => {
+                let resolved = guard.ensure_category(&name, color.as_deref());
+                guard.config.category_colors.insert(name.trim().to_string(), resolved);
+                let _ = config::save_config(&guard.config);
+                DaemonResponse::Ok {
+                    message: "category created".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::RenameCategory { old_name, new_name } => match state.lock() {
+            Ok(mut guard) => {
+                let clean = new_name.trim().to_string();
+                if clean.is_empty() {
+                    return DaemonResponse::Error {
+                        error: "category name cannot be empty".into(),
+                    };
+                }
+                if let Some(cat) = guard.categories.iter_mut().find(|c| c.name == old_name) {
+                    cat.name = clean.clone();
+                }
+                if let Some(col) = guard.config.category_colors.remove(&old_name) {
+                    guard.config.category_colors.insert(clean.clone(), col);
+                    let _ = config::save_config(&guard.config);
+                }
+                for rec in guard.sessions.values_mut() {
+                    if rec.category == old_name {
+                        rec.category = clean.clone();
+                    }
+                }
+                guard.persist();
+                DaemonResponse::Ok {
+                    message: "category renamed".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::SetCategoryColor { name, color } => match state.lock() {
+            Ok(mut guard) => {
+                let hex = resolve_color_hex(&color).unwrap_or_else(|| color.clone());
+                let _ = guard.ensure_category(&name, Some(&hex));
+                guard.config.category_colors.insert(name.clone(), hex.clone());
+                for rec in guard.sessions.values_mut() {
+                    if rec.category == name {
+                        rec.category_color = hex.clone();
+                    }
+                }
+                let _ = config::save_config(&guard.config);
+                DaemonResponse::Ok {
+                    message: "category color updated".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::RemoveCategory { name } => match state.lock() {
+            Ok(mut guard) => {
+                if guard.categories.len() <= 1 {
+                    return DaemonResponse::Error {
+                        error: "cannot remove the last category".into(),
+                    };
+                }
+                let has_sessions = guard.sessions.values().any(|s| s.category == name);
+                if has_sessions {
+                    return DaemonResponse::Error {
+                        error: format!("category '{name}' is not empty"),
+                    };
+                }
+                guard.categories.retain(|c| c.name != name);
+                guard.config.category_colors.remove(&name);
+                let _ = config::save_config(&guard.config);
+                DaemonResponse::Ok {
+                    message: "category removed".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::ReorderCategory { name, index } => match state.lock() {
+            Ok(mut guard) => {
+                if let Some(pos) = guard.categories.iter().position(|c| c.name == name) {
+                    let item = guard.categories.remove(pos);
+                    let target = index.min(guard.categories.len());
+                    guard.categories.insert(target, item);
+                }
+                DaemonResponse::Ok {
+                    message: "category reordered".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::RenameSession { id, title } => match state.lock() {
+            Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                Some(rec) => {
+                    rec.title = title.trim().to_string();
+                    guard.persist();
+                    DaemonResponse::Ok {
+                        message: "session renamed".into(),
+                    }
+                }
+                None => DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                },
+            },
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::MoveSession { id, category, index } => match state.lock() {
+            Ok(mut guard) => {
+                let color = guard.ensure_category(&category, None);
+                if let Some(rec) = guard.sessions.get_mut(&id) {
+                    rec.category = category.clone();
+                    rec.category_color = color;
+                } else {
+                    return DaemonResponse::Error {
+                        error: format!("unknown session {id}"),
+                    };
+                }
+                if let Some(target_idx) = index {
+                    guard.order.retain(|x| x != &id);
+                    let clamped = target_idx.min(guard.order.len());
+                    guard.order.insert(clamped, id);
+                }
+                guard.persist();
+                DaemonResponse::Ok {
+                    message: "session moved".into(),
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::RestartSession { id } => {
+            let spec = match state.lock() {
+                Ok(guard) => guard.sessions.get(&id).map(SessionRecord::to_closed_spec),
+                Err(_) => None,
+            };
+            let Some(spec) = spec else {
+                return DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                };
+            };
+            spawn_native_session(
+                state,
+                Some(spec.title),
+                Some(spec.category),
+                Some(spec.harness),
+                Some(spec.program),
+                Some(spec.args),
+                Some(spec.cwd),
+                Some(100),
+                Some(32),
+                if spec.model.is_empty() { None } else { Some(spec.model) },
+                if spec.effort.is_empty() { None } else { Some(spec.effort) },
+                if spec.conversation_path.is_empty() { None } else { Some(spec.conversation_path) },
+                if spec.remote_host.is_empty() { None } else { Some(spec.remote_host) },
+                None,
+                None,
+            )
+        }
+        DaemonRequest::ReopenClosed => {
+            let spec = state.lock().ok().and_then(|mut g| g.closed_stack.pop());
+            let Some(spec) = spec else {
+                return DaemonResponse::Error {
+                    error: "no recently closed agent to reopen".into(),
+                };
+            };
+            spawn_native_session(
+                state,
+                Some(spec.title),
+                Some(spec.category),
+                Some(spec.harness),
+                Some(spec.program),
+                Some(spec.args),
+                Some(spec.cwd),
+                Some(100),
+                Some(32),
+                if spec.model.is_empty() { None } else { Some(spec.model) },
+                if spec.effort.is_empty() { None } else { Some(spec.effort) },
+                if spec.conversation_path.is_empty() { None } else { Some(spec.conversation_path) },
+                if spec.remote_host.is_empty() { None } else { Some(spec.remote_host) },
+                None,
+                None,
+            )
+        }
+        DaemonRequest::SwitchHarness {
+            id,
+            harness,
+            model,
+            effort,
+            carry_context,
+        } => {
+            let meta = match state.lock() {
+                Ok(guard) => guard.sessions.get(&id).map(|r| {
+                    (
+                        r.title.clone(),
+                        r.category.clone(),
+                        r.cwd.clone(),
+                        r.remote_host.clone(),
+                        r.conversation_path.clone(),
+                        r.harness.clone(),
+                    )
+                }),
+                Err(_) => None,
+            };
+            let Some((title, category, cwd, remote_host, conv_path, old_harness)) = meta else {
+                return DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                };
+            };
+            // Optionally write a compact handoff summary file under ~/.lapis-next/runtime/handoffs/
+            let mut handoff_note: Option<PathBuf> = None;
+            if carry_context
+                && !conv_path.is_empty()
+                && let Ok(parsed) = parse_transcript_file(Path::new(&conv_path), Some(&old_harness), 16)
+            {
+                let handoff_dir = lapis_core::runtime_dir().join("handoffs");
+                let _ = fs::create_dir_all(&handoff_dir);
+                let out_path = handoff_dir.join(format!("handoff-{}.md", Uuid::new_v4()));
+                let summary: String = parsed
+                    .items
+                    .iter()
+                    .map(|i| format!("### {:?}: {}\n{}\n", i.kind, i.title, i.text))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if fs::write(&out_path, summary).is_ok() {
+                    handoff_note = Some(out_path);
+                }
+            }
+            let spawned = spawn_native_session(
+                state,
+                Some(title),
+                Some(category),
+                Some(harness),
+                None,
+                None,
+                Some(cwd),
+                Some(100),
+                Some(32),
+                model,
+                effort,
+                None,
+                if remote_host.is_empty() { None } else { Some(remote_host) },
+                None,
+                None,
+            );
+            if let (DaemonResponse::Spawned { session }, Some(note)) = (&spawned, handoff_note)
+                && let Ok(guard) = state.lock()
+                && let Some(rec) = guard.sessions.get(&session.id)
+                && let Some(pty) = &rec.pty
+            {
+                let _ = pty.write_input(
+                    format!("Continue from handoff context in @{}\r", note.display()).as_bytes(),
+                );
+            }
+            spawned
+        }
+        // MARK: - Resume, Tools, Models, Slash Commands, Usage, Search, Config, Chime, Side Terminal
+        DaemonRequest::ListConversations { query, limit } => {
+            let (items, hot_folders) =
+                conversation_index::list_conversations(query.as_deref(), limit.unwrap_or(80));
+            DaemonResponse::Conversations { items, hot_folders }
+        }
+        DaemonRequest::ResumeConversation {
+            harness,
+            conversation_id,
+            conversation_path,
+            cwd,
+            title,
+            category,
+        } => spawn_native_session(
+            state,
+            Some(title),
+            category.or_else(|| Some("general".into())),
+            Some(harness),
+            None,
+            None,
+            Some(cwd),
+            Some(100),
+            Some(32),
+            None,
+            None,
+            Some(conversation_path),
+            None,
+            None,
+            Some(conversation_id),
+        ),
+        DaemonRequest::ProbeTools { force } => DaemonResponse::ToolStatuses {
+            tools: tools_and_models::probe_tools(force),
+        },
+        DaemonRequest::ListHarnessModels => {
+            let (harnesses, ssh_hosts) = tools_and_models::list_harness_catalog();
+            DaemonResponse::HarnessModels {
+                harnesses,
+                ssh_hosts,
+            }
+        }
+        DaemonRequest::ListSlashCommands { harness, cwd } => DaemonResponse::SlashCommands {
+            commands: tools_and_models::list_slash_commands(&harness, &cwd),
+        },
+        DaemonRequest::GetUsage => DaemonResponse::Usage {
+            summary: usage_meter::compute_usage_summary(),
+        },
+        DaemonRequest::SearchSessions { query } => {
+            let q = query.trim().to_ascii_lowercase();
+            let terms: Vec<&str> = q.split_whitespace().collect();
+            let snapshot: Vec<(SessionInfo, String)> = match state.lock() {
+                Ok(guard) => guard
+                    .list()
+                    .into_iter()
+                    .map(|info| {
+                        let screen = guard
+                            .sessions
+                            .get(&info.id)
+                            .and_then(|r| r.pty.as_ref())
+                            .and_then(|p| p.capture_plain().ok())
+                            .unwrap_or_default();
+                        (info, screen)
+                    })
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            let mut hits = Vec::new();
+            for (info, screen) in snapshot {
+                let meta_hay = format!(
+                    "{} {} {} {} {} {}",
+                    info.title, info.category, info.harness, info.model, info.cwd, info.remote_host
+                )
+                .to_ascii_lowercase();
+                if terms.is_empty() || terms.iter().all(|t| meta_hay.contains(t)) {
+                    hits.push(SearchHitDto {
+                        session_id: info.id,
+                        title: info.title,
+                        category: info.category,
+                        harness: info.harness,
+                        cwd: info.cwd,
+                        snippet: if !info.judge_reason.is_empty() {
+                            info.judge_reason
+                        } else {
+                            info.model
+                        },
+                        match_source: "meta".into(),
+                    });
+                    continue;
+                }
+                if let Some(line) = screen
+                    .lines()
+                    .rev()
+                    .find(|l| terms.iter().all(|t| l.to_ascii_lowercase().contains(t)))
+                {
+                    hits.push(SearchHitDto {
+                        session_id: info.id,
+                        title: info.title,
+                        category: info.category,
+                        harness: info.harness,
+                        cwd: info.cwd,
+                        snippet: line.trim().chars().take(160).collect(),
+                        match_source: "terminal".into(),
+                    });
+                    continue;
+                }
+                if !info.conversation_path.is_empty()
+                    && let Ok(parsed) =
+                        parse_transcript_file(Path::new(&info.conversation_path), Some(&info.harness), 40)
+                    && let Some(item) = parsed
+                        .items
+                        .iter()
+                        .rev()
+                        .find(|i| terms.iter().all(|t| i.text.to_ascii_lowercase().contains(t)))
+                {
+                    let snippet = item
+                        .text
+                        .lines()
+                        .find(|l| terms.iter().any(|t| l.to_ascii_lowercase().contains(t)))
+                        .unwrap_or(&item.text)
+                        .trim()
+                        .chars()
+                        .take(160)
+                        .collect();
+                    hits.push(SearchHitDto {
+                        session_id: info.id,
+                        title: info.title,
+                        category: info.category,
+                        harness: info.harness,
+                        cwd: info.cwd,
+                        snippet,
+                        match_source: "transcript".into(),
+                    });
+                }
+            }
+            DaemonResponse::SearchResults { hits }
+        }
+        DaemonRequest::GetConfig => match state.lock() {
+            Ok(guard) => DaemonResponse::Config {
+                config: guard.config.clone(),
+            },
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::UpdateConfig { config: next_cfg } => match config::save_config(&next_cfg) {
+            Ok(saved) => {
+                if let Ok(mut guard) = state.lock() {
+                    guard.config = saved.clone();
+                    for (cat_name, hex) in &saved.category_colors {
+                        if let Some(meta) = guard.categories.iter_mut().find(|c| &c.name == cat_name) {
+                            meta.color = hex.clone();
+                        }
+                        for rec in guard.sessions.values_mut() {
+                            if &rec.category == cat_name {
+                                rec.category_color = hex.clone();
+                            }
+                        }
+                    }
+                }
+                DaemonResponse::Config { config: saved }
+            }
+            Err(error) => DaemonResponse::Error { error },
+        },
+        DaemonRequest::PlayChime { kind } => {
+            usage_meter::play_chime_kind(&kind);
+            DaemonResponse::Ok {
+                message: format!("played {kind} chime"),
+            }
+        }
+        DaemonRequest::OpenSideTerminal { remote_host, cwd } => spawn_native_session(
+            state,
+            Some(
+                remote_host
+                    .as_deref()
+                    .filter(|h| !h.is_empty())
+                    .map(|h| format!("ssh:{h}"))
+                    .unwrap_or_else(|| "side-shell".into()),
+            ),
+            Some("side-terminal".into()),
+            Some("shell".into()),
+            None,
+            None,
+            cwd,
+            Some(90),
+            Some(36),
+            None,
+            None,
+            None,
+            remote_host,
+            None,
+            None,
+        ),
         DaemonRequest::Kill { id } => match state.lock() {
             Ok(mut guard) => {
                 if let Some(rec) = guard.sessions.remove(&id) {
+                    let closed_spec = rec.to_closed_spec();
                     if let Some(pty) = rec.pty {
                         pty.terminate();
                     } else if rec.mirrored {
                         guard.dismissed_mirrors.insert(id.clone());
+                    }
+                    guard.closed_stack.push(closed_spec);
+                    if guard.closed_stack.len() > 10 {
+                        guard.closed_stack.remove(0);
                     }
                     guard.order.retain(|x| x != &id);
                     if guard.focused_id.as_deref() == Some(id.as_str()) {
@@ -1168,7 +2010,6 @@ fn run_daemon(
     let state = Arc::new(Mutex::new(initial_state));
     let shutdown = Arc::new(AtomicBool::new(false));
 
-    // Background read-only mirror sync thread (never holds mutex during disk I/O).
     if mirror_enabled() {
         let st = Arc::clone(&state);
         let sd = Arc::clone(&shutdown);
@@ -1304,6 +2145,20 @@ fn main() {
         "sync-mirror" => send_request(&socket, &DaemonRequest::SyncMirror).map(|r| {
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }),
+        "tools" => send_request(&socket, &DaemonRequest::ProbeTools { force: true }).map(|r| {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }),
+        "usage" => send_request(&socket, &DaemonRequest::GetUsage).map(|r| {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }),
+        "conversations" => send_request(
+            &socket,
+            &DaemonRequest::ListConversations {
+                query: args.get(1).cloned(),
+                limit: Some(40),
+            },
+        )
+        .map(|r| println!("{}", serde_json::to_string_pretty(&r).unwrap())),
         "tab-pool" => {
             let pool = next_prompt::load_tab_pool();
             println!("{}", serde_json::to_string_pretty(&pool).unwrap());
@@ -1332,6 +2187,7 @@ fn main() {
                     effort: None,
                     conversation_path: None,
                     remote_host: None,
+                    mode: None,
                 },
             )
             .map(|r| println!("{}", serde_json::to_string_pretty(&r).unwrap()))
@@ -1509,7 +2365,7 @@ fn main() {
         }),
         _ => {
             println!(
-                "lapisd [--socket PATH] [--gateway ADDR] [--token TOK] daemon|ping|ls|sync-mirror|spawn|send|send-prompt|capture|render|transcript|resize|browser|tab-pool|import-lapis|kill|stop"
+                "lapisd [--socket PATH] [--gateway ADDR] [--token TOK] daemon|ping|ls|sync-mirror|tools|usage|conversations|spawn|send|send-prompt|capture|render|transcript|predict|judge|resize|browser|tab-pool|import-lapis|kill|stop"
             );
             Ok(())
         }
@@ -1597,7 +2453,7 @@ mod tests {
     }
 
     #[test]
-    fn draft_and_send_prompt_return_exact_sha256_and_gateway_serves_http() {
+    fn category_crud_reopen_closed_and_gateway_work_end_to_end() {
         let state = Arc::new(Mutex::new(DaemonState::new(None)));
         let shutdown = Arc::new(AtomicBool::new(false));
         let spawned = handle_request(
@@ -1614,6 +2470,7 @@ mod tests {
                 effort: Some("xhigh".into()),
                 conversation_path: None,
                 remote_host: None,
+                mode: None,
             },
             &state,
             &shutdown,
@@ -1628,15 +2485,40 @@ mod tests {
             other => panic!("expected Spawned, got {other:?}"),
         };
 
-        let scroll_resp = handle_request(
-            DaemonRequest::Scroll {
-                id: sid.clone(),
-                delta: -3,
-            },
-            &state,
-            &shutdown,
-        );
-        assert!(matches!(scroll_resp, DaemonResponse::Ok { .. }));
+        assert!(matches!(
+            handle_request(
+                DaemonRequest::CreateCategory {
+                    name: "research".into(),
+                    color: Some("#b69cff".into()),
+                },
+                &state,
+                &shutdown,
+            ),
+            DaemonResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            handle_request(
+                DaemonRequest::MoveSession {
+                    id: sid.clone(),
+                    category: "research".into(),
+                    index: None,
+                },
+                &state,
+                &shutdown,
+            ),
+            DaemonResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            handle_request(
+                DaemonRequest::Scroll {
+                    id: sid.clone(),
+                    delta: -3,
+                },
+                &state,
+                &shutdown,
+            ),
+            DaemonResponse::Ok { .. }
+        ));
 
         let ack = handle_request(
             DaemonRequest::DraftPrompt {
@@ -1671,5 +2553,15 @@ mod tests {
         stream.read_to_string(&mut resp).unwrap();
         assert!(resp.contains("200 OK"), "got: {resp}");
         assert!(resp.contains(&sid), "expected session id in gateway body: {resp}");
+
+        // Kill and reopen closed agent
+        assert!(matches!(
+            handle_request(DaemonRequest::Kill { id: sid }, &state, &shutdown),
+            DaemonResponse::Ok { .. }
+        ));
+        assert!(matches!(
+            handle_request(DaemonRequest::ReopenClosed, &state, &shutdown),
+            DaemonResponse::Spawned { .. }
+        ));
     }
 }

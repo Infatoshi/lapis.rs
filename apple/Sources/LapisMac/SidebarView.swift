@@ -2,362 +2,456 @@ import AppKit
 import LapisKit
 import SwiftUI
 
-/// Bespoke dark OLED command-deck sidebar with category-colored rails, vector harness marks, and effort auras.
+private enum SidebarDrag {
+    static let categoryPrefix = "__lapis_category__:"
+}
+
+enum SidebarRenameTarget: Hashable {
+    case category(String)
+    case session(String)
+}
+
+/// Architectural, whisper-quiet sidebar matching Moonshot Lapis.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
-    var onOpenPalette: () -> Void = {}
-    var onNewAgent: () -> Void = {}
-    var onToggleBrowser: (() -> Void)? = nil
+    var onNewAgent: (_ category: String?) -> Void = { _ in }
+    var onNewCategory: (_ moveAgentIds: [String]) -> Void = { _ in }
+    var onOpenSettings: () -> Void = {}
+    var onOpenCommands: () -> Void = {}
 
-    @State private var filterText: String = ""
-    @State private var syncPulse: Bool = false
-    @FocusState private var filterFocused: Bool
+    @State private var renameTarget: SidebarRenameTarget? = nil
+    @State private var renameDraft: String = ""
+    @State private var targetedCategory: String? = nil
+    @State private var isNewButtonDropTargeted: Bool = false
+    @FocusState private var focusedRename: SidebarRenameTarget?
 
-    private var trimmedFilter: String {
-        filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var filteredCategories: [(name: String, color: Color, sessions: [SessionInfo])] {
-        let query = trimmedFilter.lowercased()
-        return store.categories.compactMap { category in
-            let allInCat = store.sessions(in: category)
-            let catHex = allInCat.first(where: { !$0.categoryColor.isEmpty })?.categoryColor ?? "#E59B4B"
-            let catColor = LapisTheme.color(hex: catHex)
-            let matching = query.isEmpty ? allInCat : allInCat.filter { sessionMatches($0, query: query) }
-            guard !matching.isEmpty else { return nil }
-            return (name: category, color: catColor, sessions: matching)
-        }
-    }
-
-    private var workingCount: Int {
-        store.sessions.filter { $0.status == "working" }.count
-    }
-
-    private var attentionCount: Int {
-        store.sessions.filter { $0.needsMe }.count
-    }
-
-    private var isBrowserOpen: Bool {
-        !(store.browserURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    private var activeCategoryName: String? {
+        store.activeCategoryName
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topCommandBar
-            hairlineDivider
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 11) {
-                    if filteredCategories.isEmpty {
-                        emptyStateView
-                    } else {
-                        ForEach(filteredCategories, id: \.name) { group in
-                            categorySection(name: group.name, color: group.color, sessions: group.sessions)
-                        }
-                    }
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(store.categories, id: \.self) { category in
+                    categorySection(category: category)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
-            }
 
-            hairlineDivider
-            footerBar
+                bottomNewButton
+            }
+            .padding(.top, 42)
+            .padding(.bottom, 16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(LapisTheme.sidebarBg)
-    }
-
-    // MARK: - Top Search & Command Bar
-
-    private var topCommandBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                CommandPaletteButton(action: onOpenPalette)
-                    .keyboardShortcut("k", modifiers: .command)
-
-                Spacer(minLength: 4)
-
-                sessionCounterPill
-
-                SyncMirrorButton(isSpinning: syncPulse) {
-                    withAnimation(.easeInOut(duration: 0.45)) {
-                        syncPulse.toggle()
-                    }
-                    store.syncWorkspaceMirror()
-                }
-            }
-
-            HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(filterFocused ? LapisTheme.accentAmber : LapisTheme.textTertiary)
-
-                TextField("Filter sessions...", text: $filterText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .focused($filterFocused)
-
-                if !filterText.isEmpty {
-                    Button {
-                        filterText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(LapisTheme.textTertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Clear filter")
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(LapisTheme.windowBg)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        filterFocused ? LapisTheme.hairlineBright : LapisTheme.hairline,
-                        lineWidth: 1
-                    )
-            )
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 9)
-        .background(LapisTheme.sidebarBg)
-    }
-
-    private var sessionCounterPill: some View {
-        HStack(spacing: 5) {
-            if workingCount > 0 {
-                Circle()
-                    .fill(LapisTheme.workingBlue)
-                    .frame(width: 5, height: 5)
-            }
-            Text("\(store.sessions.count)")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(LapisTheme.textSecondary)
-                .monospacedDigit()
-            if attentionCount > 0 {
-                Text("· \(attentionCount)◆")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(LapisTheme.accentAmber)
-                    .monospacedDigit()
+        .onChange(of: focusedRename) { prev, next in
+            if prev != nil, next == nil, renameTarget != nil {
+                cancelRename()
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(LapisTheme.cardBg)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-        )
-        .help("\(store.sessions.count) active sessions, \(workingCount) working, \(attentionCount) needing attention")
     }
 
-    // MARK: - Category Groups & 2px Rail
+    // MARK: - Category Section
 
-    private func categorySection(name: String, color: Color, sessions: [SessionInfo]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(name.uppercased())
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(1.35)
-                    .foregroundStyle(color.opacity(0.92))
-                    .lineLimit(1)
+    @ViewBuilder
+    private func categorySection(category: String) -> some View {
+        let sessions = store.sessions(in: category)
+        let catHex = store.categoryColorHex(for: category)
+        let isActive = category == activeCategoryName
+        let isDropTarget = targetedCategory == category
+        let fullColor = LapisTheme.categoryColor(hex: catHex)
+        let headerColor = isActive ? fullColor : LapisTheme.mutedCategoryColor(hex: catHex)
+        let isRenamingCategory = renameTarget == .category(category)
 
-                Spacer(minLength: 4)
+        VStack(alignment: .leading, spacing: 0) {
+            categoryHeader(
+                category: category,
+                sessions: sessions,
+                catHex: catHex,
+                isActive: isActive,
+                headerColor: headerColor,
+                isRenaming: isRenamingCategory,
+                isDropTarget: isDropTarget
+            )
 
-                Text("\(sessions.count)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textTertiary)
-                    .monospacedDigit()
+            ForEach(sessions) { session in
+                let isSelected = store.selectedSessionId == session.id
+                let isMultiSelected = store.selectedAgentIds.contains(session.id)
+                SessionSidebarRow(
+                    session: session,
+                    displayTitle: store.displayTitle(for: session),
+                    isSelected: isSelected,
+                    isMultiSelected: isMultiSelected,
+                    isRenaming: renameTarget == .session(session.id),
+                    renameDraft: $renameDraft,
+                    focusedRename: $focusedRename,
+                    categories: store.categories,
+                    onSelect: { handleRowSelect(session: session) },
+                    onBeginRename: { beginSessionRename(session) },
+                    onCommitRename: { commitSessionRename(session) },
+                    onCancelRename: { cancelRename() },
+                    onToggleViewMode: {
+                        store.selectedSessionId = session.id
+                        store.toggleViewMode()
+                    },
+                    onMoveToCategory: { targetCategory in
+                        moveTargetSessions(primaryId: session.id, toCategory: targetCategory)
+                    },
+                    onRestart: {
+                        store.restartSession(id: session.id)
+                    },
+                    onRevealFinder: {
+                        revealFolderInFinder(session.cwd)
+                    },
+                    onOpenEditor: {
+                        openFolderInEditor(session.cwd)
+                    },
+                    onCopyFolderPath: {
+                        copyToPasteboard(session.cwd)
+                    },
+                    onCopyId: {
+                        copyToPasteboard(session.id)
+                    },
+                    onClose: {
+                        store.killSession(id: session.id)
+                    }
+                )
             }
-            .padding(.horizontal, 4)
-
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(sessions) { session in
-                    SessionSidebarRow(
-                        session: session,
-                        isSelected: store.selectedSessionId == session.id,
-                        onSelect: {
-                            store.selectedSessionId = session.id
-                        },
-                        onToggleViewMode: {
-                            store.selectedSessionId = session.id
-                            store.toggleViewMode()
-                        },
-                        onKill: {
-                            store.selectedSessionId = session.id
-                            store.killSelected()
-                        },
-                        onCopyId: {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(session.id, forType: .string)
-                        }
-                    )
-                }
-            }
-            .padding(.leading, 9)
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.9), color.opacity(0.45)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+        }
+        .overlay(alignment: .leading) {
+            if isActive {
+                Rectangle()
+                    .fill(fullColor)
                     .frame(width: 2)
                     .padding(.vertical, 2)
             }
         }
     }
 
-    // MARK: - Empty State
-
-    private var emptyStateView: some View {
-        VStack(spacing: 8) {
-            if trimmedFilter.isEmpty {
-                Text("No active sessions")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LapisTheme.textSecondary)
-                Button {
-                    onNewAgent()
-                } label: {
-                    Text("+ Spawn Agent")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(LapisTheme.accentAmber)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(LapisTheme.cardBg)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(LapisTheme.hairlineBright, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
+    private func categoryHeader(
+        category: String,
+        sessions: [SessionInfo],
+        catHex: String,
+        isActive: Bool,
+        headerColor: Color,
+        isRenaming: Bool,
+        isDropTarget: Bool
+    ) -> some View {
+        HStack(spacing: 6) {
+            if isRenaming {
+                TextField("Category", text: $renameDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: isActive ? .bold : .semibold))
+                    .foregroundStyle(LapisTheme.textPrimary)
+                    .focused($focusedRename, equals: .category(category))
+                    .onSubmit { commitCategoryRename(category) }
+                    .onExitCommand { cancelRename() }
             } else {
-                Text("No sessions match \"\(trimmedFilter)\"")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LapisTheme.textTertiary)
-                    .multilineTextAlignment(.center)
-                Button {
-                    filterText = ""
-                } label: {
-                    Text("Clear filter")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                }
-                .buttonStyle(.plain)
+                Text(category.uppercased())
+                    .font(.system(size: 11, weight: isActive ? .bold : .semibold))
+                    .tracking(0.7)
+                    .foregroundStyle(headerColor)
+                    .lineLimit(1)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
-    }
-
-    // MARK: - Bottom Footer Bar
-
-    private var footerBar: some View {
-        HStack(spacing: 4) {
-            FooterActionButton(action: onNewAgent) {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(LapisTheme.accentAmber)
-                    Text("New")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .lineLimit(1)
-                    Text("⌘N")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(LapisTheme.textTertiary)
-                        .lineLimit(1)
-                }
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .keyboardShortcut("n", modifiers: .command)
-
-            FooterIconButton(isActive: isBrowserOpen) {
-                if let onToggleBrowser {
-                    onToggleBrowser()
-                } else if isBrowserOpen {
-                    store.openBrowser("")
-                } else {
-                    store.openBrowser("https://localhost:3000")
-                }
-            } label: {
-                Image(systemName: "globe")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(isBrowserOpen ? LapisTheme.accentTeal : LapisTheme.textSecondary)
-            }
-            .keyboardShortcut("b", modifiers: [.command, .shift])
-            .help("Toggle Browser (⌘⇧B)")
 
             Spacer(minLength: 0)
-
-            daemonHealthPill
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-        .background(LapisTheme.windowBg.opacity(0.65))
-    }
-
-    private var daemonHealthPill: some View {
-        let online = store.daemonPid > 0
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(online ? LapisTheme.accentTeal : LapisTheme.attentionCoral)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(
-                    color: (online ? LapisTheme.accentTeal : LapisTheme.attentionCoral).opacity(0.6),
-                    radius: 3
-                )
-            Text(online ? "lapisd \(String(store.daemonPid))" : "offline")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(LapisTheme.textTertiary)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
         .padding(.vertical, 4)
         .background(
-            Capsule(style: .continuous)
-                .fill(LapisTheme.cardBg)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(isDropTarget ? LapisTheme.accent.opacity(0.15) : Color.clear)
+                .padding(.horizontal, 6)
         )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-        )
-        .help(online ? "Connected to lapisd PID \(String(store.daemonPid))" : "Daemon disconnected")
+        .contentShape(Rectangle())
+        .draggable("\(SidebarDrag.categoryPrefix)\(category)")
+        .dropDestination(for: String.self) { items, _ in
+            handleDrop(items: items, ontoCategory: category)
+        } isTargeted: { targeted in
+            targetedCategory = targeted ? category : (targetedCategory == category ? nil : targetedCategory)
+        }
+        .contextMenu {
+            Button("New Agent in Category") {
+                onNewAgent(category)
+            }
+
+            Button("Rename Category...") {
+                beginCategoryRename(category)
+            }
+
+            Menu("Color") {
+                let currentResolved = LapisTheme.store.resolvedCategoryHex(catHex).lowercased()
+                ForEach(LapisTheme.categorySwatches) { swatch in
+                    let isCurrent = swatch.hex(isLight: LapisTheme.isLight).lowercased() == currentResolved
+                        || swatch.darkHex.lowercased() == catHex.lowercased()
+                    Button {
+                        store.setCategoryColor(name: category, color: swatch.darkHex)
+                    } label: {
+                        HStack {
+                            Image(nsImage: swatchDotImage(hex: swatch.hex(isLight: LapisTheme.isLight)))
+                            Text(isCurrent ? "\(swatch.label)  ✓" : swatch.label)
+                        }
+                    }
+                }
+            }
+
+            if sessions.isEmpty && store.categories.count > 1 {
+                Button("Remove Category", role: .destructive) {
+                    store.removeCategory(name: category)
+                }
+            }
+
+            Divider()
+
+            Button("Settings...") {
+                onOpenSettings()
+            }
+        }
     }
 
-    private var hairlineDivider: some View {
-        Rectangle()
-            .fill(LapisTheme.hairline)
-            .frame(height: 1)
+    // MARK: - Bottom "+ ⌘N" Action
+
+    private var bottomNewButton: some View {
+        Button {
+            onNewAgent(store.activeCategoryName)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                Text("⌘N")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isNewButtonDropTargeted ? LapisTheme.accent.opacity(0.15) : Color.clear)
+                    .padding(.horizontal, 8)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dropDestination(for: String.self) { items, _ in
+            let movedIds = resolveDraggedSessionIds(from: items)
+            guard !movedIds.isEmpty else { return false }
+            onNewCategory(movedIds)
+            return true
+        } isTargeted: { targeted in
+            isNewButtonDropTargeted = targeted
+        }
+        .contextMenu {
+            Button("New Agent...") {
+                onNewAgent(store.activeCategoryName)
+            }
+            Button("New Category...") {
+                onNewCategory([])
+            }
+            Divider()
+            Button("Commands...") {
+                onOpenCommands()
+            }
+            Button("Settings...") {
+                onOpenSettings()
+            }
+        }
     }
 
-    private func sessionMatches(_ session: SessionInfo, query: String) -> Bool {
-        session.title.lowercased().contains(query)
-            || session.category.lowercased().contains(query)
-            || session.harness.lowercased().contains(query)
-            || session.model.lowercased().contains(query)
-            || session.remoteHost.lowercased().contains(query)
-            || session.cwd.lowercased().contains(query)
+    // MARK: - Selection, Drag & Drop, Rename, Folder Helpers
+
+    private func handleRowSelect(session: SessionInfo) {
+        let isCommandPressed = NSEvent.modifierFlags.contains(.command)
+        if isCommandPressed {
+            if store.selectedAgentIds.contains(session.id) {
+                store.selectedAgentIds.remove(session.id)
+            } else {
+                if store.selectedAgentIds.isEmpty, let current = store.selectedSessionId {
+                    store.selectedAgentIds.insert(current)
+                }
+                store.selectedAgentIds.insert(session.id)
+            }
+            if store.selectedSessionId == nil {
+                store.selectedSessionId = session.id
+            }
+        } else {
+            store.selectedAgentIds = [session.id]
+            store.selectedSessionId = session.id
+        }
+    }
+
+    private func handleDrop(items: [String], ontoCategory targetCategory: String) -> Bool {
+        var handled = false
+        for raw in items {
+            if raw.hasPrefix(SidebarDrag.categoryPrefix) {
+                let draggedCategory = String(raw.dropFirst(SidebarDrag.categoryPrefix.count))
+                if draggedCategory != targetCategory,
+                   let targetIndex = store.categories.firstIndex(of: targetCategory)
+                {
+                    store.reorderCategory(name: draggedCategory, to: targetIndex)
+                    handled = true
+                }
+            } else {
+                let ids = resolveDraggedSessionIds(from: [raw])
+                for id in ids {
+                    store.moveSession(id: id, toCategory: targetCategory)
+                    handled = true
+                }
+            }
+        }
+        return handled
+    }
+
+    private func resolveDraggedSessionIds(from items: [String]) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for raw in items where !raw.hasPrefix(SidebarDrag.categoryPrefix) {
+            if store.selectedAgentIds.contains(raw) && store.selectedAgentIds.count > 1 {
+                for id in store.selectedAgentIds where store.sessions.contains(where: { $0.id == id }) {
+                    if seen.insert(id).inserted {
+                        result.append(id)
+                    }
+                }
+            } else if store.sessions.contains(where: { $0.id == raw }) {
+                if seen.insert(raw).inserted {
+                    result.append(raw)
+                }
+            }
+        }
+        return result
+    }
+
+    private func moveTargetSessions(primaryId: String, toCategory targetCategory: String) {
+        if store.selectedAgentIds.contains(primaryId) && store.selectedAgentIds.count > 1 {
+            for id in store.selectedAgentIds {
+                store.moveSession(id: id, toCategory: targetCategory)
+            }
+        } else {
+            store.moveSession(id: primaryId, toCategory: targetCategory)
+        }
+    }
+
+    private func beginCategoryRename(_ category: String) {
+        let target = SidebarRenameTarget.category(category)
+        renameDraft = category
+        renameTarget = target
+        DispatchQueue.main.async {
+            if renameTarget == target {
+                focusedRename = target
+            }
+        }
+    }
+
+    private func commitCategoryRename(_ oldName: String) {
+        let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        cancelRename()
+        if !next.isEmpty && next != oldName {
+            store.renameCategory(oldName: oldName, newName: next)
+        }
+    }
+
+    private func beginSessionRename(_ session: SessionInfo) {
+        let target = SidebarRenameTarget.session(session.id)
+        renameDraft = session.title
+        renameTarget = target
+        DispatchQueue.main.async {
+            if renameTarget == target {
+                focusedRename = target
+            }
+        }
+    }
+
+    private func commitSessionRename(_ session: SessionInfo) {
+        let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        cancelRename()
+        if !next.isEmpty && next != session.title {
+            store.renameSession(id: session.id, title: next)
+        }
+    }
+
+    private func cancelRename() {
+        renameTarget = nil
+        focusedRename = nil
+        renameDraft = ""
+    }
+
+    private func expandPath(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return FileManager.default.homeDirectoryForCurrentUser.path
+        }
+        return (trimmed as NSString).expandingTildeInPath
+    }
+
+    private func revealFolderInFinder(_ rawCwd: String) {
+        let path = expandPath(rawCwd)
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func openFolderInEditor(_ rawCwd: String) {
+        let path = expandPath(rawCwd)
+        let folderURL = URL(fileURLWithPath: path)
+        let configured = store.config.editor.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appName: String = switch configured.lowercased() {
+        case "", "code", "vscode", "visual studio code": "Visual Studio Code"
+        case "cursor": "Cursor"
+        case "zed": "Zed"
+        case "windsurf": "Windsurf"
+        case "xcode": "Xcode"
+        default: configured
+        }
+
+        if let resolvedApp = resolveApplicationURL(named: appName) {
+            NSWorkspace.shared.open([folderURL], withApplicationAt: resolvedApp, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(folderURL)
+        }
+    }
+
+    private func resolveApplicationURL(named appName: String) -> URL? {
+        let fm = FileManager.default
+        let candidates = [
+            "/Applications/\(appName).app",
+            (NSHomeDirectory() as NSString).appendingPathComponent("Applications/\(appName).app"),
+        ]
+        for path in candidates where fm.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return nil
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func swatchDotImage(hex: String) -> NSImage {
+        let size = NSSize(width: 10, height: 10)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let color = NSColor(LapisTheme.color(hex: hex))
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(origin: .zero, size: size)).fill()
+        image.unlockFocus()
+        return image
+    }
+}
+
+extension SidebarView {
+    init(
+        store: WorkspaceStore,
+        onOpenPalette: @escaping () -> Void,
+        onNewAgent: @escaping () -> Void = {},
+        onToggleBrowser: (() -> Void)? = nil
+    ) {
+        self.init(
+            store: store,
+            onNewAgent: { _ in onNewAgent() },
+            onNewCategory: { _ in },
+            onOpenSettings: {},
+            onOpenCommands: onOpenPalette
+        )
     }
 }
 
@@ -365,70 +459,76 @@ struct SidebarView: View {
 
 struct SessionSidebarRow: View {
     let session: SessionInfo
+    let displayTitle: String
     let isSelected: Bool
+    let isMultiSelected: Bool
+    let isRenaming: Bool
+    @Binding var renameDraft: String
+    var focusedRename: FocusState<SidebarRenameTarget?>.Binding
+    let categories: [String]
+
     let onSelect: () -> Void
+    let onBeginRename: () -> Void
+    let onCommitRename: () -> Void
+    let onCancelRename: () -> Void
     let onToggleViewMode: () -> Void
-    let onKill: () -> Void
+    let onMoveToCategory: (String) -> Void
+    let onRestart: () -> Void
+    let onRevealFinder: () -> Void
+    let onOpenEditor: () -> Void
+    let onCopyFolderPath: () -> Void
     let onCopyId: () -> Void
+    let onClose: () -> Void
 
     @State private var isHovered: Bool = false
-
-    private var isWorking: Bool {
-        session.status == "working"
-    }
 
     private var displayModel: String {
         LapisTheme.displayModelName(session.model)
     }
 
-    private var hasSecondaryMeta: Bool {
-        !session.remoteHost.isEmpty
+    private var rowBackground: Color {
+        if isSelected || isMultiSelected {
+            return LapisTheme.selectedBg
+        }
+        if isHovered {
+            return LapisTheme.hoverBg
+        }
+        return .clear
     }
 
-    private var rowTooltip: String {
-        var parts: [String] = []
-        if session.mirrored {
-            parts.append("Live mirrored session")
+    private var iconTint: Color {
+        if isSelected {
+            return LapisTheme.textPrimary
         }
-        if !session.remoteHost.isEmpty {
-            parts.append("ssh:\(session.remoteHost)")
+        return session.alive ? LapisTheme.textSecondary : LapisTheme.textTertiary
+    }
+
+    private var titleTint: Color {
+        if isSelected {
+            return LapisTheme.textPrimary
         }
-        return parts.joined(separator: " · ")
+        return session.alive ? LapisTheme.textSecondary : LapisTheme.textTertiary
     }
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
-                WorkingStatusMark(
-                    harness: session.harness,
-                    isWorking: isWorking,
-                    isSelected: isSelected,
-                    alive: session.alive
-                )
+            HStack(spacing: 7) {
+                HarnessMark(harness: session.harness, size: 14, tint: iconTint)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.title)
+                if isRenaming {
+                    TextField("Session title", text: $renameDraft)
+                        .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(session.alive ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                        .foregroundStyle(LapisTheme.textPrimary)
+                        .focused(focusedRename, equals: .session(session.id))
+                        .onSubmit { onCommitRename() }
+                        .onExitCommand { onCancelRename() }
+                } else {
+                    Text(displayTitle)
+                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(titleTint)
                         .lineLimit(1)
                         .truncationMode(.tail)
-
-                    if !session.remoteHost.isEmpty {
-                        Text(session.remoteHost)
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(LapisTheme.textSecondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(LapisTheme.cardElevated)
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(LapisTheme.hairline, lineWidth: 0.75)
-                            )
-                    }
                 }
 
                 Spacer(minLength: 4)
@@ -437,263 +537,88 @@ struct SessionSidebarRow: View {
                     EffortAuraText(displayModel, effort: session.effort, fontSize: 11, weight: .medium)
                 }
 
-                statusBeacon
+                statusIndicator
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, hasSecondaryMeta ? 5 : 5.5)
+            .padding(.horizontal, 10)
+            .frame(height: LapisTheme.store.sidebarRowHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(rowBackground)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(rowBorder, lineWidth: 1)
-            )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 0.5, style: .continuous)
-                        .fill(LapisTheme.accentAmber)
-                        .frame(width: 1.5)
-                        .padding(.vertical, 5)
-                        .padding(.leading, 1)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(rowTooltip)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .padding(.horizontal, 8)
+        .onHover { isHovered = $0 }
+        .draggable(session.id)
         .contextMenu {
-            Button {
-                onToggleViewMode()
-            } label: {
-                Label(
-                    session.viewMode == "thread" ? "Switch to Terminal" : "Switch to Thread",
-                    systemImage: session.viewMode == "thread" ? "terminal" : "text.bubble"
-                )
+            Button("Rename...") {
+                onBeginRename()
             }
 
-            Button {
-                onCopyId()
-            } label: {
-                Label("Copy Session ID", systemImage: "doc.on.doc")
+            Button(session.viewMode == "thread" ? "Switch to Terminal" : "Switch to Thread") {
+                onToggleViewMode()
+            }
+
+            Menu("Move to Category") {
+                ForEach(categories, id: \.self) { category in
+                    Button {
+                        onMoveToCategory(category)
+                    } label: {
+                        Text(category == session.category ? "\(category)  ✓" : category)
+                    }
+                }
+            }
+
+            Button("Restart Session") {
+                onRestart()
             }
 
             Divider()
 
-            Button(role: .destructive) {
-                onKill()
-            } label: {
-                Label("Kill Session", systemImage: "xmark.circle")
+            Button("Reveal Folder in Finder") {
+                onRevealFinder()
+            }
+
+            Button("Open Folder in Editor") {
+                onOpenEditor()
+            }
+
+            Button("Copy Folder Path") {
+                onCopyFolderPath()
+            }
+
+            Button("Copy Session ID") {
+                onCopyId()
+            }
+
+            Divider()
+
+            Button("Close Session", role: .destructive) {
+                onClose()
             }
         }
-    }
-
-    private var rowBackground: Color {
-        if isSelected { return LapisTheme.selectedBg }
-        if isHovered { return LapisTheme.hoverBg }
-        return .clear
-    }
-
-    private var rowBorder: Color {
-        if isSelected { return LapisTheme.hairlineBright }
-        if isHovered { return LapisTheme.hairline.opacity(0.7) }
-        return .clear
     }
 
     @ViewBuilder
-    private var statusBeacon: some View {
-        if session.needsMe {
-            Text("◆")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(LapisTheme.accentAmber)
-                .shadow(color: LapisTheme.accentAmber.opacity(0.65), radius: 4)
-                .help(session.judgeReason.isEmpty ? "Needs your attention" : session.judgeReason)
-        } else if session.unseen {
+    private var statusIndicator: some View {
+        if !session.attentionRequests.isEmpty {
+            Rectangle()
+                .fill(LapisTheme.attention)
+                .frame(width: 7, height: 7)
+                .rotationEffect(.degrees(45))
+                .frame(width: 9, height: 9)
+        } else if !session.alive || session.status == "exited" {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(LapisTheme.textTertiary)
+                .frame(width: 7, height: 2)
+                .frame(width: 9, height: 9)
+        } else if session.status != "working" && (session.needsMe || session.unseen) {
             Circle()
-                .fill(LapisTheme.workingBlue)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: LapisTheme.workingBlue.opacity(0.55), radius: 2.5)
-                .help("New unread output")
+                .fill(LapisTheme.accent)
+                .frame(width: 6, height: 6)
+                .frame(width: 9, height: 9)
         }
-    }
-}
-
-// MARK: - Working Pulse & Chrome Controls
-
-private struct WorkingStatusMark: View {
-    let harness: String
-    let isWorking: Bool
-    let isSelected: Bool
-    let alive: Bool
-
-    @State private var pulse: Bool = false
-
-    private var tint: Color {
-        if !alive { return LapisTheme.textTertiary }
-        if isSelected { return LapisTheme.textPrimary }
-        return LapisTheme.textSecondary
-    }
-
-    var body: some View {
-        ZStack {
-            if isWorking {
-                Circle()
-                    .stroke(LapisTheme.workingBlue.opacity(pulse ? 0.15 : 0.65), lineWidth: 1.25)
-                    .frame(width: 20, height: 20)
-                    .scaleEffect(pulse ? 1.18 : 0.94)
-            }
-
-            HarnessMark(harness: harness, size: 14, tint: tint)
-
-            if isWorking {
-                Circle()
-                    .fill(LapisTheme.workingBlue)
-                    .frame(width: 4.5, height: 4.5)
-                    .shadow(color: LapisTheme.workingBlue.opacity(0.85), radius: 3)
-                    .offset(x: 6.5, y: 6.5)
-            }
-        }
-        .frame(width: 18, height: 18)
-        .onAppear {
-            if isWorking {
-                startPulse()
-            }
-        }
-        .onChange(of: isWorking) { _, active in
-            if active {
-                startPulse()
-            } else {
-                pulse = false
-            }
-        }
-    }
-
-    private func startPulse() {
-        pulse = false
-        withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-            pulse = true
-        }
-    }
-}
-
-private struct CommandPaletteButton: View {
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(isHovered ? LapisTheme.accentAmber : LapisTheme.textSecondary)
-                Text("Jump")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                Text("⌘K")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textTertiary)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                            .fill(LapisTheme.windowBg)
-                    )
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isHovered ? LapisTheme.cardElevated : LapisTheme.cardBg)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(isHovered ? LapisTheme.hairlineBright : LapisTheme.hairline, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("Open Command Palette (⌘K)")
-    }
-}
-
-private struct SyncMirrorButton: View {
-    let isSpinning: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isHovered ? LapisTheme.accentTeal : LapisTheme.textSecondary)
-                .rotationEffect(.degrees(isSpinning ? 180 : 0))
-                .frame(width: 24, height: 24)
-                .background(
-                    Circle()
-                        .fill(isHovered ? LapisTheme.cardElevated : LapisTheme.cardBg)
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(isHovered ? LapisTheme.hairlineBright : LapisTheme.hairline, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help("Sync workspace mirror")
-    }
-}
-
-private struct FooterActionButton<Label: View>: View {
-    let action: () -> Void
-    @ViewBuilder let label: () -> Label
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            label()
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? LapisTheme.cardElevated : LapisTheme.cardBg)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(isHovered ? LapisTheme.hairlineBright : LapisTheme.hairline, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-    }
-}
-
-private struct FooterIconButton<Label: View>: View {
-    let isActive: Bool
-    let action: () -> Void
-    @ViewBuilder let label: () -> Label
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            label()
-                .frame(width: 26, height: 25)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isActive || isHovered ? LapisTheme.cardElevated : LapisTheme.cardBg)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            isActive ? LapisTheme.accentTeal.opacity(0.45) : (isHovered ? LapisTheme.hairlineBright : LapisTheme.hairline),
-                            lineWidth: 1
-                        )
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
     }
 }

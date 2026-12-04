@@ -4,18 +4,31 @@ import SwiftUI
 
 // MARK: - GFM Block Model & Parser
 
+enum TableColumnAlignment: Equatable, Sendable {
+    case leading
+    case center
+    case trailing
+}
+
+enum MarkdownListItem: Equatable, Sendable {
+    case bullet(indent: Int, text: String)
+    case ordered(indent: Int, number: String, text: String)
+}
+
 enum MarkdownBlock: Equatable, Sendable {
     case heading(level: Int, text: String)
     case codeBlock(language: String, code: String)
-    case table(headers: [String], rows: [[String]])
+    case mathBlock(expression: String)
+    case table(headers: [String], alignments: [TableColumnAlignment], rows: [[String]])
     case blockquote(text: String)
-    case bulletList(items: [String])
+    case list(items: [MarkdownListItem])
+    case divider
     case paragraph(text: String)
 }
 
 /// Zero-dependency GitHub Flavored Markdown block parser.
-/// Handles headings, fenced code blocks (including unclosed streaming blocks),
-/// pipe tables, blockquotes, ordered/unordered lists, and paragraphs.
+/// Handles headings, fenced code blocks, `$$...$$` display math, pipe tables,
+/// blockquotes, ordered/unordered lists, horizontal rules, and paragraphs.
 func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
     let normalized = text
         .replacingOccurrences(of: "\r\n", with: "\n")
@@ -52,20 +65,70 @@ func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
             continue
         }
 
-        // 2. ATX Heading (# ... ######)
+        // 2. Display math block ($$ ... $$)
+        if trimmed.hasPrefix("$$") {
+            if trimmed.count > 4, trimmed.hasSuffix("$$") {
+                let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
+                if !inner.isEmpty {
+                    blocks.append(.mathBlock(expression: inner))
+                    i += 1
+                    continue
+                }
+            } else {
+                let firstRest = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                var mathLines: [String] = firstRest.isEmpty ? [] : [firstRest]
+                var scan = i + 1
+                var closed = false
+                while scan < count {
+                    let candidate = lines[scan].trimmingCharacters(in: .whitespaces)
+                    if candidate.hasSuffix("$$") {
+                        let before = String(candidate.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                        if !before.isEmpty {
+                            mathLines.append(before)
+                        }
+                        closed = true
+                        scan += 1
+                        break
+                    }
+                    mathLines.append(lines[scan])
+                    scan += 1
+                }
+                if closed {
+                    blocks.append(.mathBlock(expression: mathLines.joined(separator: "\n")))
+                    i = scan
+                    continue
+                }
+            }
+        }
+
+        // 3. ATX Heading (# ... ######)
         if let heading = parseHeading(trimmed) {
             blocks.append(.heading(level: heading.level, text: heading.text))
             i += 1
             continue
         }
 
-        // 3. GFM Pipe Table (header + | --- | separator)
+        // 4. Horizontal rule (---, ***, ___)
+        if isHorizontalRule(trimmed) {
+            blocks.append(.divider)
+            i += 1
+            continue
+        }
+
+        // 5. GFM Pipe Table (header + | --- | separator)
         if i + 1 < count,
            line.contains("|"),
-           isTableSeparatorRow(lines[i + 1])
+           let alignments = parseTableSeparatorRow(lines[i + 1])
         {
             let headers = splitTableRow(line)
             if !headers.isEmpty {
+                var normalizedAlignments = alignments
+                if normalizedAlignments.count < headers.count {
+                    normalizedAlignments.append(contentsOf: repeatElement(.leading, count: headers.count - normalizedAlignments.count))
+                } else if normalizedAlignments.count > headers.count {
+                    normalizedAlignments = Array(normalizedAlignments.prefix(headers.count))
+                }
+
                 i += 2
                 var rows: [[String]] = []
                 while i < count {
@@ -88,12 +151,12 @@ func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
                     rows.append(cells)
                     i += 1
                 }
-                blocks.append(.table(headers: headers, rows: rows))
+                blocks.append(.table(headers: headers, alignments: normalizedAlignments, rows: rows))
                 continue
             }
         }
 
-        // 4. Blockquote (> ...)
+        // 6. Blockquote (> ...)
         if trimmed.hasPrefix(">") {
             var quoteLines: [String] = []
             while i < count {
@@ -110,15 +173,14 @@ func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
             continue
         }
 
-        // 5. Bullet / Ordered List (- , * , + , 1. )
+        // 7. Bullet / Ordered List
         if let firstItem = parseListItem(line) {
-            var items: [String] = [firstItem]
+            var items: [MarkdownListItem] = [firstItem]
             i += 1
             while i < count {
                 let nextLine = lines[i]
                 let nextTrimmed = nextLine.trimmingCharacters(in: .whitespaces)
                 if nextTrimmed.isEmpty {
-                    // Keep loose lists together when the next non-empty line is another list item.
                     if i + 1 < count, parseListItem(lines[i + 1]) != nil {
                         i += 1
                         continue
@@ -135,19 +197,24 @@ func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
                    parseHeading(nextTrimmed) == nil,
                    !nextTrimmed.hasPrefix(">")
                 {
-                    if let last = items.indices.last {
-                        items[last] += " " + nextTrimmed
+                    if let lastIdx = items.indices.last {
+                        switch items[lastIdx] {
+                        case .bullet(let indent, let body):
+                            items[lastIdx] = .bullet(indent: indent, text: body + " " + nextTrimmed)
+                        case .ordered(let indent, let number, let body):
+                            items[lastIdx] = .ordered(indent: indent, number: number, text: body + " " + nextTrimmed)
+                        }
                     }
                     i += 1
                     continue
                 }
                 break
             }
-            blocks.append(.bulletList(items: items))
+            blocks.append(.list(items: items))
             continue
         }
 
-        // 6. Paragraph
+        // 8. Paragraph
         var paraLines: [String] = [line]
         i += 1
         while i < count {
@@ -156,12 +223,14 @@ func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
             if nextTrimmed.isEmpty
                 || parseFenceOpen(nextTrimmed) != nil
                 || parseHeading(nextTrimmed) != nil
+                || isHorizontalRule(nextTrimmed)
                 || nextTrimmed.hasPrefix(">")
+                || nextTrimmed.hasPrefix("$$")
                 || parseListItem(nextLine) != nil
             {
                 break
             }
-            if i + 1 < count, nextLine.contains("|"), isTableSeparatorRow(lines[i + 1]) {
+            if i + 1 < count, nextLine.contains("|"), parseTableSeparatorRow(lines[i + 1]) != nil {
                 break
             }
             paraLines.append(nextLine)
@@ -229,7 +298,14 @@ private func parseHeading(_ trimmed: String) -> (level: Int, text: String)? {
     return (level, text)
 }
 
-private func parseListItem(_ line: String) -> String? {
+private func isHorizontalRule(_ trimmed: String) -> Bool {
+    let compact = trimmed.filter { !$0.isWhitespace }
+    guard compact.count >= 3, let marker = compact.first else { return false }
+    guard marker == "-" || marker == "*" || marker == "_" else { return false }
+    return compact.allSatisfy { $0 == marker }
+}
+
+private func parseListItem(_ line: String) -> MarkdownListItem? {
     var idx = line.startIndex
     var leadingSpaces = 0
     while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
@@ -239,18 +315,16 @@ private func parseListItem(_ line: String) -> String? {
     guard idx < line.endIndex else { return nil }
 
     let sub = line[idx...]
-    let indentPrefix = leadingSpaces >= 2 ? "  " : ""
+    let indent = leadingSpaces / 2
 
-    // Unordered: - , * , +
     if let first = sub.first, first == "-" || first == "*" || first == "+" {
         let afterMarker = sub.index(after: sub.startIndex)
         if afterMarker < sub.endIndex, sub[afterMarker] == " " || sub[afterMarker] == "\t" {
             let content = sub[afterMarker...].trimmingCharacters(in: .whitespaces)
-            return indentPrefix + content
+            return .bullet(indent: indent, text: content)
         }
     }
 
-    // Ordered: 1. , 2)
     var numEnd = sub.startIndex
     var digits = 0
     while numEnd < sub.endIndex, sub[numEnd].isASCII && sub[numEnd].isNumber {
@@ -262,8 +336,9 @@ private func parseListItem(_ line: String) -> String? {
         if delim == "." || delim == ")" {
             let afterDelim = sub.index(after: numEnd)
             if afterDelim < sub.endIndex, sub[afterDelim] == " " || sub[afterDelim] == "\t" {
+                let number = String(sub[..<numEnd])
                 let content = sub[afterDelim...].trimmingCharacters(in: .whitespaces)
-                return indentPrefix + content
+                return .ordered(indent: indent, number: number, text: content)
             }
         }
     }
@@ -309,14 +384,15 @@ private func splitTableRow(_ line: String) -> [String] {
     return cells
 }
 
-private func isTableSeparatorRow(_ line: String) -> Bool {
-    guard line.contains("|") else { return false }
+private func parseTableSeparatorRow(_ line: String) -> [TableColumnAlignment]? {
+    guard line.contains("|") else { return nil }
     let cells = splitTableRow(line)
-    guard !cells.isEmpty else { return false }
+    guard !cells.isEmpty else { return nil }
 
+    var alignments: [TableColumnAlignment] = []
     for cell in cells {
         let s = cell.trimmingCharacters(in: .whitespaces)
-        guard !s.isEmpty else { return false }
+        guard !s.isEmpty else { return nil }
         var dashCount = 0
         for (idx, ch) in s.enumerated() {
             if ch == "-" {
@@ -324,20 +400,313 @@ private func isTableSeparatorRow(_ line: String) -> Bool {
             } else if ch == ":" && (idx == 0 || idx == s.count - 1) {
                 continue
             } else {
-                return false
+                return nil
             }
         }
-        if dashCount == 0 {
-            return false
+        guard dashCount > 0 else { return nil }
+        let startsColon = s.hasPrefix(":")
+        let endsColon = s.hasSuffix(":")
+        if startsColon && endsColon {
+            alignments.append(.center)
+        } else if endsColon {
+            alignments.append(.trailing)
+        } else {
+            alignments.append(.leading)
         }
     }
-    return true
+    return alignments
 }
 
-// MARK: - Inline Markdown & Link Handling
+// MARK: - Inline LaTeX / Math Formatting
 
-/// Renders inline Markdown (bold, italic, inline code, links) into a styled AttributedString.
-func renderInlineMarkdown(_ text: String) -> AttributedString {
+private let latexCommandMap: [(command: String, replacement: String)] = [
+    ("\\Rightarrow", "⇒"),
+    ("\\Leftarrow", "⇐"),
+    ("\\rightarrow", "→"),
+    ("\\leftarrow", "←"),
+    ("\\leftrightarrow", "↔"),
+    ("\\epsilon", "ε"),
+    ("\\partial", "∂"),
+    ("\\approx", "≈"),
+    ("\\subset", "⊂"),
+    ("\\supset", "⊃"),
+    ("\\forall", "∀"),
+    ("\\exists", "∃"),
+    ("\\notin", "∉"),
+    ("\\lambda", "λ"),
+    ("\\Lambda", "Λ"),
+    ("\\alpha", "α"),
+    ("\\delta", "δ"),
+    ("\\Delta", "Δ"),
+    ("\\theta", "θ"),
+    ("\\Theta", "Θ"),
+    ("\\sigma", "σ"),
+    ("\\Sigma", "Σ"),
+    ("\\omega", "ω"),
+    ("\\Omega", "Ω"),
+    ("\\gamma", "γ"),
+    ("\\Gamma", "Γ"),
+    ("\\infty", "∞"),
+    ("\\nabla", "∇"),
+    ("\\times", "×"),
+    ("\\cdot", "·"),
+    ("\\sqrt", "√"),
+    ("\\prod", "∏"),
+    ("\\beta", "β"),
+    ("\\zeta", "ζ"),
+    ("\\eta", "η"),
+    ("\\iota", "ι"),
+    ("\\kappa", "κ"),
+    ("\\phi", "φ"),
+    ("\\Phi", "Φ"),
+    ("\\psi", "ψ"),
+    ("\\Psi", "Ψ"),
+    ("\\chi", "χ"),
+    ("\\rho", "ρ"),
+    ("\\tau", "τ"),
+    ("\\sum", "∑"),
+    ("\\int", "∫"),
+    ("\\leq", "≤"),
+    ("\\geq", "≥"),
+    ("\\neq", "≠"),
+    ("\\le", "≤"),
+    ("\\ge", "≥"),
+    ("\\ne", "≠"),
+    ("\\pm", "±"),
+    ("\\mp", "∓"),
+    ("\\to", "→"),
+    ("\\in", "∈"),
+    ("\\mu", "μ"),
+    ("\\nu", "ν"),
+    ("\\xi", "ξ"),
+    ("\\pi", "π"),
+    ("\\Pi", "Π"),
+    ("\\div", "÷"),
+    ("\\degree", "°"),
+]
+
+func formatLatexMath(_ raw: String) -> String {
+    var out = raw
+    for (cmd, replacement) in latexCommandMap {
+        out = replaceLatexCommand(cmd, with: replacement, in: out)
+    }
+
+    // Simplify simple \frac{a}{b} -> (a)/(b) or a/b
+    while let range = out.range(of: "\\frac{") {
+        let afterBrace = range.upperBound
+        if let numEnd = matchingBraceEnd(in: out, openBraceBefore: afterBrace) {
+            let num = String(out[afterBrace..<numEnd])
+            let afterNum = out.index(after: numEnd)
+            if afterNum < out.endIndex, out[afterNum] == "{",
+               let denStart = Optional(out.index(after: afterNum)),
+               let denEnd = matchingBraceEnd(in: out, openBraceBefore: denStart)
+            {
+                let den = String(out[denStart..<denEnd])
+                let fullEnd = out.index(after: denEnd)
+                let numStr = num.contains(" ") ? "(\(num))" : num
+                let denStr = den.contains(" ") ? "(\(den))" : den
+                out.replaceSubrange(range.lowerBound..<fullEnd, with: "\(numStr)/\(denStr)")
+                continue
+            }
+        }
+        break
+    }
+
+    // Clean common superscripts/subscripts and formatting macros
+    out = out
+        .replacingOccurrences(of: "\\text{", with: "")
+        .replacingOccurrences(of: "\\mathrm{", with: "")
+        .replacingOccurrences(of: "\\mathbf{", with: "")
+        .replacingOccurrences(of: "\\left", with: "")
+        .replacingOccurrences(of: "\\right", with: "")
+        .replacingOccurrences(of: "{", with: "")
+        .replacingOccurrences(of: "}", with: "")
+        .replacingOccurrences(of: "^0", with: "⁰")
+        .replacingOccurrences(of: "^1", with: "¹")
+        .replacingOccurrences(of: "^2", with: "²")
+        .replacingOccurrences(of: "^3", with: "³")
+        .replacingOccurrences(of: "^n", with: "ⁿ")
+        .replacingOccurrences(of: "^i", with: "ⁱ")
+
+    return out.trimmingCharacters(in: .whitespaces)
+}
+
+private func replaceLatexCommand(_ command: String, with replacement: String, in source: String) -> String {
+    var result = ""
+    var searchStart = source.startIndex
+    while let range = source.range(of: command, range: searchStart..<source.endIndex) {
+        let after = range.upperBound
+        let isWordBoundary = after == source.endIndex || !source[after].isLetter
+        if isWordBoundary {
+            result.append(contentsOf: source[searchStart..<range.lowerBound])
+            result.append(contentsOf: replacement)
+            if after < source.endIndex && source[after] == " " {
+                // Keep space if needed, or preserve cleanly
+            }
+            searchStart = after
+        } else {
+            result.append(contentsOf: source[searchStart..<after])
+            searchStart = after
+        }
+    }
+    result.append(contentsOf: source[searchStart..<source.endIndex])
+    return result
+}
+
+private func matchingBraceEnd(in s: String, openBraceBefore start: String.Index) -> String.Index? {
+    var depth = 1
+    var idx = start
+    while idx < s.endIndex {
+        let ch = s[idx]
+        if ch == "{" {
+            depth += 1
+        } else if ch == "}" {
+            depth -= 1
+            if depth == 0 {
+                return idx
+            }
+        }
+        idx = s.index(after: idx)
+    }
+    return nil
+}
+
+// MARK: - Inline Markdown, Math & Link Handling
+
+private enum InlineSegment {
+    case markdown(String)
+    case math(String)
+}
+
+/// Splits out `$...$` inline math spans while avoiding backtick code spans and currency amounts like `$10`.
+private func splitInlineMathSegments(_ text: String) -> [InlineSegment] {
+    var segments: [InlineSegment] = []
+    var buffer = ""
+    var idx = text.startIndex
+    let end = text.endIndex
+    var inCodeSpan = false
+    var codeTickCount = 0
+
+    func flushMarkdown() {
+        guard !buffer.isEmpty else { return }
+        segments.append(.markdown(buffer))
+        buffer.removeAll(keepingCapacity: true)
+    }
+
+    while idx < end {
+        let ch = text[idx]
+
+        // Respect backtick code spans so `$VAR` inside code stays untouched
+        if ch == "`" {
+            var tickCount = 0
+            var scan = idx
+            while scan < end, text[scan] == "`" {
+                tickCount += 1
+                scan = text.index(after: scan)
+            }
+            if !inCodeSpan {
+                inCodeSpan = true
+                codeTickCount = tickCount
+            } else if tickCount == codeTickCount {
+                inCodeSpan = false
+                codeTickCount = 0
+            }
+            buffer.append(contentsOf: text[idx..<scan])
+            idx = scan
+            continue
+        }
+
+        if !inCodeSpan, ch == "\\" {
+            let next = text.index(after: idx)
+            if next < end, text[next] == "$" {
+                buffer.append("$")
+                idx = text.index(after: next)
+                continue
+            }
+        }
+
+        if !inCodeSpan, ch == "$" {
+            let afterOpen = text.index(after: idx)
+            let prevIsDollar = idx > text.startIndex && text[text.index(before: idx)] == "$"
+            let nextIsDollar = afterOpen < end && text[afterOpen] == "$"
+            if !prevIsDollar, !nextIsDollar, afterOpen < end, !text[afterOpen].isWhitespace {
+                if let closeIdx = findClosingMathDollar(in: text, from: afterOpen) {
+                    let candidate = String(text[afterOpen..<closeIdx])
+                    let looksLikeCurrency = candidate.allSatisfy { $0.isNumber || $0 == "." || $0 == "," }
+                    if !looksLikeCurrency {
+                        flushMarkdown()
+                        segments.append(.math(formatLatexMath(candidate)))
+                        idx = text.index(after: closeIdx)
+                        continue
+                    }
+                }
+            }
+        }
+
+        buffer.append(ch)
+        idx = text.index(after: idx)
+    }
+
+    flushMarkdown()
+    return segments
+}
+
+private func findClosingMathDollar(in text: String, from start: String.Index) -> String.Index? {
+    var idx = start
+    let end = text.endIndex
+    while idx < end {
+        let ch = text[idx]
+        if ch == "\n" || ch == "`" {
+            return nil
+        }
+        if ch == "\\" {
+            let next = text.index(after: idx)
+            if next < end {
+                idx = text.index(after: next)
+                continue
+            }
+        }
+        if ch == "$" {
+            let prev = text.index(before: idx)
+            let next = text.index(after: idx)
+            let nextIsDollar = next < end && text[next] == "$"
+            if !text[prev].isWhitespace && !nextIsDollar {
+                return idx
+            }
+            return nil
+        }
+        idx = text.index(after: idx)
+    }
+    return nil
+}
+
+/// Renders inline Markdown (bold, italic, inline code, `$math$`, markdown links, and bare URLs).
+@MainActor
+func renderInlineMarkdown(_ text: String, baseSize: CGFloat? = nil) -> AttributedString {
+    let readingSize = baseSize ?? LapisThemeStore.shared.readingSize
+    let segments = splitInlineMathSegments(text)
+
+    if segments.count == 1, case .markdown(let only) = segments[0] {
+        return renderMarkdownRun(only, readingSize: readingSize)
+    }
+
+    var combined = AttributedString()
+    for segment in segments {
+        switch segment {
+        case .markdown(let md):
+            combined.append(renderMarkdownRun(md, readingSize: readingSize))
+        case .math(let formatted):
+            var mathRun = AttributedString(formatted)
+            mathRun.font = LapisTheme.codeFont(size: max(11.5, readingSize - 1.0), weight: .regular).italic()
+            mathRun.foregroundColor = inlineCodeInkColor()
+            combined.append(mathRun)
+        }
+    }
+    return combined
+}
+
+@MainActor
+private func renderMarkdownRun(_ text: String, readingSize: CGFloat) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(
         interpretedSyntax: .inlineOnlyPreservingWhitespace
     )
@@ -348,37 +717,91 @@ func renderInlineMarkdown(_ text: String) -> AttributedString {
         attributed = AttributedString(text)
     }
 
+    // Autolink bare http(s):// and file:// URLs that aren't already inside code spans or markdown links
+    autolinkBareURLs(in: &attributed)
+
+    let codeSize = max(11.5, readingSize - 1.5)
+    let codeInk = inlineCodeInkColor()
+    let linkInk = LapisTheme.accent
+
     for run in attributed.runs {
         let range = run.range
 
         if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-            attributed[range].font = .system(size: 12.5, design: .monospaced)
-            attributed[range].foregroundColor = MarkdownPalette.inlineCodeText
-            attributed[range].backgroundColor = MarkdownPalette.inlineCodeBg
+            attributed[range].font = LapisTheme.codeFont(size: codeSize, weight: .regular)
+            attributed[range].foregroundColor = codeInk
+            attributed[range].backgroundColor = nil
         }
 
-        if let url = run.link {
-            let isFileLink = url.scheme?.lowercased() == "file"
-            let linkColor = isFileLink ? MarkdownPalette.fileLinkMint : MarkdownPalette.linkTeal
-            attributed[range].foregroundColor = linkColor
-            attributed[range].underlineStyle = Text.LineStyle(
-                pattern: .solid,
-                color: linkColor.opacity(0.6)
-            )
+        if run.link != nil {
+            attributed[range].foregroundColor = linkInk
+            attributed[range].underlineStyle = nil
         }
     }
 
     return attributed
 }
 
+private func autolinkBareURLs(in attributed: inout AttributedString) {
+    let plain = String(attributed.characters)
+    guard plain.contains("://") else { return }
+
+    let pattern = #"(?:https?|file)://[^\s<>\)\]\}\"']+"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+
+    let nsPlain = plain as NSString
+    let matches = regex.matches(in: plain, range: NSRange(location: 0, length: nsPlain.length))
+
+    for match in matches {
+        guard let swiftRange = Range(match.range, in: plain) else { continue }
+        var rawURL = String(plain[swiftRange])
+        while let last = rawURL.last, [".", ",", ";", ":", "!", "?"].contains(last) {
+            rawURL.removeLast()
+        }
+        guard !rawURL.isEmpty, let url = URL(string: rawURL) else { continue }
+
+        guard let upperIndex = plain.index(swiftRange.lowerBound, offsetBy: rawURL.count, limitedBy: plain.endIndex) else {
+            continue
+        }
+        let startOffset = plain.distance(from: plain.startIndex, to: swiftRange.lowerBound)
+        let endOffset = plain.distance(from: plain.startIndex, to: upperIndex)
+        let lower = attributed.characters.index(attributed.startIndex, offsetBy: startOffset)
+        let upper = attributed.characters.index(attributed.startIndex, offsetBy: endOffset)
+        guard lower < upper else { continue }
+
+        let targetRange = lower..<upper
+        let hasCodeOrExistingLink = attributed[targetRange].runs.contains { run in
+            if run.link != nil { return true }
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) { return true }
+            return false
+        }
+        if !hasCodeOrExistingLink {
+            attributed[targetRange].link = url
+        }
+    }
+}
+
+@MainActor
+private func inlineCodeInkColor() -> Color {
+    let baseNS = NSColor(LapisTheme.textPrimary).usingColorSpace(.sRGB) ?? NSColor.labelColor
+    let accentNS = NSColor(LapisTheme.accent).usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
+    let fraction: CGFloat = LapisTheme.isLight ? 0.55 : 0.42
+    if let blended = baseNS.blended(withFraction: fraction, of: accentNS) {
+        return Color(nsColor: blended)
+    }
+    return LapisTheme.accent.opacity(0.9)
+}
+
+// MARK: - Link Opener
+
 private func openLapisURL(_ url: URL) -> OpenURLAction.Result {
     let scheme = url.scheme?.lowercased() ?? ""
     if scheme == "file" {
         let cleanURL = URL(fileURLWithPath: url.path)
-        if let vscodeURL = resolveVSCodeApplicationURL() {
+        if let editorURL = resolveConfiguredEditorURL() {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
-            NSWorkspace.shared.open([cleanURL], withApplicationAt: vscodeURL, configuration: config)
+            NSWorkspace.shared.open([cleanURL], withApplicationAt: editorURL, configuration: config)
         } else {
             NSWorkspace.shared.open(cleanURL)
         }
@@ -396,10 +819,28 @@ private func openLapisURL(_ url: URL) -> OpenURLAction.Result {
     return .systemAction
 }
 
-private func resolveVSCodeApplicationURL() -> URL? {
-    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode") {
-        return url
+private func resolveConfiguredEditorURL() -> URL? {
+    if let configured = UserDefaults.standard.string(forKey: "lapis.editor")?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !configured.isEmpty
+    {
+        if configured.hasPrefix("/"), FileManager.default.fileExists(atPath: configured) {
+            return URL(fileURLWithPath: configured)
+        }
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: configured) {
+            return appURL
+        }
+        let appPath = "/Applications/\(configured).app"
+        if FileManager.default.fileExists(atPath: appPath) {
+            return URL(fileURLWithPath: appPath)
+        }
     }
+
+    for bundleId in ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed"] {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            return url
+        }
+    }
+
     let defaultPath = "/Applications/Visual Studio Code.app"
     if FileManager.default.fileExists(atPath: defaultPath) {
         return URL(fileURLWithPath: defaultPath)
@@ -569,13 +1010,15 @@ private enum HighlightLanguage: Sendable {
     }
 }
 
-/// Fast single-pass syntax highlighter for Swift, Rust, C/C++, Python, JS/TS, Shell, SQL, and JSON.
+/// Fast single-pass syntax highlighter using calm, theme-adaptive dark/light tokens.
+@MainActor
 func highlightCode(_ code: String, language: String) -> AttributedString {
     guard !code.isEmpty else { return AttributedString("") }
 
     let lang = HighlightLanguage(language)
     let keywords = lang.keywords
     let builtinTypes = lang.builtinTypes
+    let palette = SyntaxColors.current
 
     var output = AttributedString()
     var plainBuffer = ""
@@ -583,7 +1026,7 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
     func flushPlain() {
         guard !plainBuffer.isEmpty else { return }
         var seg = AttributedString(plainBuffer)
-        seg.foregroundColor = MarkdownPalette.codePlain
+        seg.foregroundColor = palette.plain
         output.append(seg)
         plainBuffer.removeAll(keepingCapacity: true)
     }
@@ -602,15 +1045,13 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
         let ch = code[idx]
         let nextIdx = code.index(after: idx)
 
-        // Line comments: //
         if lang.supportsSlashSlashComments, ch == "/", nextIdx < end, code[nextIdx] == "/" {
             let lineEnd = code[idx...].firstIndex(of: "\n") ?? end
-            appendColored(code[idx..<lineEnd], color: MarkdownPalette.synComment)
+            appendColored(code[idx..<lineEnd], color: palette.comment)
             idx = lineEnd
             continue
         }
 
-        // Block comments: /* ... */
         if lang.supportsBlockComments, ch == "/", nextIdx < end, code[nextIdx] == "*" {
             var scan = code.index(after: nextIdx)
             while scan < end {
@@ -623,84 +1064,77 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
                 }
                 scan = code.index(after: scan)
             }
-            appendColored(code[idx..<scan], color: MarkdownPalette.synComment)
+            appendColored(code[idx..<scan], color: palette.comment)
             idx = scan
             continue
         }
 
-        // Line comments: -- (SQL)
         if lang.supportsDashDashComments, ch == "-", nextIdx < end, code[nextIdx] == "-" {
             let lineEnd = code[idx...].firstIndex(of: "\n") ?? end
-            appendColored(code[idx..<lineEnd], color: MarkdownPalette.synComment)
+            appendColored(code[idx..<lineEnd], color: palette.comment)
             idx = lineEnd
             continue
         }
 
-        // Line comments: # (Python, Shell, Generic) or C preprocessor (#include, #define)
         if ch == "#" {
             if lang == .cFamily {
                 var scan = nextIdx
                 while scan < end, isIdentContinue(code[scan]) {
                     scan = code.index(after: scan)
                 }
-                appendColored(code[idx..<scan], color: MarkdownPalette.synKeyword)
+                appendColored(code[idx..<scan], color: palette.keyword)
                 idx = scan
                 continue
             } else if lang.supportsHashComments {
                 let lineEnd = code[idx...].firstIndex(of: "\n") ?? end
-                appendColored(code[idx..<lineEnd], color: MarkdownPalette.synComment)
+                appendColored(code[idx..<lineEnd], color: palette.comment)
                 idx = lineEnd
                 continue
             }
         }
 
-        // Triple-quoted strings: """...""" or '''...''' (Swift, Python)
         if (lang == .python || lang == .swift),
            (ch == "\"" || ch == "'"),
            let quoteEnd = scanTripleQuoted(in: code, from: idx, quote: ch)
         {
-            appendColored(code[idx..<quoteEnd], color: MarkdownPalette.synString)
+            appendColored(code[idx..<quoteEnd], color: palette.string)
             idx = quoteEnd
             continue
         }
 
-        // Double-quoted strings
         if ch == "\"" {
             let strEnd = scanQuoted(in: code, from: idx, quote: "\"", multiline: false)
             if lang == .json, isJSONPropertyKey(in: code, after: strEnd) {
-                appendColored(code[idx..<strEnd], color: MarkdownPalette.synType)
+                appendColored(code[idx..<strEnd], color: palette.type)
             } else {
-                appendColored(code[idx..<strEnd], color: MarkdownPalette.synString)
+                appendColored(code[idx..<strEnd], color: palette.string)
             }
             idx = strEnd
             continue
         }
 
-        // Single-quoted strings (handle Rust lifetimes cleanly so 'static isn't treated as a string)
         if ch == "'" {
             if lang == .rust {
                 if let charLitEnd = scanRustCharLiteral(in: code, from: idx) {
-                    appendColored(code[idx..<charLitEnd], color: MarkdownPalette.synString)
+                    appendColored(code[idx..<charLitEnd], color: palette.string)
                     idx = charLitEnd
                     continue
                 }
             } else if lang != .generic {
                 let strEnd = scanQuoted(in: code, from: idx, quote: "'", multiline: false)
-                appendColored(code[idx..<strEnd], color: MarkdownPalette.synString)
+                appendColored(code[idx..<strEnd], color: palette.string)
                 idx = strEnd
                 continue
             }
         }
 
-        // Backtick template/command strings (JS/TS, Shell)
         if ch == "`", (lang == .jsTs || lang == .shell) {
             let strEnd = scanQuoted(in: code, from: idx, quote: "`", multiline: true)
-            appendColored(code[idx..<strEnd], color: MarkdownPalette.synString)
+            appendColored(code[idx..<strEnd], color: palette.string)
             idx = strEnd
             continue
         }
 
-        // Swift @attributes / Python @decorators
         if ch == "@", (lang == .swift || lang == .python || lang == .jsTs),
            nextIdx < end, isIdentStart(code[nextIdx])
         {
@@ -708,23 +1142,21 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
             while scan < end, isIdentContinue(code[scan]) {
                 scan = code.index(after: scan)
             }
-            appendColored(code[idx..<scan], color: MarkdownPalette.synKeyword)
+            appendColored(code[idx..<scan], color: palette.keyword)
             idx = scan
             continue
         }
 
-        // Numbers (not immediately preceded by an identifier character)
         if ch.isASCII, ch.isNumber {
             let prevIsIdent = idx > code.startIndex && isIdentContinue(code[code.index(before: idx)])
             if !prevIsIdent {
                 let numEnd = scanNumber(in: code, from: idx)
-                appendColored(code[idx..<numEnd], color: MarkdownPalette.synNumber)
+                appendColored(code[idx..<numEnd], color: palette.number)
                 idx = numEnd
                 continue
             }
         }
 
-        // Identifiers (keywords, builtin types, PascalCase types)
         if isIdentStart(ch) {
             var scan = nextIdx
             while scan < end, isIdentContinue(code[scan]) {
@@ -734,9 +1166,9 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
             let lookup = lang == .sql ? word.uppercased() : word
 
             if keywords.contains(lookup) {
-                appendColored(code[idx..<scan], color: MarkdownPalette.synKeyword)
+                appendColored(code[idx..<scan], color: palette.keyword)
             } else if builtinTypes.contains(lookup) || isPascalCaseType(word) {
-                appendColored(code[idx..<scan], color: MarkdownPalette.synType)
+                appendColored(code[idx..<scan], color: palette.type)
             } else {
                 plainBuffer.append(contentsOf: word)
             }
@@ -750,6 +1182,37 @@ func highlightCode(_ code: String, language: String) -> AttributedString {
 
     flushPlain()
     return output
+}
+
+private struct SyntaxColors {
+    let plain: Color
+    let keyword: Color
+    let string: Color
+    let comment: Color
+    let number: Color
+    let type: Color
+
+    @MainActor
+    static var current: SyntaxColors {
+        if LapisTheme.isLight {
+            return SyntaxColors(
+                plain: LapisTheme.textPrimary,
+                keyword: LapisTheme.color(hex: "#9B4D2B"),
+                string: LapisTheme.color(hex: "#2F6F4E"),
+                comment: LapisTheme.textTertiary,
+                number: LapisTheme.color(hex: "#9C5B12"),
+                type: LapisTheme.color(hex: "#30658E")
+            )
+        }
+        return SyntaxColors(
+            plain: LapisTheme.textPrimary,
+            keyword: LapisTheme.color(hex: "#D98A6C"),
+            string: LapisTheme.color(hex: "#98B88C"),
+            comment: LapisTheme.textTertiary,
+            number: LapisTheme.color(hex: "#DEC078"),
+            type: LapisTheme.color(hex: "#8BB2C9")
+        )
+    }
 }
 
 private func isIdentStart(_ ch: Character) -> Bool {
@@ -901,7 +1364,6 @@ private func scanNumber(in code: String, from start: String.Index) -> String.Ind
         }
     }
 
-    // Scientific notation exponent
     if scan < end, code[scan] == "e" || code[scan] == "E" {
         let afterE = code.index(after: scan)
         if afterE < end {
@@ -918,7 +1380,6 @@ private func scanNumber(in code: String, from start: String.Index) -> String.Ind
         }
     }
 
-    // Numeric type suffix (e.g. u64, f32, ull)
     while scan < end, isIdentContinue(code[scan]) {
         scan = code.index(after: scan)
     }
@@ -926,14 +1387,22 @@ private func scanNumber(in code: String, from start: String.Index) -> String.Ind
     return scan
 }
 
-// MARK: - SwiftUI Views
+// MARK: - SwiftUI Views (Calm Book-Grade Markdown)
 
 struct MarkdownContentView: View {
     let text: String
 
+    private var themeStore: LapisThemeStore {
+        LapisThemeStore.shared
+    }
+
+    private var readingSize: CGFloat {
+        themeStore.readingSize
+    }
+
     var body: some View {
         let blocks = parseMarkdownBlocks(text)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -951,138 +1420,106 @@ struct MarkdownContentView: View {
         case .codeBlock(let language, let code):
             CodeBlockCard(language: language, code: code)
 
-        case .table(let headers, let rows):
-            MarkdownTableCard(headers: headers, rows: rows)
-
-        case .blockquote(let quoteText):
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(MarkdownPalette.linkTeal.opacity(0.75))
-                    .frame(width: 3)
-                Text(renderInlineMarkdown(quoteText))
-                    .font(.system(size: 13.5))
-                    .italic()
-                    .foregroundStyle(LapisTheme.textSecondary)
-                    .lineSpacing(3.5)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(MarkdownPalette.cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(MarkdownPalette.cardBorder, lineWidth: 1)
-            )
-
-        case .bulletList(let items):
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    let isIndented = item.hasPrefix("  ")
-                    let display = isIndented ? String(item.dropFirst(2)) : item
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(isIndented ? "◦" : "•")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(MarkdownPalette.linkTeal.opacity(isIndented ? 0.65 : 0.9))
-                        Text(renderInlineMarkdown(display))
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(LapisTheme.textPrimary)
-                            .lineSpacing(3.5)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, isIndented ? 18 : 2)
-                }
-            }
-
-        case .paragraph(let paraText):
-            if isTLDRParagraph(paraText) {
-                tldrParagraphView(paraText)
-            } else {
-                Text(renderInlineMarkdown(paraText))
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private func isTLDRParagraph(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("TLDR:") || trimmed.hasPrefix("**TLDR:**")
-    }
-
-    @ViewBuilder
-    private func tldrParagraphView(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 1)
-                .fill(MarkdownPalette.tldrAmber)
-                .frame(width: 2)
-
-            Text(renderTLDRMarkdown(text))
-                .font(.system(size: 13.5))
+        case .mathBlock(let expression):
+            Text(formatLatexMath(expression))
+                .font(LapisTheme.codeFont(size: max(12.5, readingSize - 0.5), weight: .regular).italic())
                 .foregroundStyle(LapisTheme.textPrimary)
                 .lineSpacing(4)
                 .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LapisTheme.codeBg.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+        case .table(let headers, let alignments, let rows):
+            MarkdownTableCard(headers: headers, alignments: alignments, rows: rows)
+
+        case .blockquote(let quoteText):
+            HStack(alignment: .top, spacing: 12) {
+                Rectangle()
+                    .fill(LapisTheme.hairline)
+                    .frame(width: 2)
+
+                Text(renderInlineMarkdown(quoteText, baseSize: readingSize))
+                    .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
+                    .foregroundStyle(LapisTheme.textSecondary)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 2)
+
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    switch item {
+                    case .bullet(let indent, let itemText):
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(indent > 0 ? "◦" : "•")
+                                .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
+                                .foregroundStyle(LapisTheme.textTertiary)
+                            Text(renderInlineMarkdown(itemText, baseSize: readingSize))
+                                .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
+                                .foregroundStyle(LapisTheme.textPrimary)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.leading, CGFloat(min(indent, 3)) * 16 + 2)
+
+                    case .ordered(let indent, let number, let itemText):
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(number).")
+                                .font(LapisTheme.readingFont(size: max(12.5, readingSize - 0.5), weight: .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(LapisTheme.textTertiary)
+                                .frame(minWidth: 18, alignment: .trailing)
+                            Text(renderInlineMarkdown(itemText, baseSize: readingSize))
+                                .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
+                                .foregroundStyle(LapisTheme.textPrimary)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.leading, CGFloat(min(indent, 3)) * 16)
+                    }
+                }
+            }
+
+        case .divider:
+            Rectangle()
+                .fill(LapisTheme.hairline)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+
+        case .paragraph(let paraText):
+            Text(renderInlineMarkdown(paraText, baseSize: readingSize))
+                .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
+                .foregroundStyle(LapisTheme.textPrimary)
+                .lineSpacing(5.5)
+                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(MarkdownPalette.tldrAmber.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(MarkdownPalette.tldrAmber.opacity(0.18), lineWidth: 1)
-        )
-    }
-
-    private func renderTLDRMarkdown(_ text: String) -> AttributedString {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body: String
-        if trimmed.hasPrefix("**TLDR:**") {
-            body = String(trimmed.dropFirst("**TLDR:**".count)).trimmingCharacters(in: .whitespaces)
-        } else if trimmed.hasPrefix("TLDR:") {
-            body = String(trimmed.dropFirst("TLDR:".count)).trimmingCharacters(in: .whitespaces)
-        } else {
-            return renderInlineMarkdown(text)
-        }
-
-        var prefix = AttributedString("TLDR:")
-        prefix.font = .system(size: 13.5, weight: .bold)
-        prefix.foregroundColor = MarkdownPalette.tldrAmber
-
-        guard !body.isEmpty else { return prefix }
-        var result = prefix
-        result.append(AttributedString(" "))
-        result.append(renderInlineMarkdown(body))
-        return result
     }
 
     @ViewBuilder
     private func headingView(level: Int, text: String) -> some View {
         let size: CGFloat = switch level {
-        case 1: 19
-        case 2: 16
-        case 3: 14.5
-        default: 13.5
+        case 1: readingSize + 5
+        case 2: readingSize + 2.5
+        case 3: readingSize + 1
+        default: readingSize
         }
-        let weight: Font.Weight = level == 1 ? .bold : .semibold
+        let weight: Font.Weight = level <= 2 ? .semibold : .medium
 
-        VStack(alignment: .leading, spacing: 6) {
-            Text(renderInlineMarkdown(text))
-                .font(.system(size: size, weight: weight))
-                .foregroundStyle(LapisTheme.textPrimary)
-                .textSelection(.enabled)
-            if level == 1 {
-                Rectangle()
-                    .fill(MarkdownPalette.cardBorder)
-                    .frame(height: 1)
-            }
-        }
-        .padding(.top, level <= 2 ? 4 : 2)
+        Text(renderInlineMarkdown(text, baseSize: size))
+            .font(LapisTheme.readingFont(size: size, weight: weight))
+            .foregroundStyle(LapisTheme.textPrimary)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .padding(.top, level <= 2 ? 6 : 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1090,63 +1527,70 @@ struct CodeBlockCard: View {
     let language: String
     let code: String
 
+    @State private var isHovered = false
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
+    private var codeSize: CGFloat {
+        max(11.5, LapisThemeStore.shared.readingSize - 2.0)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header bar
-            HStack(spacing: 8) {
-                Text(language.isEmpty ? "CODE" : language.uppercased())
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .tracking(0.6)
-                    .foregroundStyle(LapisTheme.textSecondary)
-
-                Spacer()
-
-                Button {
-                    copyCode()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(copied ? "Copied" : "Copy")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(copied ? MarkdownPalette.synString : LapisTheme.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(copied ? MarkdownPalette.synString.opacity(0.12) : Color.white.opacity(0.04))
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                    .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(MarkdownPalette.headerBg)
-
-            Rectangle()
-                .fill(MarkdownPalette.cardBorder)
-                .frame(height: 1)
-
-            // Syntax-highlighted scrollable code body
+        ZStack(alignment: .topTrailing) {
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(highlightCode(code, language: language))
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .lineSpacing(3.5)
+                    .font(LapisTheme.codeFont(size: codeSize, weight: .regular))
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
+
+            if isHovered || copied {
+                HStack(spacing: 6) {
+                    if !language.isEmpty {
+                        Text(language.lowercased())
+                            .font(LapisTheme.codeFont(size: 10.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textTertiary)
+                    }
+
+                    Button {
+                        copyCode()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10, weight: .medium))
+                            Text(copied ? "Copied" : "Copy")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(copied ? LapisTheme.added : LapisTheme.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(LapisTheme.cardBg.opacity(0.92))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(LapisTheme.hairline, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(7)
+                .transition(.opacity)
+            }
         }
-        .background(MarkdownPalette.cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(LapisTheme.codeBg)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(MarkdownPalette.cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(LapisTheme.hairline, lineWidth: 1)
         )
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
     }
 
     private func copyCode() {
@@ -1154,13 +1598,13 @@ struct CodeBlockCard: View {
         NSPasteboard.general.setString(code, forType: .string)
 
         resetTask?.cancel()
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.easeOut(duration: 0.14)) {
             copied = true
         }
         resetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(.easeInOut(duration: 0.18)) {
                 copied = false
             }
         }
@@ -1169,96 +1613,82 @@ struct CodeBlockCard: View {
 
 struct MarkdownTableCard: View {
     let headers: [String]
+    let alignments: [TableColumnAlignment]
     let rows: [[String]]
+
+    init(
+        headers: [String],
+        alignments: [TableColumnAlignment] = [],
+        rows: [[String]]
+    ) {
+        self.headers = headers
+        self.alignments = alignments
+        self.rows = rows
+    }
+
+    private var cellFontSize: CGFloat {
+        max(12, LapisThemeStore.shared.readingSize - 2.0)
+    }
+
+    private func alignmentFor(column: Int) -> Alignment {
+        guard column < alignments.count else { return .leading }
+        switch alignments[column] {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: true) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                // Header row
                 GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
-                        Text(renderInlineMarkdown(header))
-                            .font(.system(size: 12, weight: .semibold))
+                        Text(renderInlineMarkdown(header, baseSize: cellFontSize))
+                            .font(LapisTheme.readingFont(size: cellFontSize, weight: .semibold))
                             .foregroundStyle(LapisTheme.textPrimary)
                             .monospacedDigit()
                             .textSelection(.enabled)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .background(MarkdownPalette.headerBg)
-                            .overlay(alignment: .trailing) {
-                                if colIndex < headers.count - 1 {
-                                    Rectangle()
-                                        .fill(MarkdownPalette.cardBorder.opacity(0.65))
-                                        .frame(width: 1)
-                                }
-                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
+                            .background(LapisTheme.cardBg)
                     }
                 }
 
                 Rectangle()
-                    .fill(MarkdownPalette.cardBorder)
+                    .fill(LapisTheme.hairline)
                     .frame(height: 1)
                     .gridCellUnsizedAxes(.horizontal)
 
-                // Body rows
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                     GridRow {
                         ForEach(Array(headers.indices), id: \.self) { colIndex in
                             let cell = colIndex < row.count ? row[colIndex] : ""
-                            Text(renderInlineMarkdown(cell))
-                                .font(.system(size: 12.5))
+                            Text(renderInlineMarkdown(cell, baseSize: cellFontSize))
+                                .font(LapisTheme.readingFont(size: cellFontSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textSecondary)
                                 .monospacedDigit()
                                 .textSelection(.enabled)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                .background(rowIndex.isMultiple(of: 2) ? Color.clear : Color.white.opacity(0.018))
-                                .overlay(alignment: .trailing) {
-                                    if colIndex < headers.count - 1 {
-                                        Rectangle()
-                                            .fill(MarkdownPalette.cardBorder.opacity(0.45))
-                                            .frame(width: 1)
-                                    }
-                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
                         }
                     }
 
                     if rowIndex < rows.count - 1 {
                         Rectangle()
-                            .fill(MarkdownPalette.cardBorder.opacity(0.7))
+                            .fill(LapisTheme.hairline.opacity(0.65))
                             .frame(height: 1)
                             .gridCellUnsizedAxes(.horizontal)
                     }
                 }
             }
         }
-        .background(MarkdownPalette.cardBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(MarkdownPalette.cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(LapisTheme.hairline, lineWidth: 1)
         )
     }
-}
-
-// MARK: - Palette Constants
-
-private enum MarkdownPalette {
-    static let cardBg = Color(red: 0x11 / 255.0, green: 0x16 / 255.0, blue: 0x20 / 255.0)       // #111620
-    static let headerBg = Color(red: 0x16 / 255.0, green: 0x1D / 255.0, blue: 0x2B / 255.0)     // #161D2B
-    static let cardBorder = Color(red: 0x23 / 255.0, green: 0x2D / 255.0, blue: 0x3F / 255.0)   // #232D3F
-    static let inlineCodeBg = Color(red: 0x16 / 255.0, green: 0x1E / 255.0, blue: 0x2E / 255.0)   // #161E2E
-    static let inlineCodeText = Color(red: 0x93 / 255.0, green: 0xC5 / 255.0, blue: 0xFD / 255.0) // #93C5FD
-    static let linkTeal = Color(red: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0)       // #38BDF8
-    static let fileLinkMint = Color(red: 0x6E / 255.0, green: 0xE7 / 255.0, blue: 0xB7 / 255.0)   // #6EE7B7
-    static let tldrAmber = Color(red: 0xE5 / 255.0, green: 0x9B / 255.0, blue: 0x4B / 255.0)      // #E59B4B
-    static let codePlain = Color(red: 0xE2 / 255.0, green: 0xE8 / 255.0, blue: 0xF0 / 255.0)
-
-    static let synKeyword = Color(red: 0xC0 / 255.0, green: 0x84 / 255.0, blue: 0xFC / 255.0)   // #C084FC
-    static let synString = Color(red: 0x6E / 255.0, green: 0xE7 / 255.0, blue: 0xB7 / 255.0)    // #6EE7B7
-    static let synComment = Color(red: 0x64 / 255.0, green: 0x74 / 255.0, blue: 0x8B / 255.0)   // #64748B
-    static let synNumber = Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0)    // #FBBF24
-    static let synType = Color(red: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0)      // #38BDF8
 }

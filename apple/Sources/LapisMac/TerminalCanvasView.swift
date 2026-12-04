@@ -10,10 +10,38 @@ public final class TerminalNSView: NSView {
         didSet {
             if frameModel != oldValue {
                 resetCursorBlink()
+                recomputeFindMatches(notify: true)
                 needsDisplay = true
             }
         }
     }
+    public var fontFamily: String = "SF Mono" {
+        didSet {
+            applyFontIfNeeded()
+        }
+    }
+    public var fontSize: CGFloat = 14.0 {
+        didSet {
+            applyFontIfNeeded()
+        }
+    }
+    public var findQuery: String = "" {
+        didSet {
+            if findQuery != oldValue {
+                recomputeFindMatches(notify: true)
+                needsDisplay = true
+            }
+        }
+    }
+    public var activeMatchIndex: Int = 0 {
+        didSet {
+            if activeMatchIndex != oldValue {
+                needsDisplay = true
+            }
+        }
+    }
+    public var onMatchCountChange: ((Int) -> Void)?
+    public var onActivate: (() -> Void)?
     public var onSendInput: ((String) -> Void)?
     public var onResizeGrid: ((UInt16, UInt16) -> Void)?
     public var onScrollWheel: ((Int32) -> Void)?
@@ -28,6 +56,12 @@ public final class TerminalNSView: NSView {
         }
     }
 
+    private struct FindMatch: Equatable {
+        let row: Int
+        let startCol: Int
+        let length: Int
+    }
+
     private struct StyleKey: Hashable {
         let fg: UInt32
         let flags: UInt8
@@ -39,7 +73,8 @@ public final class TerminalNSView: NSView {
         let flags: UInt8
     }
 
-    private let fontSize: CGFloat = 13.5
+    private var appliedFontFamily: String = "SF Mono"
+    private var appliedFontSize: CGFloat = 14.0
     private let defaultCanvasBgRGB: UInt32 = 0x0B0E14
     private var regularFont: NSFont
     private var boldFont: NSFont
@@ -61,6 +96,10 @@ public final class TerminalNSView: NSView {
     private var isDraggingSelection = false
     private var hasCommittedSelection = false
 
+    // Find highlights state
+    private var findMatches: [FindMatch] = []
+    private var lastNotifiedMatchCount: Int = -1
+
     // Cursor blink state
     private var cursorBlinkOn = true
     private var isFocused = false
@@ -74,17 +113,19 @@ public final class TerminalNSView: NSView {
     private var pillAttrCache: [NSAttributedString.Key: Any]?
 
     private static let selectionFillColor = NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 0.28).cgColor
+    private static let findMatchFillColor = NSColor(srgbRed: 235.0 / 255.0, green: 179.0 / 255.0, blue: 8.0 / 255.0, alpha: 0.25).cgColor
+    private static let findActiveMatchFillColor = NSColor(srgbRed: 217.0 / 255.0, green: 119.0 / 255.0, blue: 87.0 / 255.0, alpha: 0.55).cgColor
 
     public override init(frame frameRect: NSRect) {
-        let regular = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
-        let bold = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .semibold)
-        self.regularFont = regular
-        self.boldFont = bold
-        self.italicFont = Self.makeItalicVariant(of: regular)
-        self.boldItalicFont = Self.makeItalicVariant(of: bold)
+        let fonts = Self.resolveFonts(family: "SF Mono", size: 14.0)
+        self.regularFont = fonts.regular
+        self.boldFont = fonts.bold
+        self.italicFont = fonts.italic
+        self.boldItalicFont = fonts.boldItalic
         super.init(frame: frameRect)
         wantsLayer = true
         clipsToBounds = true
+        registerForDraggedTypes([.fileURL])
         measureCell()
     }
 
@@ -130,6 +171,62 @@ public final class TerminalNSView: NSView {
         return NSFont(descriptor: desc, size: base.pointSize) ?? base
     }
 
+    private static func resolveFonts(
+        family: String,
+        size: CGFloat
+    ) -> (regular: NSFont, bold: NSFont, italic: NSFont, boldItalic: NSFont) {
+        let clampedSize = min(32.0, max(10.0, size))
+        let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
+        let regular: NSFont
+        let bold: NSFont
+
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("SF Mono") == .orderedSame {
+            regular = NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+            bold = NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .semibold)
+        } else if let customRegular = NSFontManager.shared.font(withFamily: trimmed, traits: [], weight: 5, size: clampedSize)
+            ?? NSFont(name: trimmed, size: clampedSize)
+        {
+            regular = customRegular
+            let convertedBold = NSFontManager.shared.convert(customRegular, toHaveTrait: .boldFontMask)
+            if convertedBold.fontDescriptor.symbolicTraits.contains(.bold) {
+                bold = convertedBold
+            } else if let familyBold = NSFontManager.shared.font(withFamily: trimmed, traits: .boldFontMask, weight: 9, size: clampedSize) {
+                bold = familyBold
+            } else {
+                bold = customRegular
+            }
+        } else {
+            regular = NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+            bold = NSFont.monospacedSystemFont(ofSize: clampedSize, weight: .semibold)
+        }
+
+        let italic = makeItalicVariant(of: regular)
+        let boldItalic = makeItalicVariant(of: bold)
+        return (regular, bold, italic, boldItalic)
+    }
+
+    private func applyFontIfNeeded() {
+        let clampedSize = min(32.0, max(10.0, fontSize))
+        let trimmed = fontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedFamily = trimmed.isEmpty ? "SF Mono" : trimmed
+        guard normalizedFamily != appliedFontFamily || abs(clampedSize - appliedFontSize) > 0.01 else {
+            return
+        }
+        appliedFontFamily = normalizedFamily
+        appliedFontSize = clampedSize
+        let fonts = Self.resolveFonts(family: normalizedFamily, size: clampedSize)
+        regularFont = fonts.regular
+        boldFont = fonts.bold
+        italicFont = fonts.italic
+        boldItalicFont = fonts.boldItalic
+        ctLineCache.removeAll(keepingCapacity: true)
+        styleCache.removeAll(keepingCapacity: true)
+        measureCell()
+        needsLayout = true
+        layout()
+        needsDisplay = true
+    }
+
     private func measureCell() {
         let attr: [NSAttributedString.Key: Any] = [.font: regularFont]
         let sample = NSAttributedString(string: "M", attributes: attr)
@@ -140,6 +237,7 @@ public final class TerminalNSView: NSView {
 
     public override func layout() {
         super.layout()
+        guard bounds.width > 0, bounds.height > 0 else { return }
         let usableW = max(0, bounds.width - paddingX * 2)
         let usableH = max(0, bounds.height - paddingY * 2)
         let cols = UInt16(max(20, min(300, Int(floor(usableW / cellWidth)))))
@@ -149,6 +247,48 @@ public final class TerminalNSView: NSView {
             clearSelection()
             DispatchQueue.main.async { [weak self] in
                 self?.onResizeGrid?(cols, rows)
+            }
+        }
+    }
+
+    // MARK: - Find Highlights
+
+    private func recomputeFindMatches(notify: Bool) {
+        let query = findQuery
+        guard !query.isEmpty, let frame = frameModel else {
+            findMatches = []
+            if notify && lastNotifiedMatchCount != 0 {
+                lastNotifiedMatchCount = 0
+                DispatchQueue.main.async { [weak self] in
+                    self?.onMatchCountChange?(0)
+                }
+            }
+            return
+        }
+
+        var matches: [FindMatch] = []
+        for (rowIdx, runs) in frame.lines.enumerated() {
+            let rowText = runs.map(\.text).joined()
+            guard !rowText.isEmpty else { continue }
+            var searchStart = rowText.startIndex
+            while searchStart < rowText.endIndex,
+                  let range = rowText.range(of: query, options: .caseInsensitive, range: searchStart ..< rowText.endIndex)
+            {
+                let startCol = rowText.distance(from: rowText.startIndex, to: range.lowerBound)
+                let length = rowText.distance(from: range.lowerBound, to: range.upperBound)
+                if length > 0 {
+                    matches.append(FindMatch(row: rowIdx, startCol: startCol, length: length))
+                }
+                searchStart = range.upperBound > searchStart ? range.upperBound : rowText.index(after: searchStart)
+            }
+        }
+
+        findMatches = matches
+        let count = matches.count
+        if notify && count != lastNotifiedMatchCount {
+            lastNotifiedMatchCount = count
+            DispatchQueue.main.async { [weak self] in
+                self?.onMatchCountChange?(count)
             }
         }
     }
@@ -205,6 +345,7 @@ public final class TerminalNSView: NSView {
 
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        onActivate?()
         let point = convert(event.locationInWindow, from: nil)
 
         if !scrollbackPillRect.isEmpty, scrollbackPillRect.contains(point), let frame = frameModel {
@@ -539,6 +680,34 @@ public final class TerminalNSView: NSView {
         }
     }
 
+    // MARK: - Finder File Drag & Drop
+
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: options) {
+            return .copy
+        }
+        return []
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+              !urls.isEmpty
+        else {
+            return false
+        }
+        let escaped = urls.map { Self.shellSingleQuote($0.path) }.joined(separator: " ")
+        window?.makeFirstResponder(self)
+        onActivate?()
+        emitInput(escaped)
+        return true
+    }
+
+    private static func shellSingleQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     // MARK: - Drawing
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -591,6 +760,21 @@ public final class TerminalNSView: NSView {
                     ctx.setFillColor(Self.selectionFillColor)
                     ctx.fill(CGRect(x: sx, y: y, width: sw, height: cellHeight))
                 }
+            }
+        }
+
+        // Pass 1b: In-terminal Find highlights
+        if !findMatches.isEmpty {
+            let normalizedActive = ((activeMatchIndex % findMatches.count) + findMatches.count) % findMatches.count
+            for (matchIdx, match) in findMatches.enumerated() {
+                let my = paddingY + CGFloat(match.row) * cellHeight
+                if my > dirtyRect.maxY || (my + cellHeight) < dirtyRect.minY {
+                    continue
+                }
+                let mx = paddingX + CGFloat(match.startCol) * cellWidth
+                let mw = CGFloat(match.length) * cellWidth
+                ctx.setFillColor(matchIdx == normalizedActive ? Self.findActiveMatchFillColor : Self.findMatchFillColor)
+                ctx.fill(CGRect(x: mx, y: my, width: mw, height: cellHeight))
             }
         }
 
@@ -810,20 +994,57 @@ struct TerminalCanvasView: NSViewRepresentable {
     let onSendInput: (String) -> Void
     let onResizeGrid: (UInt16, UInt16) -> Void
     let onScrollWheel: (Int32) -> Void
+    var fontFamily: String
+    var fontSize: CGFloat
+    var findQuery: String
+    var activeMatchIndex: Int
+    var onMatchCountChange: ((Int) -> Void)?
+    var onActivate: (() -> Void)?
+
+    init(
+        frameModel: RenderFrame?,
+        onSendInput: @escaping (String) -> Void,
+        onResizeGrid: @escaping (UInt16, UInt16) -> Void,
+        onScrollWheel: @escaping (Int32) -> Void,
+        fontFamily: String = "SF Mono",
+        fontSize: CGFloat = 14,
+        findQuery: String = "",
+        activeMatchIndex: Int = 0,
+        onMatchCountChange: ((Int) -> Void)? = nil,
+        onActivate: (() -> Void)? = nil
+    ) {
+        self.frameModel = frameModel
+        self.onSendInput = onSendInput
+        self.onResizeGrid = onResizeGrid
+        self.onScrollWheel = onScrollWheel
+        self.fontFamily = fontFamily
+        self.fontSize = fontSize
+        self.findQuery = findQuery
+        self.activeMatchIndex = activeMatchIndex
+        self.onMatchCountChange = onMatchCountChange
+        self.onActivate = onActivate
+    }
 
     func makeNSView(context: Context) -> TerminalNSView {
         let view = TerminalNSView(frame: .zero)
-        view.onSendInput = onSendInput
-        view.onResizeGrid = onResizeGrid
-        view.onScrollWheel = onScrollWheel
-        view.frameModel = frameModel
+        applyConfiguration(to: view)
         return view
     }
 
     func updateNSView(_ nsView: TerminalNSView, context: Context) {
-        nsView.onSendInput = onSendInput
-        nsView.onResizeGrid = onResizeGrid
-        nsView.onScrollWheel = onScrollWheel
-        nsView.frameModel = frameModel
+        applyConfiguration(to: nsView)
+    }
+
+    private func applyConfiguration(to view: TerminalNSView) {
+        view.onSendInput = onSendInput
+        view.onResizeGrid = onResizeGrid
+        view.onScrollWheel = onScrollWheel
+        view.onMatchCountChange = onMatchCountChange
+        view.onActivate = onActivate
+        view.fontFamily = fontFamily
+        view.fontSize = fontSize
+        view.findQuery = findQuery
+        view.activeMatchIndex = activeMatchIndex
+        view.frameModel = frameModel
     }
 }

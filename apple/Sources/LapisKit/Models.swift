@@ -14,6 +14,42 @@ public struct OfferInfo: Codable, Equatable, Sendable {
     }
 }
 
+public struct AttentionRequestInfo: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let summary: String
+    public let command: String
+    public let cwd: String
+    public let reason: String
+    public let options: [String]
+
+    public init(
+        id: String,
+        summary: String,
+        command: String = "",
+        cwd: String = "",
+        reason: String = "",
+        options: [String] = []
+    ) {
+        self.id = id
+        self.summary = summary
+        self.command = command
+        self.cwd = cwd
+        self.reason = reason
+        self.options = options
+    }
+}
+
+public struct CategoryMeta: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { name }
+    public let name: String
+    public let color: String
+
+    public init(name: String, color: String) {
+        self.name = name
+        self.color = color
+    }
+}
+
 public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -39,12 +75,15 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let contextWindow: UInt64
     public let mirrored: Bool
     public let offer: OfferInfo?
+    public let attentionRequests: [AttentionRequestInfo]
+    public let turnStartedAtMs: UInt64
+    public let queueMode: String
 
     public init(
         id: String,
         title: String,
         category: String = "general",
-        categoryColor: String = "#E59B4B",
+        categoryColor: String = "#6fa6ff",
         harness: String = "shell",
         program: String,
         cwd: String,
@@ -64,7 +103,10 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         contextTokens: UInt64 = 0,
         contextWindow: UInt64 = 0,
         mirrored: Bool = false,
-        offer: OfferInfo? = nil
+        offer: OfferInfo? = nil,
+        attentionRequests: [AttentionRequestInfo] = [],
+        turnStartedAtMs: UInt64 = 0,
+        queueMode: String = "queue"
     ) {
         self.id = id
         self.title = title
@@ -90,6 +132,40 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         self.contextWindow = contextWindow
         self.mirrored = mirrored
         self.offer = offer
+        self.attentionRequests = attentionRequests
+        self.turnStartedAtMs = turnStartedAtMs
+        self.queueMode = queueMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "general"
+        categoryColor = try c.decodeIfPresent(String.self, forKey: .categoryColor) ?? "#6fa6ff"
+        harness = try c.decodeIfPresent(String.self, forKey: .harness) ?? "shell"
+        program = try c.decodeIfPresent(String.self, forKey: .program) ?? ""
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        cols = try c.decodeIfPresent(UInt16.self, forKey: .cols) ?? 100
+        rows = try c.decodeIfPresent(UInt16.self, forKey: .rows) ?? 32
+        alive = try c.decodeIfPresent(Bool.self, forKey: .alive) ?? true
+        pid = try c.decodeIfPresent(UInt32.self, forKey: .pid) ?? 0
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
+        viewMode = try c.decodeIfPresent(String.self, forKey: .viewMode) ?? "thread"
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"
+        needsMe = try c.decodeIfPresent(Bool.self, forKey: .needsMe) ?? false
+        unseen = try c.decodeIfPresent(Bool.self, forKey: .unseen) ?? false
+        judgeReason = try c.decodeIfPresent(String.self, forKey: .judgeReason) ?? ""
+        conversationPath = try c.decodeIfPresent(String.self, forKey: .conversationPath) ?? ""
+        remoteHost = try c.decodeIfPresent(String.self, forKey: .remoteHost) ?? ""
+        contextTokens = try c.decodeIfPresent(UInt64.self, forKey: .contextTokens) ?? 0
+        contextWindow = try c.decodeIfPresent(UInt64.self, forKey: .contextWindow) ?? 0
+        mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
+        offer = try c.decodeIfPresent(OfferInfo.self, forKey: .offer)
+        attentionRequests = try c.decodeIfPresent([AttentionRequestInfo].self, forKey: .attentionRequests) ?? []
+        turnStartedAtMs = try c.decodeIfPresent(UInt64.self, forKey: .turnStartedAtMs) ?? 0
+        queueMode = try c.decodeIfPresent(String.self, forKey: .queueMode) ?? "queue"
     }
 }
 
@@ -109,6 +185,15 @@ public struct TranscriptItem: Codable, Identifiable, Equatable, Sendable {
     public let text: String
     public let mediaPath: String?
     public let timestamp: String?
+    public let durationMs: UInt64
+    public let addedLines: UInt32
+    public let removedLines: UInt32
+    public let isPeer: Bool
+    public let peerFrom: String
+    public let steered: Bool
+    public let toolName: String
+    public let diffPreview: String
+    public let status: String
 
     public init(
         id: String,
@@ -116,7 +201,16 @@ public struct TranscriptItem: Codable, Identifiable, Equatable, Sendable {
         title: String,
         text: String,
         mediaPath: String? = nil,
-        timestamp: String? = nil
+        timestamp: String? = nil,
+        durationMs: UInt64 = 0,
+        addedLines: UInt32 = 0,
+        removedLines: UInt32 = 0,
+        isPeer: Bool = false,
+        peerFrom: String = "",
+        steered: Bool = false,
+        toolName: String = "",
+        diffPreview: String = "",
+        status: String = "done"
     ) {
         self.id = id
         self.kind = kind
@@ -124,6 +218,65 @@ public struct TranscriptItem: Codable, Identifiable, Equatable, Sendable {
         self.text = text
         self.mediaPath = mediaPath
         self.timestamp = timestamp
+        self.durationMs = durationMs
+        self.addedLines = addedLines
+        self.removedLines = removedLines
+        self.isPeer = isPeer
+        self.peerFrom = peerFrom
+        self.steered = steered
+        self.toolName = toolName
+        self.diffPreview = diffPreview
+        self.status = status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(TranscriptKind.self, forKey: .kind)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        mediaPath = try c.decodeIfPresent(String.self, forKey: .mediaPath)
+        timestamp = try c.decodeIfPresent(String.self, forKey: .timestamp)
+        durationMs = try c.decodeIfPresent(UInt64.self, forKey: .durationMs) ?? 0
+        addedLines = try c.decodeIfPresent(UInt32.self, forKey: .addedLines) ?? 0
+        removedLines = try c.decodeIfPresent(UInt32.self, forKey: .removedLines) ?? 0
+        isPeer = try c.decodeIfPresent(Bool.self, forKey: .isPeer) ?? false
+        peerFrom = try c.decodeIfPresent(String.self, forKey: .peerFrom) ?? ""
+        steered = try c.decodeIfPresent(Bool.self, forKey: .steered) ?? false
+        toolName = try c.decodeIfPresent(String.self, forKey: .toolName) ?? ""
+        diffPreview = try c.decodeIfPresent(String.self, forKey: .diffPreview) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "done"
+    }
+}
+
+public struct RunningTaskInfo: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: String // "subagent" | "monitor" | "background"
+    public let title: String
+    public let subtitle: String
+    public let model: String
+    public let startedAtMs: UInt64
+    public let stepCount: UInt32
+    public let status: String
+
+    public init(
+        id: String,
+        kind: String,
+        title: String,
+        subtitle: String = "",
+        model: String = "",
+        startedAtMs: UInt64 = 0,
+        stepCount: UInt32 = 0,
+        status: String = "running"
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.model = model
+        self.startedAtMs = startedAtMs
+        self.stepCount = stepCount
+        self.status = status
     }
 }
 
@@ -132,6 +285,244 @@ public struct TranscriptResponse: Sendable, Equatable {
     public let model: String
     public let effort: String
     public let items: [TranscriptItem]
+    public let runningTasks: [RunningTaskInfo]
+    public let terminalError: String
+    public let liveThought: String
+    public let workStartedAtMs: UInt64
+    public let activeStepCount: UInt32
+    public let queueMode: String
+
+    public init(
+        id: String,
+        model: String,
+        effort: String,
+        items: [TranscriptItem],
+        runningTasks: [RunningTaskInfo] = [],
+        terminalError: String = "",
+        liveThought: String = "",
+        workStartedAtMs: UInt64 = 0,
+        activeStepCount: UInt32 = 0,
+        queueMode: String = "queue"
+    ) {
+        self.id = id
+        self.model = model
+        self.effort = effort
+        self.items = items
+        self.runningTasks = runningTasks
+        self.terminalError = terminalError
+        self.liveThought = liveThought
+        self.workStartedAtMs = workStartedAtMs
+        self.activeStepCount = activeStepCount
+        self.queueMode = queueMode
+    }
+}
+
+public struct ConversationSummary: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let harness: String
+    public let title: String
+    public let cwd: String
+    public let path: String
+    public let updatedAtMs: UInt64
+    public let model: String
+}
+
+public struct ToolStatusInfo: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let state: String
+    public let command: String
+    public let detail: String
+    public let checkedAtMs: UInt64
+}
+
+public struct HarnessModelEntry: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let efforts: [String]
+    public let defaultEffort: String
+}
+
+public struct HarnessCatalogEntry: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let installed: Bool
+    public let models: [HarnessModelEntry]
+    public let modes: [String]
+}
+
+public struct SlashCommandInfo: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { "\(source):\(name)" }
+    public let name: String
+    public let description: String
+    public let source: String
+    public let opensTerminal: Bool
+}
+
+public struct DailyUsagePoint: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { date }
+    public let date: String
+    public let tokens: UInt64
+}
+
+public struct ModelUsageRow: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { model }
+    public let model: String
+    public let tokens: UInt64
+}
+
+public struct ProviderUsageInfo: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { provider }
+    public let provider: String
+    public let todayTokens: UInt64
+    public let monthTokens: UInt64
+    public let sessionsCount: UInt32
+    public let topModels: [ModelUsageRow]
+}
+
+public struct UsageSummary: Codable, Equatable, Sendable {
+    public let todayTokens: UInt64
+    public let monthTokens: UInt64
+    public let daily: [DailyUsagePoint]
+    public let providers: [ProviderUsageInfo]
+    public let updatedAtMs: UInt64
+}
+
+public struct SearchHit: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { "\(sessionId):\(matchSource):\(snippet.prefix(24))" }
+    public let sessionId: String
+    public let title: String
+    public let category: String
+    public let harness: String
+    public let cwd: String
+    public let snippet: String
+    public let matchSource: String
+}
+
+public struct LapisConfig: Codable, Equatable, Sendable {
+    public var windowTheme: String
+    public var visualTheme: String
+    public var darkVisualTheme: String
+    public var lightVisualTheme: String
+    public var appearance: String
+    public var density: String
+    public var sidebarVisible: Bool
+    public var sidebarWidth: UInt16
+    public var previewsVisible: Bool
+    public var readingFont: String
+    public var codeFont: String
+    public var readingSize: UInt16
+    public var readingWidth: UInt16
+    public var visualAll: Bool
+    public var terminalFontFamily: String
+    public var terminalFontSize: UInt16
+    public var scrollToBottomOnTyping: Bool
+    public var editor: String
+    public var alertSound: Bool
+    public var finishSound: Bool
+    public var notify: Bool
+    public var keepAwake: Bool
+    public var guessNextPrompt: Bool
+    public var defaultHarness: String
+    public var defaultMode: String
+    public var defaultFolder: String
+    public var overdueHours: UInt16
+    public var configPath: String
+    public var categoryColors: [String: String]
+
+    public static let `default` = LapisConfig(
+        windowTheme: "amber",
+        visualTheme: "claude",
+        darkVisualTheme: "claude",
+        lightVisualTheme: "claude-light",
+        appearance: "dark",
+        density: "comfortable",
+        sidebarVisible: true,
+        sidebarWidth: 268,
+        previewsVisible: false,
+        readingFont: "system",
+        codeFont: "system",
+        readingSize: 15,
+        readingWidth: 74,
+        visualAll: true,
+        terminalFontFamily: "SF Mono",
+        terminalFontSize: 14,
+        scrollToBottomOnTyping: true,
+        editor: "Visual Studio Code",
+        alertSound: false,
+        finishSound: false,
+        notify: false,
+        keepAwake: true,
+        guessNextPrompt: true,
+        defaultHarness: "agy",
+        defaultMode: "edits",
+        defaultFolder: "",
+        overdueHours: 12,
+        configPath: "",
+        categoryColors: [:]
+    )
+
+    public init(
+        windowTheme: String,
+        visualTheme: String,
+        darkVisualTheme: String,
+        lightVisualTheme: String,
+        appearance: String,
+        density: String,
+        sidebarVisible: Bool,
+        sidebarWidth: UInt16,
+        previewsVisible: Bool,
+        readingFont: String,
+        codeFont: String,
+        readingSize: UInt16,
+        readingWidth: UInt16,
+        visualAll: Bool,
+        terminalFontFamily: String,
+        terminalFontSize: UInt16,
+        scrollToBottomOnTyping: Bool,
+        editor: String,
+        alertSound: Bool,
+        finishSound: Bool,
+        notify: Bool,
+        keepAwake: Bool,
+        guessNextPrompt: Bool,
+        defaultHarness: String,
+        defaultMode: String,
+        defaultFolder: String,
+        overdueHours: UInt16,
+        configPath: String,
+        categoryColors: [String: String]
+    ) {
+        self.windowTheme = windowTheme
+        self.visualTheme = visualTheme
+        self.darkVisualTheme = darkVisualTheme
+        self.lightVisualTheme = lightVisualTheme
+        self.appearance = appearance
+        self.density = density
+        self.sidebarVisible = sidebarVisible
+        self.sidebarWidth = sidebarWidth
+        self.previewsVisible = previewsVisible
+        self.readingFont = readingFont
+        self.codeFont = codeFont
+        self.readingSize = readingSize
+        self.readingWidth = readingWidth
+        self.visualAll = visualAll
+        self.terminalFontFamily = terminalFontFamily
+        self.terminalFontSize = terminalFontSize
+        self.scrollToBottomOnTyping = scrollToBottomOnTyping
+        self.editor = editor
+        self.alertSound = alertSound
+        self.finishSound = finishSound
+        self.notify = notify
+        self.keepAwake = keepAwake
+        self.guessNextPrompt = guessNextPrompt
+        self.defaultHarness = defaultHarness
+        self.defaultMode = defaultMode
+        self.defaultFolder = defaultFolder
+        self.overdueHours = overdueHours
+        self.configPath = configPath
+        self.categoryColors = categoryColors
+    }
 }
 
 public enum EffortTone: String, CaseIterable, Sendable {
@@ -152,6 +543,26 @@ public enum EffortTone: String, CaseIterable, Sendable {
         }
     }
 
+    public var moonshotDarkHex: String {
+        switch self {
+        case .low: return "#8e98aa"
+        case .medium: return "#74b0e0"
+        case .high: return "#e5b063"
+        case .xhigh: return "#e8865e"
+        case .max: return "#cf8aeb"
+        }
+    }
+
+    public var moonshotLightHex: String {
+        switch self {
+        case .low: return "#5c6678"
+        case .medium: return "#256399"
+        case .high: return "#9c6312"
+        case .xhigh: return "#b54720"
+        case .max: return "#7e34a8"
+        }
+    }
+
     public var rgbComponents: (Double, Double, Double) {
         switch self {
         case .low: return (0.612, 0.639, 0.686)
@@ -162,15 +573,38 @@ public enum EffortTone: String, CaseIterable, Sendable {
         }
     }
 
-    public static func from(_ raw: String) -> EffortTone? {
-        EffortTone(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    public static func from(_ effort: String) -> EffortTone? {
+        switch effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "low", "minimal": return .low
+        case "medium": return .medium
+        case "high": return .high
+        case "xhigh", "extra_high", "extra high": return .xhigh
+        case "max": return .max
+        default: return nil
+        }
     }
 }
 
 public struct SessionsSnapshot: Sendable, Equatable {
     public let sessions: [SessionInfo]
+    public let categories: [CategoryMeta]
     public let focusedId: String?
     public let browserUrl: String?
+    public let closedCount: Int
+
+    public init(
+        sessions: [SessionInfo],
+        categories: [CategoryMeta] = [],
+        focusedId: String? = nil,
+        browserUrl: String? = nil,
+        closedCount: Int = 0
+    ) {
+        self.sessions = sessions
+        self.categories = categories
+        self.focusedId = focusedId
+        self.browserUrl = browserUrl
+        self.closedCount = closedCount
+    }
 }
 
 public struct DaemonPong: Sendable, Equatable {
@@ -280,7 +714,6 @@ public struct RenderedResponse: Sendable, Equatable {
 }
 
 public enum DaemonError: Error, LocalizedError, Sendable {
-    case socketPathTooLong
     case connectFailed(String)
     case ioFailed(String)
     case protocolError(String)
@@ -288,11 +721,8 @@ public enum DaemonError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .socketPathTooLong: return "Unix socket path exceeds sun_path limit"
-        case .connectFailed(let msg): return "Failed to connect to lapisd: \(msg)"
-        case .ioFailed(let msg): return "Socket I/O error: \(msg)"
-        case .protocolError(let msg): return "Protocol error: \(msg)"
-        case .serverError(let msg): return "Daemon error: \(msg)"
+        case .connectFailed(let s), .ioFailed(let s), .protocolError(let s), .serverError(let s):
+            return s
         }
     }
 }

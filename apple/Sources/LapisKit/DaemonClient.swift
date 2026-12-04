@@ -41,8 +41,10 @@ public struct DaemonClient: Sendable {
         struct Wrapper: Decodable {
             let kind: String
             let sessions: [SessionInfo]?
+            let categories: [CategoryMeta]?
             let focusedId: String?
             let browserUrl: String?
+            let closedCount: Int?
             let error: String?
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
@@ -51,8 +53,10 @@ public struct DaemonClient: Sendable {
         }
         return SessionsSnapshot(
             sessions: decoded.sessions ?? [],
+            categories: decoded.categories ?? [],
             focusedId: decoded.focusedId,
-            browserUrl: decoded.browserUrl
+            browserUrl: decoded.browserUrl,
+            closedCount: decoded.closedCount ?? 0
         )
     }
 
@@ -72,7 +76,8 @@ public struct DaemonClient: Sendable {
         model: String? = nil,
         effort: String? = nil,
         conversationPath: String? = nil,
-        remoteHost: String? = nil
+        remoteHost: String? = nil,
+        mode: String? = nil
     ) throws -> SessionInfo {
         var req: [String: Any] = ["op": "spawn", "cols": Int(cols), "rows": Int(rows)]
         if let title { req["title"] = title }
@@ -85,28 +90,26 @@ public struct DaemonClient: Sendable {
         if let effort { req["effort"] = effort }
         if let conversationPath { req["conversation_path"] = conversationPath }
         if let remoteHost { req["remote_host"] = remoteHost }
-        let data = try callRaw(req)
-        struct Wrapper: Decodable {
-            let kind: String
-            let session: SessionInfo?
-            let error: String?
-        }
-        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
-        if let err = decoded.error {
-            throw DaemonError.serverError(err)
-        }
-        guard let session = decoded.session else {
-            throw DaemonError.protocolError("missing spawned session")
-        }
-        return session
+        if let mode { req["mode"] = mode }
+        return try decodeSpawned(try callRaw(req))
     }
 
     public func send(id: String, text: String) throws {
         _ = try call(["op": "send", "id": id, "text": text])
     }
 
+    public func draftPrompt(id: String, text: String) throws -> String {
+        let obj = try call(["op": "draftPrompt", "id": id, "text": text])
+        return (obj["sha256"] as? String) ?? ""
+    }
+
     public func sendPrompt(id: String, text: String) throws -> String {
         let obj = try call(["op": "sendPrompt", "id": id, "text": text])
+        return (obj["sha256"] as? String) ?? ""
+    }
+
+    public func sendNow(id: String, text: String) throws -> String {
+        let obj = try call(["op": "sendNow", "id": id, "text": text])
         return (obj["sha256"] as? String) ?? ""
     }
 
@@ -126,7 +129,7 @@ public struct DaemonClient: Sendable {
         _ = try call(["op": "browserOpen", "url": url])
     }
 
-    public func transcript(id: String, maxItems: Int = 200) throws -> TranscriptResponse {
+    public func transcript(id: String, maxItems: Int = 240) throws -> TranscriptResponse {
         let data = try callRaw(["op": "transcript", "id": id, "max_items": maxItems])
         struct Wrapper: Decodable {
             let kind: String
@@ -134,6 +137,12 @@ public struct DaemonClient: Sendable {
             let model: String?
             let effort: String?
             let items: [TranscriptItem]?
+            let runningTasks: [RunningTaskInfo]?
+            let terminalError: String?
+            let liveThought: String?
+            let workStartedAtMs: UInt64?
+            let activeStepCount: UInt32?
+            let queueMode: String?
             let error: String?
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
@@ -144,7 +153,13 @@ public struct DaemonClient: Sendable {
             id: decoded.id ?? id,
             model: decoded.model ?? "",
             effort: decoded.effort ?? "",
-            items: decoded.items ?? []
+            items: decoded.items ?? [],
+            runningTasks: decoded.runningTasks ?? [],
+            terminalError: decoded.terminalError ?? "",
+            liveThought: decoded.liveThought ?? "",
+            workStartedAtMs: decoded.workStartedAtMs ?? 0,
+            activeStepCount: decoded.activeStepCount ?? 0,
+            queueMode: decoded.queueMode ?? "queue"
         )
     }
 
@@ -211,6 +226,207 @@ public struct DaemonClient: Sendable {
         _ = try call(["op": "useOffer", "id": id, "key": key, "send": send])
     }
 
+    // MARK: - Category & Session Mutations
+
+    public func createCategory(name: String, color: String? = nil) throws {
+        var req: [String: Any] = ["op": "createCategory", "name": name]
+        if let color { req["color"] = color }
+        _ = try call(req)
+    }
+
+    public func renameCategory(oldName: String, newName: String) throws {
+        _ = try call(["op": "renameCategory", "old_name": oldName, "new_name": newName])
+    }
+
+    public func setCategoryColor(name: String, color: String) throws {
+        _ = try call(["op": "setCategoryColor", "name": name, "color": color])
+    }
+
+    public func removeCategory(name: String) throws {
+        _ = try call(["op": "removeCategory", "name": name])
+    }
+
+    public func reorderCategory(name: String, index: Int) throws {
+        _ = try call(["op": "reorderCategory", "name": name, "index": index])
+    }
+
+    public func renameSession(id: String, title: String) throws {
+        _ = try call(["op": "renameSession", "id": id, "title": title])
+    }
+
+    public func moveSession(id: String, category: String, index: Int? = nil) throws {
+        var req: [String: Any] = ["op": "moveSession", "id": id, "category": category]
+        if let index { req["index"] = index }
+        _ = try call(req)
+    }
+
+    public func restartSession(id: String) throws -> SessionInfo {
+        try decodeSpawned(try callRaw(["op": "restartSession", "id": id]))
+    }
+
+    public func reopenClosed() throws -> SessionInfo {
+        try decodeSpawned(try callRaw(["op": "reopenClosed"]))
+    }
+
+    public func switchHarness(
+        id: String,
+        harness: String,
+        model: String? = nil,
+        effort: String? = nil,
+        carryContext: Bool = true
+    ) throws -> SessionInfo {
+        var req: [String: Any] = [
+            "op": "switchHarness",
+            "id": id,
+            "harness": harness,
+            "carry_context": carryContext,
+        ]
+        if let model { req["model"] = model }
+        if let effort { req["effort"] = effort }
+        return try decodeSpawned(try callRaw(req))
+    }
+
+    // MARK: - Resume, Tools, Models, Slash Commands, Usage, Search, Config, Chime, Side Terminal
+
+    public func listConversations(query: String? = nil, limit: Int = 60) throws -> (items: [ConversationSummary], hotFolders: [String]) {
+        var req: [String: Any] = ["op": "listConversations", "limit": limit]
+        if let query, !query.isEmpty { req["query"] = query }
+        let data = try callRaw(req)
+        struct Wrapper: Decodable {
+            let kind: String
+            let items: [ConversationSummary]?
+            let hotFolders: [String]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return (decoded.items ?? [], decoded.hotFolders ?? [])
+    }
+
+    public func resumeConversation(
+        harness: String,
+        conversationId: String,
+        conversationPath: String,
+        cwd: String,
+        title: String,
+        category: String? = nil
+    ) throws -> SessionInfo {
+        var req: [String: Any] = [
+            "op": "resumeConversation",
+            "harness": harness,
+            "conversation_id": conversationId,
+            "conversation_path": conversationPath,
+            "cwd": cwd,
+            "title": title,
+        ]
+        if let category { req["category"] = category }
+        return try decodeSpawned(try callRaw(req))
+    }
+
+    public func probeTools(force: Bool = false) throws -> [ToolStatusInfo] {
+        let data = try callRaw(["op": "probeTools", "force": force])
+        struct Wrapper: Decodable {
+            let kind: String
+            let tools: [ToolStatusInfo]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return decoded.tools ?? []
+    }
+
+    public func listHarnessModels() throws -> (harnesses: [HarnessCatalogEntry], sshHosts: [String]) {
+        let data = try callRaw(["op": "listHarnessModels"])
+        struct Wrapper: Decodable {
+            let kind: String
+            let harnesses: [HarnessCatalogEntry]?
+            let sshHosts: [String]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return (decoded.harnesses ?? [], decoded.sshHosts ?? [])
+    }
+
+    public func listSlashCommands(harness: String, cwd: String) throws -> [SlashCommandInfo] {
+        let data = try callRaw(["op": "listSlashCommands", "harness": harness, "cwd": cwd])
+        struct Wrapper: Decodable {
+            let kind: String
+            let commands: [SlashCommandInfo]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return decoded.commands ?? []
+    }
+
+    public func getUsage() throws -> UsageSummary {
+        let data = try callRaw(["op": "getUsage"])
+        struct Wrapper: Decodable {
+            let kind: String
+            let summary: UsageSummary?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        guard let summary = decoded.summary else {
+            throw DaemonError.protocolError("missing usage summary")
+        }
+        return summary
+    }
+
+    public func searchSessions(query: String) throws -> [SearchHit] {
+        let data = try callRaw(["op": "searchSessions", "query": query])
+        struct Wrapper: Decodable {
+            let kind: String
+            let hits: [SearchHit]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return decoded.hits ?? []
+    }
+
+    public func getConfig() throws -> LapisConfig {
+        let data = try callRaw(["op": "getConfig"])
+        struct Wrapper: Decodable {
+            let kind: String
+            let config: LapisConfig?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return decoded.config ?? .default
+    }
+
+    public func updateConfig(_ config: LapisConfig) throws -> LapisConfig {
+        struct UpdateReq: Encodable {
+            let op: String = "updateConfig"
+            let config: LapisConfig
+        }
+        let reqData = try JSONEncoder().encode(UpdateReq(config: config))
+        let data = try callRawData(reqData)
+        struct Wrapper: Decodable {
+            let kind: String
+            let config: LapisConfig?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error { throw DaemonError.serverError(err) }
+        return decoded.config ?? config
+    }
+
+    public func playChime(kind: String = "finished") throws {
+        _ = try call(["op": "playChime", "kind": kind])
+    }
+
+    public func openSideTerminal(remoteHost: String? = nil, cwd: String? = nil) throws -> SessionInfo {
+        var req: [String: Any] = ["op": "openSideTerminal"]
+        if let remoteHost, !remoteHost.isEmpty { req["remote_host"] = remoteHost }
+        if let cwd, !cwd.isEmpty { req["cwd"] = cwd }
+        return try decodeSpawned(try callRaw(req))
+    }
+
     public func kill(id: String) throws {
         _ = try call(["op": "kill", "id": id])
     }
@@ -247,6 +463,22 @@ public struct DaemonClient: Sendable {
     }
     #endif
 
+    private func decodeSpawned(_ data: Data) throws -> SessionInfo {
+        struct Wrapper: Decodable {
+            let kind: String
+            let session: SessionInfo?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error {
+            throw DaemonError.serverError(err)
+        }
+        guard let session = decoded.session else {
+            throw DaemonError.protocolError("missing spawned session")
+        }
+        return session
+    }
+
     private func call(_ payload: [String: Any]) throws -> [String: Any] {
         let data = try callRaw(payload)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -259,70 +491,74 @@ public struct DaemonClient: Sendable {
     }
 
     private func callRaw(_ payload: [String: Any]) throws -> Data {
-        var encoded = try JSONSerialization.data(withJSONObject: payload)
-        encoded.append(0x0A)
+        let encoded = try JSONSerialization.data(withJSONObject: payload)
+        return try callRawData(encoded)
+    }
 
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    private func callRawData(_ encoded: Data) throws -> Data {
+        #if canImport(Darwin)
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
-            throw DaemonError.connectFailed(String(cString: strerror(errno)))
+            throw DaemonError.connectFailed("socket() failed: \(errno)")
         }
-        defer { close(fd) }
+        defer { Darwin.close(fd) }
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketPath.utf8CString)
+        let pathBytes = socketPath.utf8CString
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
         guard pathBytes.count <= maxLen else {
-            throw DaemonError.socketPathTooLong
+            throw DaemonError.connectFailed("socket path too long: \(socketPath)")
         }
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { dst in
-                for i in 0..<pathBytes.count {
-                    dst[i] = pathBytes[i]
-                }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            for (idx, byte) in pathBytes.enumerated() {
+                raw[idx] = UInt8(bitPattern: byte)
             }
         }
 
         let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
         let rc = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                connect(fd, sa, addrLen)
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, addrLen)
             }
         }
         guard rc == 0 else {
-            throw DaemonError.connectFailed(String(cString: strerror(errno)))
+            throw DaemonError.connectFailed("connect(\(socketPath)) failed: \(errno)")
         }
 
-        try encoded.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
+        var packet = encoded
+        packet.append(0x0A)
+        try packet.withUnsafeBytes { raw in
             var sent = 0
             while sent < raw.count {
-                let n = write(fd, base.advanced(by: sent), raw.count - sent)
+                let n = Darwin.write(fd, raw.baseAddress!.advanced(by: sent), raw.count - sent)
                 if n <= 0 {
-                    throw DaemonError.ioFailed(String(cString: strerror(errno)))
+                    throw DaemonError.ioFailed("write() failed: \(errno)")
                 }
                 sent += n
             }
         }
 
         var response = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
+        var buf = [UInt8](repeating: 0, count: 65536)
         while true {
-            let n = read(fd, &chunk, chunk.count)
+            let n = Darwin.read(fd, &buf, buf.count)
             if n < 0 {
-                throw DaemonError.ioFailed(String(cString: strerror(errno)))
+                throw DaemonError.ioFailed("read() failed: \(errno)")
             }
-            if n == 0 {
+            if n == 0 { break }
+            if let nl = buf[0..<n].firstIndex(of: 0x0A) {
+                response.append(contentsOf: buf[0..<nl])
                 break
             }
-            response.append(contentsOf: chunk[0..<n])
-            if response.contains(0x0A) {
-                break
-            }
+            response.append(contentsOf: buf[0..<n])
         }
-        guard let nl = response.firstIndex(of: 0x0A) else {
-            throw DaemonError.protocolError("incomplete response from lapisd")
+        guard !response.isEmpty else {
+            throw DaemonError.protocolError("empty daemon response")
         }
-        return Data(response[..<nl])
+        return response
+        #else
+        throw DaemonError.connectFailed("Unix sockets unavailable on this platform")
+        #endif
     }
 }
