@@ -1,0 +1,207 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
+
+/// Synchronous Unix-domain-socket client for `lapisd.sock` (NDJSON protocol v1).
+public struct DaemonClient: Sendable {
+    public let socketPath: String
+
+    public init(socketPath: String? = nil) {
+        if let socketPath {
+            self.socketPath = socketPath
+        } else {
+            self.socketPath = Self.defaultSocketPath()
+        }
+    }
+
+    public static func defaultSocketPath() -> String {
+        let env = ProcessInfo.processInfo.environment
+        if let custom = env["LAPIS_NEXT_HOME"], !custom.isEmpty {
+            return (custom as NSString).appendingPathComponent("runtime/lapisd.sock")
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return (home as NSString).appendingPathComponent(".lapis-next/runtime/lapisd.sock")
+    }
+
+    public func ping() throws -> DaemonPong {
+        let obj = try call(["op": "ping"])
+        guard obj["kind"] as? String == "pong" else {
+            throw DaemonError.protocolError("expected pong")
+        }
+        return DaemonPong(
+            version: UInt32((obj["version"] as? Int) ?? 0),
+            pid: UInt32((obj["pid"] as? Int) ?? 0),
+            sessions: (obj["sessions"] as? Int) ?? 0
+        )
+    }
+
+    public func listSessions() throws -> [SessionInfo] {
+        let data = try callRaw(["op": "list"])
+        struct Wrapper: Decodable {
+            let kind: String
+            let sessions: [SessionInfo]?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error {
+            throw DaemonError.serverError(err)
+        }
+        return decoded.sessions ?? []
+    }
+
+    public func spawn(
+        title: String? = nil,
+        program: String? = nil,
+        args: [String]? = nil,
+        cwd: String? = nil,
+        cols: UInt16 = 100,
+        rows: UInt16 = 32
+    ) throws -> SessionInfo {
+        var req: [String: Any] = ["op": "spawn", "cols": Int(cols), "rows": Int(rows)]
+        if let title { req["title"] = title }
+        if let program { req["program"] = program }
+        if let args { req["args"] = args }
+        if let cwd { req["cwd"] = cwd }
+        let data = try callRaw(req)
+        struct Wrapper: Decodable {
+            let kind: String
+            let session: SessionInfo?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error {
+            throw DaemonError.serverError(err)
+        }
+        guard let session = decoded.session else {
+            throw DaemonError.protocolError("missing spawned session")
+        }
+        return session
+    }
+
+    public func send(id: String, text: String) throws {
+        _ = try call(["op": "send", "id": id, "text": text])
+    }
+
+    public func capture(id: String) throws -> CapturedScreen {
+        let obj = try call(["op": "capture", "id": id])
+        guard obj["kind"] as? String == "captured" else {
+            throw DaemonError.protocolError("expected captured response")
+        }
+        return CapturedScreen(
+            id: (obj["id"] as? String) ?? id,
+            text: (obj["text"] as? String) ?? "",
+            alive: (obj["alive"] as? Bool) ?? false
+        )
+    }
+
+    public func kill(id: String) throws {
+        _ = try call(["op": "kill", "id": id])
+    }
+
+    public func shutdown() throws {
+        _ = try call(["op": "shutdown"])
+    }
+
+    #if os(macOS)
+    /// Ensures `lapisd` is running at `socketPath`, spawning `daemonBinary` if needed.
+    public func ensureDaemonRunning(daemonBinary: String) throws {
+        if (try? ping()) != nil {
+            return
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: daemonBinary)
+        proc.arguments = ["--socket", socketPath, "daemon"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        for _ in 0..<40 {
+            if (try? ping()) != nil {
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        throw DaemonError.connectFailed("lapisd did not become ready at \(socketPath)")
+    }
+    #endif
+
+    private func call(_ payload: [String: Any]) throws -> [String: Any] {
+        let data = try callRaw(payload)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DaemonError.protocolError("response is not a JSON object")
+        }
+        if obj["kind"] as? String == "error", let err = obj["error"] as? String {
+            throw DaemonError.serverError(err)
+        }
+        return obj
+    }
+
+    private func callRaw(_ payload: [String: Any]) throws -> Data {
+        var encoded = try JSONSerialization.data(withJSONObject: payload)
+        encoded.append(0x0A) // newline delimiter
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw DaemonError.connectFailed(String(cString: strerror(errno)))
+        }
+        defer { close(fd) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8CString)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count <= maxLen else {
+            throw DaemonError.socketPathTooLong
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { dst in
+                for i in 0..<pathBytes.count {
+                    dst[i] = pathBytes[i]
+                }
+            }
+        }
+
+        let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                connect(fd, sa, addrLen)
+            }
+        }
+        guard rc == 0 else {
+            throw DaemonError.connectFailed(String(cString: strerror(errno)))
+        }
+
+        try encoded.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var sent = 0
+            while sent < raw.count {
+                let n = write(fd, base.advanced(by: sent), raw.count - sent)
+                if n <= 0 {
+                    throw DaemonError.ioFailed(String(cString: strerror(errno)))
+                }
+                sent += n
+            }
+        }
+
+        var response = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(fd, &chunk, chunk.count)
+            if n < 0 {
+                throw DaemonError.ioFailed(String(cString: strerror(errno)))
+            }
+            if n == 0 {
+                break
+            }
+            response.append(contentsOf: chunk[0..<n])
+            if response.contains(0x0A) {
+                break
+            }
+        }
+        guard let nl = response.firstIndex(of: 0x0A) else {
+            throw DaemonError.protocolError("incomplete response from lapisd")
+        }
+        return Data(response[..<nl])
+    }
+}

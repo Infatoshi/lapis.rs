@@ -1,0 +1,12 @@
+[package]
+name = "lapisd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lapis-core = { path = "../lapis-core" }
+lapis-vt = { path = "../lapis-vt" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }

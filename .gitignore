@@ -1,0 +1,6 @@
+/core/target/
+/apple/.build/
+/apple/.swiftpm/
+/build/
+.DS_Store
+*.xcuserstate

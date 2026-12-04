@@ -1,0 +1,30 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "LapisApple",
+    platforms: [
+        .macOS(.v14),
+        .iOS(.v17),
+    ],
+    products: [
+        .library(name: "LapisKit", targets: ["LapisKit"]),
+        .executable(name: "LapisMac", targets: ["LapisMac"]),
+    ],
+    targets: [
+        .target(
+            name: "LapisKit",
+            path: "Sources/LapisKit"
+        ),
+        .executableTarget(
+            name: "LapisMac",
+            dependencies: ["LapisKit"],
+            path: "Sources/LapisMac"
+        ),
+        .testTarget(
+            name: "LapisKitTests",
+            dependencies: ["LapisKit"],
+            path: "Tests/LapisKitTests"
+        ),
+    ]
+)
