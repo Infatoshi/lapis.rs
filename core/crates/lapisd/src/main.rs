@@ -1,17 +1,21 @@
 mod attention_judge;
+mod context_meter;
 mod gateway;
 mod importer;
 mod next_prompt;
 mod pty;
+mod turn_watcher;
+mod workspace_mirror;
 
 use attention_judge::sha256_hex;
+use context_meter::{measure_transcript_context, window_for_model};
 use lapis_core::{
     DaemonRequest, DaemonResponse, OfferInfo, PROTOCOL_VERSION, RenderFrameDto, SessionInfo,
     StyledRunDto, default_socket_path, normalize_model_display, parse_transcript_file,
 };
 use pty::PtySession;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -22,7 +26,11 @@ use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 use uuid::Uuid;
+use workspace_mirror::{
+    MirroredSession, category_color_for, forward_to_lapis_control_sock, load_live_lapis_mirror,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,47 +58,172 @@ struct PersistedState {
 }
 
 struct SessionRecord {
-    pty: PtySession,
+    id: String,
+    title: String,
+    program: String,
+    cwd: String,
+    pty: Option<PtySession>,
+    mirrored: bool,
     category: String,
+    category_color: String,
     harness: String,
     model: String,
     effort: String,
     view_mode: String,
     status: String,
     needs_me: bool,
+    unseen: bool,
     judge_reason: String,
     conversation_path: String,
     remote_host: String,
+    context_tokens: u64,
+    context_window: u64,
     offer: Option<OfferInfo>,
     draft_text: String,
 }
 
 impl SessionRecord {
+    fn from_pty(
+        pty: PtySession,
+        category: String,
+        harness: String,
+        model: String,
+        effort: String,
+        view_mode: String,
+        conversation_path: String,
+        remote_host: String,
+    ) -> Self {
+        let id = pty.id.clone();
+        let title = pty.title.clone();
+        let program = pty.program.clone();
+        let cwd = pty.cwd.clone();
+        let category_color = category_color_for(&category).to_string();
+        let context_window = window_for_model(&model, &model);
+        Self {
+            id,
+            title,
+            program,
+            cwd,
+            pty: Some(pty),
+            mirrored: false,
+            category,
+            category_color,
+            harness,
+            model,
+            effort,
+            view_mode,
+            status: "idle".into(),
+            needs_me: false,
+            unseen: false,
+            judge_reason: String::new(),
+            conversation_path,
+            remote_host,
+            context_tokens: 0,
+            context_window,
+            offer: None,
+            draft_text: String::new(),
+        }
+    }
+
+    fn from_mirrored(m: MirroredSession) -> Self {
+        Self {
+            id: m.id,
+            title: m.title,
+            program: m.program,
+            cwd: m.cwd,
+            pty: None,
+            mirrored: true,
+            category: m.category,
+            category_color: m.category_color,
+            harness: m.harness,
+            model: m.model,
+            effort: m.effort,
+            view_mode: if m.view_mode.is_empty() {
+                "thread".into()
+            } else {
+                m.view_mode
+            },
+            status: m.status,
+            needs_me: m.needs_me,
+            unseen: m.unseen,
+            judge_reason: m.judge_reason,
+            conversation_path: m.conversation_path,
+            remote_host: m.remote_host,
+            context_tokens: m.context_tokens,
+            context_window: m.context_window,
+            offer: m.offer,
+            draft_text: String::new(),
+        }
+    }
+
+    fn update_from_mirrored(&mut self, m: MirroredSession) -> bool {
+        let prev_needs_me = self.needs_me;
+        self.title = m.title;
+        self.category = m.category;
+        self.category_color = m.category_color;
+        self.harness = m.harness;
+        self.program = m.program;
+        self.cwd = m.cwd;
+        if !m.model.is_empty() {
+            self.model = m.model;
+        }
+        if !m.effort.is_empty() {
+            self.effort = m.effort;
+        }
+        self.status = m.status;
+        self.needs_me = m.needs_me;
+        self.unseen = m.unseen;
+        self.judge_reason = m.judge_reason;
+        if !m.conversation_path.is_empty() {
+            self.conversation_path = m.conversation_path;
+        }
+        self.remote_host = m.remote_host;
+        if m.context_tokens > 0 {
+            self.context_tokens = m.context_tokens;
+        }
+        if m.context_window > 0 {
+            self.context_window = m.context_window;
+        }
+        self.offer = m.offer;
+        !prev_needs_me && self.needs_me
+    }
+
     fn info(&self) -> SessionInfo {
-        let (cols, rows) = self.pty.dims();
+        let (cols, rows, alive, pid) = if let Some(pty) = &self.pty {
+            let (c, r) = pty.dims();
+            (c, r, pty.is_alive(), pty.pid)
+        } else {
+            (100, 32, self.status != "exited", 0)
+        };
+        let status = if self.pty.is_some() && !alive {
+            "exited".into()
+        } else {
+            self.status.clone()
+        };
         SessionInfo {
-            id: self.pty.id.clone(),
-            title: self.pty.title.clone(),
+            id: self.id.clone(),
+            title: self.title.clone(),
             category: self.category.clone(),
+            category_color: self.category_color.clone(),
             harness: self.harness.clone(),
-            program: self.pty.program.clone(),
-            cwd: self.pty.cwd.clone(),
+            program: self.program.clone(),
+            cwd: self.cwd.clone(),
             cols,
             rows,
-            alive: self.pty.is_alive(),
-            pid: self.pty.pid,
+            alive,
+            pid,
             model: self.model.clone(),
             effort: self.effort.clone(),
             view_mode: self.view_mode.clone(),
-            status: if self.pty.is_alive() {
-                self.status.clone()
-            } else {
-                "exited".into()
-            },
+            status,
             needs_me: self.needs_me,
+            unseen: self.unseen,
             judge_reason: self.judge_reason.clone(),
             conversation_path: self.conversation_path.clone(),
             remote_host: self.remote_host.clone(),
+            context_tokens: self.context_tokens,
+            context_window: self.context_window,
+            mirrored: self.mirrored,
             offer: self.offer.clone(),
         }
     }
@@ -99,6 +232,7 @@ impl SessionRecord {
 struct DaemonState {
     sessions: HashMap<String, SessionRecord>,
     order: Vec<String>,
+    dismissed_mirrors: HashSet<String>,
     focused_id: Option<String>,
     browser_url: Option<String>,
     state_path: Option<PathBuf>,
@@ -109,6 +243,7 @@ impl DaemonState {
         Self {
             sessions: HashMap::new(),
             order: Vec::new(),
+            dismissed_mirrors: HashSet::new(),
             focused_id: None,
             browser_url: None,
             state_path,
@@ -123,6 +258,58 @@ impl DaemonState {
             .collect()
     }
 
+    fn apply_mirror_snapshot(&mut self, mirrored: Vec<MirroredSession>, notify_chime: bool) {
+        let mut live_ids = HashSet::with_capacity(mirrored.len());
+        let mut flipped_needs_me = false;
+
+        for m in mirrored {
+            if self.dismissed_mirrors.contains(&m.id) {
+                continue;
+            }
+            live_ids.insert(m.id.clone());
+            if let Some(existing) = self.sessions.get_mut(&m.id) {
+                if existing.mirrored {
+                    if existing.update_from_mirrored(m) {
+                        flipped_needs_me = true;
+                    }
+                }
+            } else {
+                let id = m.id.clone();
+                self.sessions.insert(id.clone(), SessionRecord::from_mirrored(m));
+                self.order.push(id);
+            }
+        }
+
+        // Remove stale mirrored sessions that no longer exist in workspace.json.
+        let stale: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(id, rec)| rec.mirrored && !live_ids.contains(*id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.sessions.remove(&id);
+            self.order.retain(|x| x != &id);
+        }
+
+        if self.focused_id.is_none() {
+            self.focused_id = self
+                .order
+                .iter()
+                .find(|id| {
+                    self.sessions
+                        .get(*id)
+                        .is_some_and(|s| !s.conversation_path.is_empty())
+                })
+                .or_else(|| self.order.first())
+                .cloned();
+        }
+
+        if notify_chime {
+            turn_watcher::notify_if_needs_me_flipped(false, flipped_needs_me);
+        }
+    }
+
     fn persist(&self) {
         let Some(path) = &self.state_path else {
             return;
@@ -133,15 +320,16 @@ impl DaemonState {
                 .order
                 .iter()
                 .filter_map(|id| self.sessions.get(id))
+                .filter(|s| !s.mirrored)
                 .map(|s| {
-                    let (cols, rows) = s.pty.dims();
+                    let (cols, rows) = s.pty.as_ref().map(|p| p.dims()).unwrap_or((100, 32));
                     SavedSession {
-                        id: s.pty.id.clone(),
-                        title: s.pty.title.clone(),
+                        id: s.id.clone(),
+                        title: s.title.clone(),
                         category: s.category.clone(),
                         harness: s.harness.clone(),
-                        program: s.pty.program.clone(),
-                        cwd: s.pty.cwd.clone(),
+                        program: s.program.clone(),
+                        cwd: s.cwd.clone(),
                         cols,
                         rows,
                         model: s.model.clone(),
@@ -171,6 +359,12 @@ fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
         cursor_col: frame.cursor_col,
         cursor_row: frame.cursor_row,
         cursor_visible: frame.cursor_visible,
+        cursor_shape: frame.cursor_shape,
+        bracketed_paste: frame.bracketed_paste,
+        app_cursor_keys: frame.app_cursor_keys,
+        scroll_total: frame.scroll_total,
+        scroll_offset: frame.scroll_offset,
+        scroll_len: frame.scroll_len,
         default_fg: frame.default_fg,
         default_bg: frame.default_bg,
         lines: frame
@@ -187,6 +381,73 @@ fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
                     .collect()
             })
             .collect(),
+    }
+}
+
+fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
+    let bg = 0x0B0E14u32;
+    let lines = vec![
+        vec![],
+        vec![StyledRunDto {
+            text: format!("  ● LIVE MIRRORED SESSION · {}", rec.title),
+            fg: 0x6EE7B7,
+            bg,
+            flags: 1,
+        }],
+        vec![],
+        vec![StyledRunDto {
+            text: format!(
+                "  Harness: {}   Model: {} {}   Status: {}",
+                rec.harness,
+                if rec.model.is_empty() { "default" } else { &rec.model },
+                rec.effort,
+                rec.status
+            ),
+            fg: 0xCBD5E1,
+            bg,
+            flags: 0,
+        }],
+        vec![StyledRunDto {
+            text: format!("  Directory: {}", rec.cwd),
+            fg: 0x94A3B8,
+            bg,
+            flags: 0,
+        }],
+        vec![],
+        vec![StyledRunDto {
+            text: "  This session's PTY is owned by your live Lapis instance (zero process duplication).".into(),
+            fg: 0x94A3B8,
+            bg,
+            flags: 0,
+        }],
+        vec![StyledRunDto {
+            text: "  Switch to Thread view to inspect the live transcript and forward prompts safely,".into(),
+            fg: 0xE59B4B,
+            bg,
+            flags: 0,
+        }],
+        vec![StyledRunDto {
+            text: "  or press ⌘N to launch a native libghostty-vt PTY session inside LapisNext.".into(),
+            fg: 0xE59B4B,
+            bg,
+            flags: 0,
+        }],
+    ];
+    RenderFrameDto {
+        cols: 100,
+        rows: 32,
+        cursor_col: 2,
+        cursor_row: 10,
+        cursor_visible: false,
+        cursor_shape: 0,
+        bracketed_paste: false,
+        app_cursor_keys: false,
+        scroll_total: 32,
+        scroll_offset: 0,
+        scroll_len: 32,
+        default_fg: 0xE2E8F0,
+        default_bg: bg,
+        lines,
     }
 }
 
@@ -219,6 +480,10 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+fn mirror_enabled() -> bool {
+    env::var("LAPIS_NEXT_DISABLE_MIRROR").ok().as_deref() != Some("1")
+}
+
 fn handle_request(
     req: DaemonRequest,
     state: &Arc<Mutex<DaemonState>>,
@@ -243,6 +508,26 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
+        DaemonRequest::SyncMirror => {
+            let snapshot = if mirror_enabled() {
+                load_live_lapis_mirror()
+            } else {
+                Vec::new()
+            };
+            let count = snapshot.len();
+            match state.lock() {
+                Ok(mut guard) => {
+                    guard.dismissed_mirrors.clear();
+                    guard.apply_mirror_snapshot(snapshot, false);
+                    DaemonResponse::Ok {
+                        message: format!("synced {count} mirrored sessions"),
+                    }
+                }
+                Err(_) => DaemonResponse::Error {
+                    error: "daemon state poisoned".into(),
+                },
+            }
+        }
         DaemonRequest::Spawn {
             title,
             category,
@@ -309,34 +594,36 @@ fn handle_request(
                 rows,
             ) {
                 Ok(pty) => {
-                    let mut record = SessionRecord {
+                    let mut record = SessionRecord::from_pty(
                         pty,
                         category,
                         harness,
-                        model: norm_model,
-                        effort: norm_effort,
+                        norm_model,
+                        norm_effort,
                         view_mode,
-                        status: "idle".into(),
-                        needs_me: false,
-                        judge_reason: String::new(),
-                        conversation_path: conv_path,
+                        conv_path,
                         remote_host,
-                        offer: None,
-                        draft_text: String::new(),
-                    };
-                    if !record.conversation_path.is_empty()
-                        && let Ok(parsed) = parse_transcript_file(
+                    );
+                    if !record.conversation_path.is_empty() {
+                        if let Ok(parsed) = parse_transcript_file(
                             Path::new(&record.conversation_path),
                             Some(&record.harness),
                             5,
-                        )
-                    {
-                        if !parsed.model.is_empty() {
-                            record.model = parsed.model;
+                        ) {
+                            if !parsed.model.is_empty() {
+                                record.model = parsed.model;
+                            }
+                            if !parsed.effort.is_empty() {
+                                record.effort = parsed.effort;
+                            }
                         }
-                        if !parsed.effort.is_empty() {
-                            record.effort = parsed.effort;
-                        }
+                        let usage = measure_transcript_context(
+                            Path::new(&record.conversation_path),
+                            &record.harness,
+                            &record.model,
+                        );
+                        record.context_tokens = usage.tokens;
+                        record.context_window = usage.window;
                     }
                     let info = record.info();
                     if let Ok(mut guard) = state.lock() {
@@ -358,12 +645,20 @@ fn handle_request(
         }
         DaemonRequest::Send { id, text } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => match rec.pty.write_input(text.as_bytes()) {
-                    Ok(()) => DaemonResponse::Ok {
-                        message: "sent".into(),
-                    },
-                    Err(error) => DaemonResponse::Error { error },
-                },
+                Some(rec) => {
+                    if let Some(pty) = &rec.pty {
+                        match pty.write_input(text.as_bytes()) {
+                            Ok(()) => DaemonResponse::Ok {
+                                message: "sent".into(),
+                            },
+                            Err(error) => DaemonResponse::Error { error },
+                        }
+                    } else {
+                        DaemonResponse::Ok {
+                            message: "mirrored session ignores raw tty input".into(),
+                        }
+                    }
+                }
                 None => DaemonResponse::Error {
                     error: format!("unknown session {id}"),
                 },
@@ -374,56 +669,86 @@ fn handle_request(
         },
         DaemonRequest::DraftPrompt { id, text } => {
             let hash = sha256_hex(text.as_bytes());
-            match state.lock() {
+            let is_mirrored = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
-                        rec.draft_text = text;
-                        DaemonResponse::PromptAck {
-                            id,
-                            sha256: hash,
-                            sent: false,
-                        }
+                        rec.draft_text = text.clone();
+                        rec.mirrored
                     }
-                    None => DaemonResponse::Error {
-                        error: format!("unknown session {id}"),
-                    },
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
                 },
-                Err(_) => DaemonResponse::Error {
-                    error: "daemon state poisoned".into(),
-                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored {
+                let _ = forward_to_lapis_control_sock("draftPrompt", &id, Some(&text));
+            }
+            DaemonResponse::PromptAck {
+                id,
+                sha256: hash,
+                sent: false,
             }
         }
         DaemonRequest::SendPrompt { id, text } => {
             let hash = sha256_hex(text.as_bytes());
-            match state.lock() {
+            let is_mirrored = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
-                        let payload = format!("{text}\r");
-                        match rec.pty.write_input(payload.as_bytes()) {
-                            Ok(()) => {
-                                rec.draft_text.clear();
-                                rec.offer = None;
-                                DaemonResponse::PromptAck {
-                                    id,
-                                    sha256: hash,
-                                    sent: true,
+                        if rec.mirrored {
+                            rec.draft_text.clear();
+                            rec.offer = None;
+                            true
+                        } else if let Some(pty) = &rec.pty {
+                            let payload = format!("{text}\r");
+                            match pty.write_input(payload.as_bytes()) {
+                                Ok(()) => {
+                                    rec.draft_text.clear();
+                                    rec.offer = None;
+                                    rec.status = "working".into();
+                                    false
                                 }
+                                Err(error) => return DaemonResponse::Error { error },
                             }
-                            Err(error) => DaemonResponse::Error { error },
+                        } else {
+                            return DaemonResponse::Error {
+                                error: "session has no PTY".into(),
+                            };
                         }
                     }
-                    None => DaemonResponse::Error {
-                        error: format!("unknown session {id}"),
-                    },
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
                 },
-                Err(_) => DaemonResponse::Error {
-                    error: "daemon state poisoned".into(),
-                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored
+                && let Err(error) = forward_to_lapis_control_sock("sendPrompt", &id, Some(&text))
+            {
+                return DaemonResponse::Error { error };
+            }
+            DaemonResponse::PromptAck {
+                id,
+                sha256: hash,
+                sent: true,
             }
         }
         DaemonRequest::FocusAgent { id } => match state.lock() {
             Ok(mut guard) => {
-                if guard.sessions.contains_key(&id) {
+                if let Some(rec) = guard.sessions.get_mut(&id) {
+                    rec.unseen = false;
                     guard.focused_id = Some(id);
                     DaemonResponse::Ok {
                         message: "focused".into(),
@@ -440,75 +765,22 @@ fn handle_request(
         },
         DaemonRequest::Capture { id } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => match rec.pty.capture_plain() {
-                    Ok(text) => DaemonResponse::Captured {
-                        id,
-                        text,
-                        alive: rec.pty.is_alive(),
-                    },
-                    Err(error) => DaemonResponse::Error { error },
-                },
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
-                },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::Render { id, since_revision } => match state.lock() {
-            Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => match rec.pty.render_frame(since_revision) {
-                    Ok((revision, maybe_frame)) => DaemonResponse::Rendered {
-                        id,
-                        revision,
-                        unchanged: maybe_frame.is_none(),
-                        alive: rec.pty.is_alive(),
-                        frame: maybe_frame.map(frame_to_dto),
-                    },
-                    Err(error) => DaemonResponse::Error { error },
-                },
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
-                },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::Transcript { id, max_items } => match state.lock() {
-            Ok(mut guard) => match guard.sessions.get_mut(&id) {
                 Some(rec) => {
-                    if rec.conversation_path.is_empty() {
-                        return DaemonResponse::Transcript {
-                            id,
-                            model: rec.model.clone(),
-                            effort: rec.effort.clone(),
-                            items: Vec::new(),
-                        };
-                    }
-                    let limit = max_items.unwrap_or(200);
-                    match parse_transcript_file(
-                        Path::new(&rec.conversation_path),
-                        Some(&rec.harness),
-                        limit,
-                    ) {
-                        Ok(parsed) => {
-                            // Atomic per-session model/effort truth strictly from this session's file.
-                            if !parsed.model.is_empty() {
-                                rec.model = parsed.model.clone();
-                            }
-                            if !parsed.effort.is_empty() {
-                                rec.effort = parsed.effort.clone();
-                            }
-                            DaemonResponse::Transcript {
+                    if let Some(pty) = &rec.pty {
+                        match pty.capture_plain() {
+                            Ok(text) => DaemonResponse::Captured {
                                 id,
-                                model: rec.model.clone(),
-                                effort: rec.effort.clone(),
-                                items: parsed.items,
-                            }
+                                text,
+                                alive: pty.is_alive(),
+                            },
+                            Err(error) => DaemonResponse::Error { error },
                         }
-                        Err(error) => DaemonResponse::Error { error },
+                    } else {
+                        DaemonResponse::Captured {
+                            id,
+                            text: format!("Mirrored live session: {}", rec.title),
+                            alive: rec.status != "exited",
+                        }
                     }
                 }
                 None => DaemonResponse::Error {
@@ -519,6 +791,142 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
+        DaemonRequest::Render { id, since_revision } => match state.lock() {
+            Ok(guard) => match guard.sessions.get(&id) {
+                Some(rec) => {
+                    if let Some(pty) = &rec.pty {
+                        match pty.render_frame(since_revision) {
+                            Ok((revision, maybe_frame)) => DaemonResponse::Rendered {
+                                id,
+                                revision,
+                                unchanged: maybe_frame.is_none(),
+                                alive: pty.is_alive(),
+                                frame: maybe_frame.map(frame_to_dto),
+                            },
+                            Err(error) => DaemonResponse::Error { error },
+                        }
+                    } else if since_revision == Some(1) {
+                        DaemonResponse::Rendered {
+                            id,
+                            revision: 1,
+                            unchanged: true,
+                            alive: true,
+                            frame: None,
+                        }
+                    } else {
+                        DaemonResponse::Rendered {
+                            id,
+                            revision: 1,
+                            unchanged: false,
+                            alive: true,
+                            frame: Some(synthetic_mirrored_frame(rec)),
+                        }
+                    }
+                }
+                None => DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                },
+            },
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::Scroll { id, delta } => match state.lock() {
+            Ok(guard) => match guard.sessions.get(&id) {
+                Some(rec) => {
+                    if let Some(pty) = &rec.pty {
+                        match pty.scroll_viewport(delta) {
+                            Ok(()) => DaemonResponse::Ok {
+                                message: "scrolled".into(),
+                            },
+                            Err(error) => DaemonResponse::Error { error },
+                        }
+                    } else {
+                        DaemonResponse::Ok {
+                            message: "mirrored session has no local scrollback".into(),
+                        }
+                    }
+                }
+                None => DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                },
+            },
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::Transcript { id, max_items } => {
+            let (conv_path, harness, model, effort) = match state.lock() {
+                Ok(guard) => match guard.sessions.get(&id) {
+                    Some(rec) => (
+                        rec.conversation_path.clone(),
+                        rec.harness.clone(),
+                        rec.model.clone(),
+                        rec.effort.clone(),
+                    ),
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+
+            if conv_path.is_empty() {
+                return DaemonResponse::Transcript {
+                    id,
+                    model,
+                    effort,
+                    items: Vec::new(),
+                };
+            }
+
+            let limit = max_items.unwrap_or(200);
+            // Parse transcript and measure context OUTSIDE the daemon state mutex.
+            match parse_transcript_file(Path::new(&conv_path), Some(&harness), limit) {
+                Ok(parsed) => {
+                    let eff_model = if !parsed.model.is_empty() {
+                        parsed.model.clone()
+                    } else {
+                        model
+                    };
+                    let eff_effort = if !parsed.effort.is_empty() {
+                        parsed.effort.clone()
+                    } else {
+                        effort
+                    };
+                    let usage = measure_transcript_context(Path::new(&conv_path), &harness, &eff_model);
+                    if let Ok(mut guard) = state.lock()
+                        && let Some(rec) = guard.sessions.get_mut(&id)
+                    {
+                        if !parsed.model.is_empty() {
+                            rec.model = parsed.model.clone();
+                        }
+                        if !parsed.effort.is_empty() {
+                            rec.effort = parsed.effort.clone();
+                        }
+                        if usage.tokens > 0 {
+                            rec.context_tokens = usage.tokens;
+                        }
+                        if usage.window > 0 {
+                            rec.context_window = usage.window;
+                        }
+                    }
+                    DaemonResponse::Transcript {
+                        id,
+                        model: eff_model,
+                        effort: eff_effort,
+                        items: parsed.items,
+                    }
+                }
+                Err(error) => DaemonResponse::Error { error },
+            }
+        }
         DaemonRequest::SetViewMode { id, mode } => match state.lock() {
             Ok(mut guard) => match guard.sessions.get_mut(&id) {
                 Some(rec) => {
@@ -540,37 +948,55 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
-        DaemonRequest::SetModel { id, model, effort } => match state.lock() {
-            Ok(mut guard) => match guard.sessions.get_mut(&id) {
-                Some(rec) => {
-                    let (m, e) = normalize_model_display(&model, &effort);
-                    if !m.is_empty() {
-                        rec.model = m;
-                    }
-                    if !e.is_empty() {
-                        rec.effort = e;
-                    }
-                    // Send CLI slash command into PTY when running an agent harness.
-                    if rec.harness == "agy" || rec.harness == "claude" {
-                        if !model.is_empty() {
-                            let _ = rec.pty.write_input(format!("/model {model}\r").as_bytes());
-                        } else if !effort.is_empty() {
-                            let _ = rec.pty.write_input(format!("/effort {effort}\r").as_bytes());
+        DaemonRequest::SetModel { id, model, effort } => {
+            let mut forward_cmd: Option<String> = None;
+            let resp = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                    Some(rec) => {
+                        let (m, e) = normalize_model_display(&model, &effort);
+                        if !m.is_empty() {
+                            rec.model = m;
+                            rec.context_window = window_for_model(&model, &rec.model);
+                        }
+                        if !e.is_empty() {
+                            rec.effort = e;
+                        }
+                        let slash_cmd = if rec.harness == "agy" || rec.harness == "claude" {
+                            if !model.is_empty() {
+                                Some(format!("/model {model}"))
+                            } else if !effort.is_empty() {
+                                Some(format!("/effort {effort}"))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(cmd) = slash_cmd {
+                            if rec.mirrored {
+                                forward_cmd = Some(cmd);
+                            } else if let Some(pty) = &rec.pty {
+                                let _ = pty.write_input(format!("{cmd}\r").as_bytes());
+                            }
+                        }
+                        guard.persist();
+                        DaemonResponse::Ok {
+                            message: "model updated".into(),
                         }
                     }
-                    guard.persist();
-                    DaemonResponse::Ok {
-                        message: "model updated".into(),
-                    }
-                }
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
+                    None => DaemonResponse::Error {
+                        error: format!("unknown session {id}"),
+                    },
                 },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+                Err(_) => DaemonResponse::Error {
+                    error: "daemon state poisoned".into(),
+                },
+            };
+            if let Some(cmd) = forward_cmd {
+                let _ = forward_to_lapis_control_sock("sendPrompt", &id, Some(&cmd));
+            }
+            resp
+        }
         DaemonRequest::MarkOfferSeen { id, key } => match state.lock() {
             Ok(mut guard) => match guard.sessions.get_mut(&id) {
                 Some(rec) => {
@@ -591,34 +1017,48 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
-        DaemonRequest::UseOffer { id, key, send } => match state.lock() {
-            Ok(mut guard) => match guard.sessions.get_mut(&id) {
-                Some(rec) => {
-                    let text = rec
-                        .offer
-                        .as_ref()
-                        .filter(|o| o.key == key)
-                        .map(|o| o.text.clone());
-                    if let Some(text) = text {
-                        if send {
-                            let _ = rec.pty.write_input(format!("{text}\r").as_bytes());
-                            rec.offer = None;
-                        } else {
-                            rec.draft_text = text;
+        DaemonRequest::UseOffer { id, key, send } => {
+            let mut mirrored_forward: Option<(&'static str, String)> = None;
+            let resp = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                    Some(rec) => {
+                        let text = rec
+                            .offer
+                            .as_ref()
+                            .filter(|o| o.key == key)
+                            .map(|o| o.text.clone());
+                        if let Some(text) = text {
+                            if send {
+                                if rec.mirrored {
+                                    mirrored_forward = Some(("sendPrompt", text));
+                                } else if let Some(pty) = &rec.pty {
+                                    let _ = pty.write_input(format!("{text}\r").as_bytes());
+                                }
+                                rec.offer = None;
+                            } else {
+                                rec.draft_text = text.clone();
+                                if rec.mirrored {
+                                    mirrored_forward = Some(("draftPrompt", text));
+                                }
+                            }
+                        }
+                        DaemonResponse::Ok {
+                            message: "offer used".into(),
                         }
                     }
-                    DaemonResponse::Ok {
-                        message: "offer used".into(),
-                    }
-                }
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
+                    None => DaemonResponse::Error {
+                        error: format!("unknown session {id}"),
+                    },
                 },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+                Err(_) => DaemonResponse::Error {
+                    error: "daemon state poisoned".into(),
+                },
+            };
+            if let Some((op, text)) = mirrored_forward {
+                let _ = forward_to_lapis_control_sock(op, &id, Some(&text));
+            }
+            resp
+        }
         DaemonRequest::BrowserOpen { url } => match state.lock() {
             Ok(mut guard) => {
                 guard.browser_url = if url.trim().is_empty() {
@@ -636,15 +1076,23 @@ fn handle_request(
         },
         DaemonRequest::Resize { id, cols, rows } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => match rec.pty.resize(cols, rows) {
-                    Ok(()) => {
-                        guard.persist();
+                Some(rec) => {
+                    if let Some(pty) = &rec.pty {
+                        match pty.resize(cols, rows) {
+                            Ok(()) => {
+                                guard.persist();
+                                DaemonResponse::Ok {
+                                    message: "resized".into(),
+                                }
+                            }
+                            Err(error) => DaemonResponse::Error { error },
+                        }
+                    } else {
                         DaemonResponse::Ok {
-                            message: "resized".into(),
+                            message: "mirrored session resize ignored".into(),
                         }
                     }
-                    Err(error) => DaemonResponse::Error { error },
-                },
+                }
                 None => DaemonResponse::Error {
                     error: format!("unknown session {id}"),
                 },
@@ -656,7 +1104,11 @@ fn handle_request(
         DaemonRequest::Kill { id } => match state.lock() {
             Ok(mut guard) => {
                 if let Some(rec) = guard.sessions.remove(&id) {
-                    rec.pty.terminate();
+                    if let Some(pty) = rec.pty {
+                        pty.terminate();
+                    } else if rec.mirrored {
+                        guard.dismissed_mirrors.insert(id.clone());
+                    }
                     guard.order.retain(|x| x != &id);
                     if guard.focused_id.as_deref() == Some(id.as_str()) {
                         guard.focused_id = guard.order.first().cloned();
@@ -708,8 +1160,33 @@ fn run_daemon(
         .map_err(|e| format!("set blocking: {e}"))?;
 
     let state_path = socket_path.with_file_name("daemon.state.json");
-    let state = Arc::new(Mutex::new(DaemonState::new(Some(state_path))));
+    let mut initial_state = DaemonState::new(Some(state_path));
+    if mirror_enabled() {
+        let initial_mirror = load_live_lapis_mirror();
+        initial_state.apply_mirror_snapshot(initial_mirror, false);
+    }
+    let state = Arc::new(Mutex::new(initial_state));
     let shutdown = Arc::new(AtomicBool::new(false));
+
+    // Background read-only mirror sync thread (never holds mutex during disk I/O).
+    if mirror_enabled() {
+        let st = Arc::clone(&state);
+        let sd = Arc::clone(&shutdown);
+        thread::spawn(move || {
+            while !sd.load(Ordering::SeqCst) {
+                for _ in 0..25 {
+                    if sd.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                let snapshot = load_live_lapis_mirror();
+                if let Ok(mut guard) = st.lock() {
+                    guard.apply_mirror_snapshot(snapshot, true);
+                }
+            }
+        });
+    }
 
     if let Some(addr) = gateway_addr {
         let st = Arc::clone(&state);
@@ -772,7 +1249,9 @@ fn run_daemon(
 
     if let Ok(mut guard) = state.lock() {
         for (_, rec) in guard.sessions.drain() {
-            rec.pty.terminate();
+            if let Some(pty) = rec.pty {
+                pty.terminate();
+            }
         }
     }
     let _ = fs::remove_file(socket_path);
@@ -820,6 +1299,9 @@ fn main() {
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }),
         "ls" => send_request(&socket, &DaemonRequest::List).map(|r| {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }),
+        "sync-mirror" => send_request(&socket, &DaemonRequest::SyncMirror).map(|r| {
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }),
         "tab-pool" => {
@@ -914,6 +1396,34 @@ fn main() {
                 })
             }
         }
+        "predict" => (|| -> Result<(), String> {
+            if args.len() < 2 {
+                return Err("usage: lapisd predict <id>".into());
+            }
+            let target_id = args[1].clone();
+            let pool = next_prompt::load_tab_pool();
+            let entry = pool
+                .first()
+                .ok_or_else(|| "next-prompt tab pool is empty".to_string())?;
+            let resp = send_request(
+                &socket,
+                &DaemonRequest::Transcript {
+                    id: target_id.clone(),
+                    max_items: Some(12),
+                },
+            )?;
+            let excerpt = match resp {
+                DaemonResponse::Transcript { items, .. } => items
+                    .into_iter()
+                    .map(|i| format!("[{:?}] {}", i.kind, i.text))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                other => return Err(format!("unexpected transcript response: {other:?}")),
+            };
+            let offer = turn_watcher::run_next_prompt_prediction(entry, &target_id, &excerpt);
+            println!("{}", serde_json::to_string_pretty(&offer).unwrap());
+            Ok(())
+        })(),
         "render" => {
             if args.len() < 2 {
                 Err("usage: lapisd render <id>".into())
@@ -999,7 +1509,7 @@ fn main() {
         }),
         _ => {
             println!(
-                "lapisd [--socket PATH] [--gateway ADDR] [--token TOK] daemon|ping|ls|spawn|send|send-prompt|capture|render|transcript|resize|browser|tab-pool|import-lapis|kill|stop"
+                "lapisd [--socket PATH] [--gateway ADDR] [--token TOK] daemon|ping|ls|sync-mirror|spawn|send|send-prompt|capture|render|transcript|resize|browser|tab-pool|import-lapis|kill|stop"
             );
             Ok(())
         }
@@ -1016,7 +1526,6 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpStream;
-    use std::time::Duration;
 
     #[test]
     fn spawns_real_pty_and_captures_ghostty_vt_output() {
@@ -1112,10 +1621,22 @@ mod tests {
         let sid = match spawned {
             DaemonResponse::Spawned { session } => {
                 assert_eq!((session.model.as_str(), session.effort.as_str()), ("Neon", "xhigh"));
+                assert!(!session.category_color.is_empty());
+                assert!(!session.mirrored);
                 session.id
             }
             other => panic!("expected Spawned, got {other:?}"),
         };
+
+        let scroll_resp = handle_request(
+            DaemonRequest::Scroll {
+                id: sid.clone(),
+                delta: -3,
+            },
+            &state,
+            &shutdown,
+        );
+        assert!(matches!(scroll_resp, DaemonResponse::Ok { .. }));
 
         let ack = handle_request(
             DaemonRequest::DraftPrompt {

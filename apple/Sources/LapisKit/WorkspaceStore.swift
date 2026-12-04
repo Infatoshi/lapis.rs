@@ -14,7 +14,7 @@ public final class WorkspaceStore {
                 if let id = selectedSessionId {
                     try? client.focusAgent(id: id)
                 }
-                captureSelected()
+                captureSelected(forceTranscript: true)
             }
         }
     }
@@ -63,9 +63,12 @@ public final class WorkspaceStore {
                 sessions = [created]
                 selectedSessionId = created.id
             } else if selectedSessionId == nil {
-                selectedSessionId = sessions.first?.id
+                selectedSessionId = sessions.first(where: { $0.viewMode == "thread" && !$0.conversationPath.isEmpty && $0.offer != nil && $0.needsMe })?.id
+                    ?? sessions.first(where: { $0.viewMode == "thread" && !$0.conversationPath.isEmpty && $0.needsMe })?.id
+                    ?? sessions.first(where: { $0.viewMode == "thread" && !$0.conversationPath.isEmpty })?.id
+                    ?? sessions.first?.id
             }
-            captureSelected()
+            captureSelected(forceTranscript: true)
             startPolling()
         } catch {
             lastError = error.localizedDescription
@@ -133,7 +136,7 @@ public final class WorkspaceStore {
         }
         do {
             _ = try client.sendPrompt(id: id, text: text)
-            captureSelected()
+            captureSelected(forceTranscript: true)
             lastError = nil
         } catch {
             lastError = error.localizedDescription
@@ -146,7 +149,7 @@ public final class WorkspaceStore {
         do {
             try client.setViewMode(id: session.id, mode: next)
             try refresh()
-            captureSelected()
+            captureSelected(forceTranscript: true)
         } catch {
             lastError = error.localizedDescription
         }
@@ -182,33 +185,74 @@ public final class WorkspaceStore {
         }
     }
 
-    public func killSelected() {
-        guard let id = selectedSessionId else { return }
+    public func scrollSelected(delta: Int32) {
+        guard let id = selectedSessionId, delta != 0 else { return }
+        try? client.scroll(id: id, delta: delta)
+        frameRevision = nil
+        captureSelected()
+    }
+
+    public func syncWorkspaceMirror() {
+        try? client.syncMirror()
+        _ = try? refresh()
+        captureSelected(forceTranscript: true)
+    }
+
+    public func acceptOffer(send: Bool) {
+        guard let session = selectedSession, let offer = session.offer else { return }
+        try? client.useOffer(id: session.id, key: offer.key, send: send)
+        _ = try? refresh()
+        captureSelected(forceTranscript: true)
+    }
+
+    public func jumpToNextAttention() {
+        let candidates = sessions.filter { $0.id != selectedSessionId && ($0.needsMe || $0.offer != nil || $0.unseen) }
+        if let priority = candidates.first(where: { $0.needsMe }) ?? candidates.first {
+            selectedSessionId = priority.id
+        }
+    }
+
+    public func killSession(id: String) {
         do {
             try client.kill(id: id)
             try refresh()
             frameRevision = nil
-            captureSelected()
+            captureSelected(forceTranscript: true)
         } catch {
             lastError = error.localizedDescription
         }
     }
 
-    public func captureSelected() {
+    public func killSelected() {
+        guard let id = selectedSessionId else { return }
+        killSession(id: id)
+    }
+
+    public func stopSelected() {
+        guard let id = selectedSessionId else { return }
+        try? client.send(id: id, text: "\u{03}")
+    }
+
+    public func captureSelected(forceTranscript: Bool = false) {
         guard let session = selectedSession else {
             renderFrame = nil
             transcriptItems = []
             return
         }
         do {
-            if session.viewMode == "thread" && !session.conversationPath.isEmpty {
-                let t = try client.transcript(id: session.id, maxItems: 200)
-                transcriptItems = t.items
-            }
-            let rendered = try client.render(id: session.id, sinceRevision: frameRevision)
-            frameRevision = rendered.revision
-            if !rendered.unchanged, let frame = rendered.frame {
-                renderFrame = frame
+            if session.viewMode == "thread" {
+                if forceTranscript && !session.conversationPath.isEmpty {
+                    let t = try client.transcript(id: session.id, maxItems: 200)
+                    if t.items != transcriptItems {
+                        transcriptItems = t.items
+                    }
+                }
+            } else {
+                let rendered = try client.render(id: session.id, sinceRevision: frameRevision)
+                frameRevision = rendered.revision
+                if !rendered.unchanged, let frame = rendered.frame {
+                    renderFrame = frame
+                }
             }
         } catch {
             lastError = error.localizedDescription
@@ -223,10 +267,11 @@ public final class WorkspaceStore {
                 try? await Task.sleep(for: .milliseconds(33))
                 guard let self else { break }
                 tick += 1
-                if tick % 15 == 0 {
+                let shouldRefreshList = (tick % 30 == 0)
+                if shouldRefreshList {
                     _ = try? self.refresh()
                 }
-                self.captureSelected()
+                self.captureSelected(forceTranscript: shouldRefreshList)
             }
         }
     }

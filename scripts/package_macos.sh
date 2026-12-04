@@ -5,11 +5,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT/build/LapisNext.app"
 SIGN_ID="${LAPIS_SIGN_IDENTITY:-}"
 
-echo "Building Rust lapisd (release)..."
-(cd "$ROOT/core" && cargo build --release -p lapisd)
+if command -v sccache >/dev/null 2>&1; then
+    export RUSTC_WRAPPER="$(command -v sccache)"
+fi
 
-echo "Building Swift LapisMac (release)..."
-(cd "$ROOT/apple" && swift build -c release --product LapisMac)
+echo "Building Rust lapisd and Swift LapisMac (release, parallel)..."
+(cd "$ROOT/core" && cargo build --release -p lapisd) &
+RUST_PID=$!
+(cd "$ROOT/apple" && swift build -c release --product LapisMac) &
+SWIFT_PID=$!
+wait "$RUST_PID"
+wait "$SWIFT_PID"
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
@@ -43,6 +49,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
 </dict>
 </plist>
 PLIST

@@ -18,6 +18,7 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let category: String
+    public let categoryColor: String
     public let harness: String
     public let program: String
     public let cwd: String
@@ -30,15 +31,20 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let viewMode: String
     public let status: String
     public let needsMe: Bool
+    public let unseen: Bool
     public let judgeReason: String
     public let conversationPath: String
     public let remoteHost: String
+    public let contextTokens: UInt64
+    public let contextWindow: UInt64
+    public let mirrored: Bool
     public let offer: OfferInfo?
 
     public init(
         id: String,
         title: String,
         category: String = "general",
+        categoryColor: String = "#E59B4B",
         harness: String = "shell",
         program: String,
         cwd: String,
@@ -51,14 +57,19 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         viewMode: String = "terminal",
         status: String = "idle",
         needsMe: Bool = false,
+        unseen: Bool = false,
         judgeReason: String = "",
         conversationPath: String = "",
         remoteHost: String = "",
+        contextTokens: UInt64 = 0,
+        contextWindow: UInt64 = 0,
+        mirrored: Bool = false,
         offer: OfferInfo? = nil
     ) {
         self.id = id
         self.title = title
         self.category = category
+        self.categoryColor = categoryColor
         self.harness = harness
         self.program = program
         self.cwd = cwd
@@ -71,9 +82,13 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
         self.viewMode = viewMode
         self.status = status
         self.needsMe = needsMe
+        self.unseen = unseen
         self.judgeReason = judgeReason
         self.conversationPath = conversationPath
         self.remoteHost = remoteHost
+        self.contextTokens = contextTokens
+        self.contextWindow = contextWindow
+        self.mirrored = mirrored
         self.offer = offer
     }
 }
@@ -195,6 +210,12 @@ public struct RenderFrame: Codable, Sendable, Equatable {
     public let cursorCol: UInt16
     public let cursorRow: UInt16
     public let cursorVisible: Bool
+    public let cursorShape: UInt8
+    public let bracketedPaste: Bool
+    public let appCursorKeys: Bool
+    public let scrollTotal: UInt64
+    public let scrollOffset: UInt64
+    public let scrollLen: UInt64
     public let defaultFg: UInt32
     public let defaultBg: UInt32
     public let lines: [[StyledRun]]
@@ -205,6 +226,12 @@ public struct RenderFrame: Codable, Sendable, Equatable {
         cursorCol: UInt16,
         cursorRow: UInt16,
         cursorVisible: Bool,
+        cursorShape: UInt8 = 0,
+        bracketedPaste: Bool = false,
+        appCursorKeys: Bool = false,
+        scrollTotal: UInt64 = 0,
+        scrollOffset: UInt64 = 0,
+        scrollLen: UInt64 = 0,
         defaultFg: UInt32,
         defaultBg: UInt32,
         lines: [[StyledRun]]
@@ -214,9 +241,33 @@ public struct RenderFrame: Codable, Sendable, Equatable {
         self.cursorCol = cursorCol
         self.cursorRow = cursorRow
         self.cursorVisible = cursorVisible
+        self.cursorShape = cursorShape
+        self.bracketedPaste = bracketedPaste
+        self.appCursorKeys = appCursorKeys
+        self.scrollTotal = scrollTotal
+        self.scrollOffset = scrollOffset
+        self.scrollLen = scrollLen
         self.defaultFg = defaultFg
         self.defaultBg = defaultBg
         self.lines = lines
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cols = try c.decode(UInt16.self, forKey: .cols)
+        rows = try c.decode(UInt16.self, forKey: .rows)
+        cursorCol = try c.decode(UInt16.self, forKey: .cursorCol)
+        cursorRow = try c.decode(UInt16.self, forKey: .cursorRow)
+        cursorVisible = try c.decode(Bool.self, forKey: .cursorVisible)
+        cursorShape = try c.decodeIfPresent(UInt8.self, forKey: .cursorShape) ?? 0
+        bracketedPaste = try c.decodeIfPresent(Bool.self, forKey: .bracketedPaste) ?? false
+        appCursorKeys = try c.decodeIfPresent(Bool.self, forKey: .appCursorKeys) ?? false
+        scrollTotal = try c.decodeIfPresent(UInt64.self, forKey: .scrollTotal) ?? 0
+        scrollOffset = try c.decodeIfPresent(UInt64.self, forKey: .scrollOffset) ?? 0
+        scrollLen = try c.decodeIfPresent(UInt64.self, forKey: .scrollLen) ?? 0
+        defaultFg = try c.decode(UInt32.self, forKey: .defaultFg)
+        defaultBg = try c.decode(UInt32.self, forKey: .defaultBg)
+        lines = try c.decode([[StyledRun]].self, forKey: .lines)
     }
 }
 

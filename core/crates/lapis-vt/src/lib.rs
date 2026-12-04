@@ -4,11 +4,13 @@ use std::ptr;
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 struct RawVtCell {
-    codepoint: u32,
+    codepoints: [u32; 4],
     fg_rgb: u32,
     bg_rgb: u32,
+    codepoint_len: u8,
     flags: u8,
     wide: u8,
+    _pad: u8,
 }
 
 #[repr(C)]
@@ -19,8 +21,15 @@ struct RawVtFrameMeta {
     cursor_col: u16,
     cursor_row: u16,
     cursor_visible: u8,
+    cursor_shape: u8,
+    bracketed_paste: u8,
+    app_cursor_keys: u8,
     default_fg: u32,
     default_bg: u32,
+    _reserved: u32,
+    scroll_total: u64,
+    scroll_offset: u64,
+    scroll_len: u64,
     cell_count: usize,
 }
 
@@ -29,6 +38,8 @@ unsafe extern "C" {
     fn lapis_vt_free(vt: *mut c_void);
     fn lapis_vt_write(vt: *mut c_void, data: *const u8, len: usize);
     fn lapis_vt_resize(vt: *mut c_void, cols: u16, rows: u16) -> i32;
+    fn lapis_vt_scroll_viewport(vt: *mut c_void, delta: i32);
+    fn lapis_vt_scroll_to_bottom(vt: *mut c_void);
     fn lapis_vt_format_plain(vt: *mut c_void, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32;
     fn lapis_vt_free_buf(ptr: *mut u8, len: usize);
     fn lapis_vt_extract_frame(
@@ -54,8 +65,14 @@ pub struct RenderFrame {
     pub cursor_col: u16,
     pub cursor_row: u16,
     pub cursor_visible: bool,
+    pub cursor_shape: u8,
+    pub bracketed_paste: bool,
+    pub app_cursor_keys: bool,
     pub default_fg: u32,
     pub default_bg: u32,
+    pub scroll_total: u64,
+    pub scroll_offset: u64,
+    pub scroll_len: u64,
     pub lines: Vec<Vec<StyledRun>>,
 }
 
@@ -119,6 +136,23 @@ impl VtTerminal {
         Ok(())
     }
 
+    /// Scroll the viewport by `delta` rows (`delta < 0` up into older history,
+    /// `delta > 0` down toward newer output).
+    pub fn scroll_viewport(&mut self, delta: i32) {
+        unsafe {
+            lapis_vt_scroll_viewport(self.raw, delta);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Scroll the viewport back to the active bottom area.
+    pub fn scroll_to_bottom(&mut self) {
+        unsafe {
+            lapis_vt_scroll_to_bottom(self.raw);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub fn plain_text(&self) -> Result<String, String> {
         let mut ptr: *mut u8 = ptr::null_mut();
         let mut len: usize = 0;
@@ -157,17 +191,15 @@ impl VtTerminal {
                 if cell.wide == 2 {
                     continue;
                 }
-                let ch = char::from_u32(cell.codepoint).unwrap_or(' ');
-                let ch = if ch == '\0' { ' ' } else { ch };
                 if let Some(last) = runs.last_mut()
                     && last.fg == cell.fg_rgb
                     && last.bg == cell.bg_rgb
                     && last.flags == cell.flags
                 {
-                    last.text.push(ch);
+                    push_cell_text(&mut last.text, cell);
                 } else {
                     let mut text = String::new();
-                    text.push(ch);
+                    push_cell_text(&mut text, cell);
                     runs.push(StyledRun {
                         text,
                         fg: cell.fg_rgb,
@@ -187,10 +219,34 @@ impl VtTerminal {
             cursor_col: meta.cursor_col,
             cursor_row: meta.cursor_row,
             cursor_visible: meta.cursor_visible != 0,
+            cursor_shape: meta.cursor_shape,
+            bracketed_paste: meta.bracketed_paste != 0,
+            app_cursor_keys: meta.app_cursor_keys != 0,
             default_fg: meta.default_fg,
             default_bg: meta.default_bg,
+            scroll_total: meta.scroll_total,
+            scroll_offset: meta.scroll_offset,
+            scroll_len: meta.scroll_len,
             lines,
         })
+    }
+}
+
+fn push_cell_text(out: &mut String, cell: &RawVtCell) {
+    let count = (cell.codepoint_len as usize).min(4);
+    if count == 0 {
+        out.push(' ');
+        return;
+    }
+    let mut pushed = false;
+    for &cp in &cell.codepoints[..count] {
+        if let Some(ch) = char::from_u32(cp) {
+            out.push(if ch == '\0' { ' ' } else { ch });
+            pushed = true;
+        }
+    }
+    if !pushed {
+        out.push(' ');
     }
 }
 
@@ -237,5 +293,89 @@ mod tests {
         vt.resize(100, 30).expect("resize");
         assert_eq!((vt.cols(), vt.rows()), (100, 30));
         assert!(vt.plain_text().expect("plain").contains("resizable"));
+    }
+
+    fn row_text(frame: &RenderFrame, row: usize) -> String {
+        frame.lines[row]
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>()
+    }
+
+    #[test]
+    fn scrollback_delta_and_scroll_to_bottom() {
+        let mut vt = VtTerminal::new(40, 4).expect("create vt");
+        for i in 1..=12 {
+            vt.write_bytes(format!("line {i:02}\r\n").as_bytes());
+        }
+        let bottom = vt.render_frame().expect("bottom frame");
+        assert_eq!(bottom.scroll_len, 4);
+        assert!(bottom.scroll_total > 4, "total={}", bottom.scroll_total);
+        assert_eq!(bottom.scroll_offset + bottom.scroll_len, bottom.scroll_total);
+        assert!(row_text(&bottom, 2).contains("line 12"), "got: {:?}", row_text(&bottom, 2));
+
+        vt.scroll_viewport(-5);
+        let scrolled_up = vt.render_frame().expect("scrolled up");
+        assert!(scrolled_up.scroll_offset < bottom.scroll_offset);
+        assert!(row_text(&scrolled_up, 0).contains("line 05"), "got: {:?}", row_text(&scrolled_up, 0));
+
+        vt.scroll_viewport(2);
+        let scrolled_down = vt.render_frame().expect("scrolled down");
+        assert_eq!(scrolled_down.scroll_offset, scrolled_up.scroll_offset + 2);
+        assert!(row_text(&scrolled_down, 0).contains("line 07"), "got: {:?}", row_text(&scrolled_down, 0));
+
+        vt.scroll_to_bottom();
+        let reset = vt.render_frame().expect("reset bottom");
+        assert_eq!(reset.scroll_offset, bottom.scroll_offset);
+        assert!(row_text(&reset, 2).contains("line 12"), "got: {:?}", row_text(&reset, 2));
+    }
+
+    #[test]
+    fn cursor_shape_and_modes() {
+        let mut vt = VtTerminal::new(40, 6).expect("create vt");
+
+        vt.write_bytes(b"\x1b[5 q"); // DECSCUSR bar
+        let f_bar = vt.render_frame().expect("bar");
+        assert_eq!(f_bar.cursor_shape, 0);
+        assert!(!f_bar.bracketed_paste);
+        assert!(!f_bar.app_cursor_keys);
+
+        vt.write_bytes(b"\x1b[1 q"); // DECSCUSR block
+        let f_block = vt.render_frame().expect("block");
+        assert_eq!(f_block.cursor_shape, 1);
+
+        vt.write_bytes(b"\x1b[3 q"); // DECSCUSR underline
+        let f_underline = vt.render_frame().expect("underline");
+        assert_eq!(f_underline.cursor_shape, 2);
+
+        vt.write_bytes(b"\x1b[?2004h\x1b[?1h");
+        let f_modes = vt.render_frame().expect("modes on");
+        assert!(f_modes.bracketed_paste);
+        assert!(f_modes.app_cursor_keys);
+
+        vt.write_bytes(b"\x1b[?2004l\x1b[?1l");
+        let f_modes_off = vt.render_frame().expect("modes off");
+        assert!(!f_modes_off.bracketed_paste);
+        assert!(!f_modes_off.app_cursor_keys);
+    }
+
+    #[test]
+    fn preserves_multi_codepoint_graphemes() {
+        let mut vt = VtTerminal::new(40, 4).expect("create vt");
+        // Combining mark in default mode must stay in a single cell (cursor_col == 1).
+        vt.write_bytes("e\u{0301}".as_bytes());
+        let f1 = vt.render_frame().expect("combining frame");
+        assert_eq!(f1.cursor_col, 1);
+        assert!(row_text(&f1, 0).starts_with("e\u{0301}"), "got: {:?}", row_text(&f1, 0));
+
+        // Enable mode 2027 (grapheme clustering) and write a 3-codepoint ZWJ emoji (width 2).
+        vt.write_bytes(" \x1b[?2027h\u{1F469}\u{200D}\u{1F680}".as_bytes());
+        let f2 = vt.render_frame().expect("zwj frame");
+        assert_eq!(f2.cursor_col, 4);
+        assert!(
+            row_text(&f2, 0).starts_with("e\u{0301} \u{1F469}\u{200D}\u{1F680}"),
+            "got: {:?}",
+            row_text(&f2, 0)
+        );
     }
 }

@@ -195,6 +195,22 @@ public struct DaemonClient: Sendable {
         _ = try call(["op": "resize", "id": id, "cols": Int(cols), "rows": Int(rows)])
     }
 
+    public func scroll(id: String, delta: Int32) throws {
+        _ = try call(["op": "scroll", "id": id, "delta": Int(delta)])
+    }
+
+    public func syncMirror() throws {
+        _ = try call(["op": "syncMirror"])
+    }
+
+    public func markOfferSeen(id: String, key: String) throws {
+        _ = try call(["op": "markOfferSeen", "id": id, "key": key])
+    }
+
+    public func useOffer(id: String, key: String, send: Bool) throws {
+        _ = try call(["op": "useOffer", "id": id, "key": key, "send": send])
+    }
+
     public func kill(id: String) throws {
         _ = try call(["op": "kill", "id": id])
     }

@@ -145,6 +145,9 @@ impl PtySession {
     }
 
     pub fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
+        if let Ok(mut guard) = self.vt.lock() {
+            guard.scroll_to_bottom();
+        }
         let mut written = 0;
         let fd: RawFd = self.master_fd.as_raw_fd();
         while written < bytes.len() {
@@ -160,6 +163,12 @@ impl PtySession {
             }
             written += n as usize;
         }
+        Ok(())
+    }
+
+    pub fn scroll_viewport(&self, delta: i32) -> Result<(), String> {
+        let mut guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+        guard.scroll_viewport(delta);
         Ok(())
     }
 

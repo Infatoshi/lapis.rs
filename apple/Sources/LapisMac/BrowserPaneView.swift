@@ -3,24 +3,43 @@ import WebKit
 
 struct WebViewBox: NSViewRepresentable {
     let urlString: String
+    let reloadToken: Int
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: config)
+        view.setValue(false, forKey: "drawsBackground")
         load(urlString, into: view)
         return view
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
-        if nsView.url?.absoluteString != urlString {
+        if context.coordinator.lastReloadToken != reloadToken {
+            context.coordinator.lastReloadToken = reloadToken
+            load(urlString, into: nsView)
+            return
+        }
+        if nsView.url?.absoluteString != normalizedURLString(urlString) {
             load(urlString, into: nsView)
         }
     }
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator(lastReloadToken: reloadToken)
+    }
+
+    final class Coordinator {
+        var lastReloadToken: Int
+        init(lastReloadToken: Int) { self.lastReloadToken = lastReloadToken }
+    }
+
+    private func normalizedURLString(_ raw: String) -> String {
+        raw.contains("://") ? raw : "https://\(raw)"
+    }
+
     private func load(_ raw: String, into webView: WKWebView) {
-        let normalized = raw.contains("://") ? raw : "https://\(raw)"
-        guard let url = URL(string: normalized) else { return }
+        guard let url = URL(string: normalizedURLString(raw)) else { return }
         webView.load(URLRequest(url: url))
     }
 }
@@ -30,33 +49,57 @@ struct BrowserPaneView: View {
     let onClose: () -> Void
 
     @State private var addressDraft: String = ""
+    @State private var reloadToken: Int = 0
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "globe")
-                    .foregroundStyle(.secondary)
-                TextField("https://...", text: $addressDraft)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(LapisTheme.accentTeal)
+
+                TextField("https://localhost:3000", text: $addressDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(LapisTheme.textPrimary)
                     .onSubmit {
                         urlString = addressDraft
                     }
+
+                Button {
+                    reloadToken += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(LapisTheme.textSecondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help("Reload")
+
                 Button {
                     onClose()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(LapisTheme.textSecondary)
+                        .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
+                .help("Close Browser Pane")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color(red: 0.10, green: 0.10, blue: 0.12))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(LapisTheme.sidebarBg)
 
-            Divider()
-            WebViewBox(urlString: urlString)
+            Rectangle()
+                .fill(LapisTheme.hairline)
+                .frame(height: 1)
+
+            WebViewBox(urlString: urlString, reloadToken: reloadToken)
+                .background(LapisTheme.stageBg)
         }
+        .background(LapisTheme.stageBg)
         .onAppear { addressDraft = urlString }
         .onChange(of: urlString) { _, newVal in addressDraft = newVal }
     }
