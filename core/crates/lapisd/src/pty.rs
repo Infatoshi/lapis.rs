@@ -184,6 +184,18 @@ impl PtySession {
         guard.plain_text()
     }
 
+    pub fn render_frame(
+        &self,
+        since_revision: Option<u64>,
+    ) -> Result<(u64, Option<lapis_vt::RenderFrame>), String> {
+        let guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+        let rev = guard.revision();
+        if since_revision == Some(rev) {
+            return Ok((rev, None));
+        }
+        Ok((rev, Some(guard.render_frame()?)))
+    }
+
     pub fn dims(&self) -> (u16, u16) {
         self.vt
             .lock()

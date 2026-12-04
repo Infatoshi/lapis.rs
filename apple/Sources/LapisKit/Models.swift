@@ -72,6 +72,64 @@ public struct CapturedScreen: Sendable, Equatable {
     public let alive: Bool
 }
 
+public struct StyledRun: Codable, Sendable, Equatable {
+    public let text: String
+    public let fg: UInt32
+    public let bg: UInt32
+    public let flags: UInt8
+
+    public init(text: String, fg: UInt32, bg: UInt32, flags: UInt8) {
+        self.text = text
+        self.fg = fg
+        self.bg = bg
+        self.flags = flags
+    }
+
+    public var isBold: Bool { (flags & 1) != 0 }
+    public var isItalic: Bool { (flags & 2) != 0 }
+    public var isUnderline: Bool { (flags & 4) != 0 }
+    public var isFaint: Bool { (flags & 16) != 0 }
+}
+
+public struct RenderFrame: Codable, Sendable, Equatable {
+    public let cols: UInt16
+    public let rows: UInt16
+    public let cursorCol: UInt16
+    public let cursorRow: UInt16
+    public let cursorVisible: Bool
+    public let defaultFg: UInt32
+    public let defaultBg: UInt32
+    public let lines: [[StyledRun]]
+
+    public init(
+        cols: UInt16,
+        rows: UInt16,
+        cursorCol: UInt16,
+        cursorRow: UInt16,
+        cursorVisible: Bool,
+        defaultFg: UInt32,
+        defaultBg: UInt32,
+        lines: [[StyledRun]]
+    ) {
+        self.cols = cols
+        self.rows = rows
+        self.cursorCol = cursorCol
+        self.cursorRow = cursorRow
+        self.cursorVisible = cursorVisible
+        self.defaultFg = defaultFg
+        self.defaultBg = defaultBg
+        self.lines = lines
+    }
+}
+
+public struct RenderedResponse: Sendable, Equatable {
+    public let id: String
+    public let revision: UInt64
+    public let unchanged: Bool
+    public let alive: Bool
+    public let frame: RenderFrame?
+}
+
 public enum DaemonError: Error, LocalizedError, Sendable {
     case socketPathTooLong
     case connectFailed(String)

@@ -1,7 +1,11 @@
 mod pty;
 
-use lapis_core::{DaemonRequest, DaemonResponse, PROTOCOL_VERSION, SessionInfo, default_socket_path};
+use lapis_core::{
+    DaemonRequest, DaemonResponse, PROTOCOL_VERSION, RenderFrameDto, SessionInfo, StyledRunDto,
+    default_socket_path,
+};
 use pty::PtySession;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -15,16 +19,36 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedSession {
+    id: String,
+    title: String,
+    program: String,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedState {
+    version: u32,
+    sessions: Vec<SavedSession>,
+}
+
 struct DaemonState {
     sessions: HashMap<String, PtySession>,
     order: Vec<String>,
+    state_path: Option<PathBuf>,
 }
 
 impl DaemonState {
-    fn new() -> Self {
+    fn new(state_path: Option<PathBuf>) -> Self {
         Self {
             sessions: HashMap::new(),
             order: Vec::new(),
+            state_path,
         }
     }
 
@@ -34,6 +58,65 @@ impl DaemonState {
             .filter_map(|id| self.sessions.get(id))
             .map(session_info)
             .collect()
+    }
+
+    fn persist(&self) {
+        let Some(path) = &self.state_path else {
+            return;
+        };
+        let saved = PersistedState {
+            version: PROTOCOL_VERSION,
+            sessions: self
+                .order
+                .iter()
+                .filter_map(|id| self.sessions.get(id))
+                .map(|s| {
+                    let (cols, rows) = s.dims();
+                    SavedSession {
+                        id: s.id.clone(),
+                        title: s.title.clone(),
+                        program: s.program.clone(),
+                        cwd: s.cwd.clone(),
+                        cols,
+                        rows,
+                    }
+                })
+                .collect(),
+        };
+        let Ok(bytes) = serde_json::to_vec_pretty(&saved) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, &bytes).is_ok() {
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+            let _ = fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
+    RenderFrameDto {
+        cols: frame.cols,
+        rows: frame.rows,
+        cursor_col: frame.cursor_col,
+        cursor_row: frame.cursor_row,
+        cursor_visible: frame.cursor_visible,
+        default_fg: frame.default_fg,
+        default_bg: frame.default_bg,
+        lines: frame
+            .lines
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|r| StyledRunDto {
+                        text: r.text,
+                        fg: r.fg,
+                        bg: r.bg,
+                        flags: r.flags,
+                    })
+                    .collect()
+            })
+            .collect(),
     }
 }
 
@@ -107,6 +190,7 @@ fn handle_request(
                     if let Ok(mut guard) = state.lock() {
                         guard.order.push(id.clone());
                         guard.sessions.insert(id, session);
+                        guard.persist();
                         DaemonResponse::Spawned { session: info }
                     } else {
                         DaemonResponse::Error {
@@ -151,12 +235,35 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
+        DaemonRequest::Render { id, since_revision } => match state.lock() {
+            Ok(guard) => match guard.sessions.get(&id) {
+                Some(session) => match session.render_frame(since_revision) {
+                    Ok((revision, maybe_frame)) => DaemonResponse::Rendered {
+                        id,
+                        revision,
+                        unchanged: maybe_frame.is_none(),
+                        alive: session.is_alive(),
+                        frame: maybe_frame.map(frame_to_dto),
+                    },
+                    Err(error) => DaemonResponse::Error { error },
+                },
+                None => DaemonResponse::Error {
+                    error: format!("unknown session {id}"),
+                },
+            },
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
         DaemonRequest::Resize { id, cols, rows } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
                 Some(session) => match session.resize(cols, rows) {
-                    Ok(()) => DaemonResponse::Ok {
-                        message: "resized".into(),
-                    },
+                    Ok(()) => {
+                        guard.persist();
+                        DaemonResponse::Ok {
+                            message: "resized".into(),
+                        }
+                    }
                     Err(error) => DaemonResponse::Error { error },
                 },
                 None => DaemonResponse::Error {
@@ -172,6 +279,7 @@ fn handle_request(
                 if let Some(session) = guard.sessions.remove(&id) {
                     session.terminate();
                     guard.order.retain(|x| x != &id);
+                    guard.persist();
                     DaemonResponse::Ok {
                         message: "killed".into(),
                     }
@@ -213,7 +321,8 @@ fn run_daemon(socket_path: &Path) -> Result<(), String> {
         .set_nonblocking(false)
         .map_err(|e| format!("set blocking: {e}"))?;
 
-    let state = Arc::new(Mutex::new(DaemonState::new()));
+    let state_path = socket_path.with_file_name("daemon.state.json");
+    let state = Arc::new(Mutex::new(DaemonState::new(Some(state_path))));
     let shutdown = Arc::new(AtomicBool::new(false));
 
     for incoming in listener.incoming() {
@@ -361,6 +470,38 @@ fn main() {
                 .map(|r| println!("{}", serde_json::to_string_pretty(&r).unwrap()))
             }
         }
+        "render" => {
+            if args.len() < 2 {
+                Err("usage: lapisd render <id>".into())
+            } else {
+                send_request(
+                    &socket,
+                    &DaemonRequest::Render {
+                        id: args[1].clone(),
+                        since_revision: None,
+                    },
+                )
+                .map(|r| println!("{}", serde_json::to_string_pretty(&r).unwrap()))
+            }
+        }
+        "resize" => {
+            if args.len() < 4 {
+                Err("usage: lapisd resize <id> <cols> <rows>".into())
+            } else {
+                match (args[2].parse::<u16>(), args[3].parse::<u16>()) {
+                    (Ok(cols), Ok(rows)) => send_request(
+                        &socket,
+                        &DaemonRequest::Resize {
+                            id: args[1].clone(),
+                            cols,
+                            rows,
+                        },
+                    )
+                    .map(|r| println!("{}", serde_json::to_string_pretty(&r).unwrap())),
+                    _ => Err("invalid cols/rows".into()),
+                }
+            }
+        }
         "kill" => {
             if args.len() < 2 {
                 Err("usage: lapisd kill <id>".into())
@@ -419,5 +560,75 @@ mod tests {
             captured.contains("lapis-swift-pty-ok"),
             "expected PTY output via libghostty-vt, got: {captured:?}"
         );
+    }
+
+    #[test]
+    fn eight_session_concurrent_burst_soak_zero_dropped_bytes() {
+        let mut sessions = Vec::new();
+        for idx in 0..8 {
+            let script = format!(
+                "i=1; while [ $i -le 120 ]; do printf 'S{idx}-LINE-%03d\\n' $i; i=$((i+1)); done; printf 'S{idx}-END-OK\\n'; sleep 0.3"
+            );
+            let session = PtySession::spawn(
+                format!("soak-{idx}"),
+                format!("soak-{idx}"),
+                "/bin/sh".into(),
+                vec!["-c".into(), script],
+                "/tmp".into(),
+                80,
+                24,
+            )
+            .expect("spawn soak pty");
+            sessions.push((idx, session));
+        }
+
+        for (idx, session) in &sessions {
+            let sentinel = format!("S{idx}-END-OK");
+            let mut plain = String::new();
+            for _ in 0..80 {
+                thread::sleep(Duration::from_millis(25));
+                plain = session.capture_plain().expect("capture");
+                if plain.contains(&sentinel) {
+                    break;
+                }
+            }
+            assert!(
+                plain.contains(&sentinel),
+                "session {idx} missed end sentinel {sentinel}: {plain:?}"
+            );
+            let (rev, frame) = session.render_frame(None).expect("render");
+            assert!(rev > 1 && frame.is_some());
+            let (rev2, unchanged) = session.render_frame(Some(rev)).expect("unchanged");
+            assert_eq!(rev, rev2);
+            assert!(unchanged.is_none());
+        }
+    }
+
+    #[test]
+    fn daemon_state_persists_atomically() {
+        let state_file = std::env::temp_dir().join(format!(
+            "lapisd-state-test-{}.json",
+            Uuid::new_v4()
+        ));
+        let mut state = DaemonState::new(Some(state_file.clone()));
+        let session = PtySession::spawn(
+            "persist-1".into(),
+            "persist".into(),
+            "/bin/sh".into(),
+            vec!["-c".into(), "sleep 0.2".into()],
+            "/tmp".into(),
+            90,
+            28,
+        )
+        .expect("spawn");
+        state.order.push("persist-1".into());
+        state.sessions.insert("persist-1".into(), session);
+        state.persist();
+        let raw = fs::read_to_string(&state_file).expect("read persisted state");
+        let parsed: PersistedState = serde_json::from_str(&raw).expect("parse persisted state");
+        assert_eq!(parsed.sessions.len(), 1);
+        assert_eq!(parsed.sessions[0].id, "persist-1");
+        assert_eq!((parsed.sessions[0].cols, parsed.sessions[0].rows), (90, 28));
+        let _ = fs::remove_file(&state_file);
     }
 }

@@ -5,12 +5,22 @@ import Observation
 @Observable
 public final class WorkspaceStore {
     public var sessions: [SessionInfo] = []
-    public var selectedSessionId: String?
+    public var selectedSessionId: String? {
+        didSet {
+            if selectedSessionId != oldValue {
+                frameRevision = nil
+                renderFrame = nil
+                captureSelected()
+            }
+        }
+    }
+    public var renderFrame: RenderFrame?
     public var screenText: String = ""
     public var daemonPid: UInt32 = 0
     public var lastError: String?
 
     private let client: DaemonClient
+    private var frameRevision: UInt64?
     private var pollTask: Task<Void, Never>?
 
     public init(client: DaemonClient = DaemonClient()) {
@@ -56,6 +66,16 @@ public final class WorkspaceStore {
             let session = try client.spawn(title: title)
             sessions.append(session)
             selectedSessionId = session.id
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func sendRaw(_ text: String) {
+        guard let id = selectedSessionId, !text.isEmpty else { return }
+        do {
+            try client.send(id: id, text: text)
             captureSelected()
             lastError = nil
         } catch {
@@ -64,11 +84,18 @@ public final class WorkspaceStore {
     }
 
     public func sendCommand(_ text: String) {
-        guard let id = selectedSessionId else { return }
+        sendRaw(text + "\r")
+    }
+
+    public func resizeSelected(cols: UInt16, rows: UInt16) {
+        guard let id = selectedSessionId, cols >= 4, rows >= 2 else { return }
+        if let frame = renderFrame, frame.cols == cols, frame.rows == rows {
+            return
+        }
         do {
-            try client.send(id: id, text: text + "\n")
+            try client.resize(id: id, cols: cols, rows: rows)
+            frameRevision = nil
             captureSelected()
-            lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
@@ -79,6 +106,7 @@ public final class WorkspaceStore {
         do {
             try client.kill(id: id)
             try refresh()
+            frameRevision = nil
             captureSelected()
         } catch {
             lastError = error.localizedDescription
@@ -87,12 +115,16 @@ public final class WorkspaceStore {
 
     public func captureSelected() {
         guard let id = selectedSessionId else {
+            renderFrame = nil
             screenText = ""
             return
         }
         do {
-            let cap = try client.capture(id: id)
-            screenText = cap.text
+            let rendered = try client.render(id: id, sinceRevision: frameRevision)
+            frameRevision = rendered.revision
+            if !rendered.unchanged, let frame = rendered.frame {
+                renderFrame = frame
+            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -101,10 +133,14 @@ public final class WorkspaceStore {
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(33))
                 guard let self else { break }
-                _ = try? self.refresh()
+                tick += 1
+                if tick % 15 == 0 {
+                    _ = try? self.refresh()
+                }
                 self.captureSelected()
             }
         }

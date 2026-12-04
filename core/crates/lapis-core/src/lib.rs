@@ -35,6 +35,28 @@ pub struct SessionInfo {
     pub effort: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StyledRunDto {
+    pub text: String,
+    pub fg: u32,
+    pub bg: u32,
+    pub flags: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderFrameDto {
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor_col: u16,
+    pub cursor_row: u16,
+    pub cursor_visible: bool,
+    pub default_fg: u32,
+    pub default_bg: u32,
+    pub lines: Vec<Vec<StyledRunDto>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DaemonRequest {
@@ -54,6 +76,11 @@ pub enum DaemonRequest {
     },
     Capture {
         id: String,
+    },
+    Render {
+        id: String,
+        #[serde(default)]
+        since_revision: Option<u64>,
     },
     Resize {
         id: String,
@@ -84,6 +111,13 @@ pub enum DaemonResponse {
         id: String,
         text: String,
         alive: bool,
+    },
+    Rendered {
+        id: String,
+        revision: u64,
+        unchanged: bool,
+        alive: bool,
+        frame: Option<RenderFrameDto>,
     },
     Ok {
         message: String,

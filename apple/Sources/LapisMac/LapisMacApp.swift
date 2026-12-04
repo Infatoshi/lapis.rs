@@ -102,14 +102,12 @@ struct ContentView: View {
 
                 Divider()
 
-                ScrollView {
-                    Text(store.screenText.isEmpty ? "(waiting for PTY output...)" : store.screenText)
-                        .font(.system(size: 13, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(14)
-                }
-                .background(Color(red: 0.07, green: 0.07, blue: 0.08))
+                TerminalCanvasView(
+                    frameModel: store.renderFrame,
+                    onSendInput: { store.sendRaw($0) },
+                    onResizeGrid: { cols, rows in store.resizeSelected(cols: cols, rows: rows) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if let err = store.lastError {
                     Text(err)

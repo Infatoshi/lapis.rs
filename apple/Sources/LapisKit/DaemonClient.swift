@@ -95,6 +95,41 @@ public struct DaemonClient: Sendable {
         )
     }
 
+    public func render(id: String, sinceRevision: UInt64? = nil) throws -> RenderedResponse {
+        var req: [String: Any] = ["op": "render", "id": id]
+        if let sinceRevision {
+            req["since_revision"] = NSNumber(value: sinceRevision)
+        }
+        let data = try callRaw(req)
+        struct Wrapper: Decodable {
+            let kind: String
+            let id: String?
+            let revision: UInt64?
+            let unchanged: Bool?
+            let alive: Bool?
+            let frame: RenderFrame?
+            let error: String?
+        }
+        let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
+        if let err = decoded.error {
+            throw DaemonError.serverError(err)
+        }
+        guard decoded.kind == "rendered" else {
+            throw DaemonError.protocolError("expected rendered response")
+        }
+        return RenderedResponse(
+            id: decoded.id ?? id,
+            revision: decoded.revision ?? 0,
+            unchanged: decoded.unchanged ?? false,
+            alive: decoded.alive ?? false,
+            frame: decoded.frame
+        )
+    }
+
+    public func resize(id: String, cols: UInt16, rows: UInt16) throws {
+        _ = try call(["op": "resize", "id": id, "cols": Int(cols), "rows": Int(rows)])
+    }
+
     public func kill(id: String) throws {
         _ = try call(["op": "kill", "id": id])
     }
