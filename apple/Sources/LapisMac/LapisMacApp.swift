@@ -156,15 +156,16 @@ struct ContentView: View {
                         Text("Thread").tag("thread")
                         Text("Terminal").tag("terminal")
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 150)
+                    .frame(width: 148)
                 } else {
                     Text("No Session Selected")
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
                 if store.daemonPid > 0 {
-                    Text("lapisd \(store.daemonPid)")
+                    Text("lapisd \(String(store.daemonPid))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.tertiary)
                 }

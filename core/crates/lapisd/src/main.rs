@@ -715,8 +715,10 @@ fn run_daemon(
         let st = Arc::clone(&state);
         let sd = Arc::clone(&shutdown);
         let dispatch: gateway::Dispatcher = Arc::new(move |req| handle_request(req, &st, &sd));
-        let bound = gateway::spawn_gateway(addr, gateway_token, dispatch)?;
-        eprintln!("lapisd gateway listening on http://{bound}");
+        match gateway::spawn_gateway(addr, gateway_token, dispatch) {
+            Ok(bound) => eprintln!("lapisd gateway listening on http://{bound}"),
+            Err(e) => eprintln!("lapisd gateway disabled (non-fatal): {e}"),
+        }
     }
 
     for incoming in listener.incoming() {
