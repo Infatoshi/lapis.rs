@@ -32,7 +32,6 @@ struct ThreadView: View {
     @State private var isNearBottom: Bool = true
     @State private var viewportHeight: CGFloat = 0
     @State private var bottomAnchorMaxY: CGFloat = 0
-    @State private var composerHeight: CGFloat = 96
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -72,10 +71,7 @@ struct ThreadView: View {
             let transcript = parsedTranscript
 
             ScrollViewReader { proxy in
-                ZStack(alignment: .bottom) {
-                    LapisTheme.stageBg
-                        .ignoresSafeArea()
-
+                VStack(spacing: 0) {
                     ScrollView {
                         VStack(spacing: 0) {
                             if items.isEmpty && !showLiveStrip && queuedPrompts.isEmpty && terminalError.isEmpty {
@@ -131,7 +127,7 @@ struct ThreadView: View {
 
                             Color.clear
                                 .frame(height: 1)
-                                .padding(.top, max(composerHeight + 48, 140))
+                                .padding(.top, 24)
                                 .id(ThreadAnchor.bottom)
                                 .background(
                                     GeometryReader { geo in
@@ -143,6 +139,7 @@ struct ThreadView: View {
                                 )
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(.named(ThreadSpace.scroll))
                     .background(
                         GeometryReader { geo in
@@ -184,9 +181,14 @@ struct ThreadView: View {
                             scrollToBottom(proxy: proxy, animated: false)
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        scrollBottomFade(proxy: proxy)
+                    }
 
-                    bottomDock(proxy: proxy, colWidth: colWidth)
+                    composerDock(proxy: proxy, colWidth: colWidth)
+                        .zIndex(5)
                 }
+                .background(LapisTheme.stageBg)
             }
         }
     }
@@ -199,78 +201,72 @@ struct ThreadView: View {
         return min(maxFitting, desired)
     }
 
-    // MARK: - Bottom Dock & Floating Latest Pill
+    // MARK: - Scroll Bottom Fade (Clears Right Scrollbar Lane) & Composer Dock
 
     @ViewBuilder
-    private func bottomDock(proxy: ScrollViewProxy, colWidth: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                LinearGradient(
-                    colors: [LapisTheme.stageBg.opacity(0), LapisTheme.stageBg],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: 28)
-                .allowsHitTesting(false)
-
-                if !isNearBottom && (!items.isEmpty || showLiveStrip) {
-                    Button {
-                        isNearBottom = true
-                        scrollToBottom(proxy: proxy, animated: true)
-                    } label: {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(LapisTheme.textPrimary)
-                            .frame(width: 28, height: 28)
-                            .background(LapisTheme.cardBg.opacity(0.96))
-                            .clipShape(Circle())
-                            .overlay(
-                                Circle()
-                                    .stroke(LapisTheme.hairline, lineWidth: 1)
-                            )
-                            .shadow(color: Color.black.opacity(LapisTheme.isLight ? 0.12 : 0.35), radius: 8, y: 3)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Scroll to latest")
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-
-            ComposerView(
-                session: session,
-                promptHistory: promptHistory,
-                slashCommands: slashCommands,
-                harnessCatalog: harnessCatalog,
-                onSendPrompt: { prompt, sendNow in
-                    isNearBottom = true
-                    onSendPrompt(prompt, sendNow)
-                    scrollToBottom(proxy: proxy, animated: true)
-                },
-                onAcceptOffer: onAcceptOffer,
-                onJumpNextAttention: onJumpNextAttention,
-                onToggleView: onToggleView,
-                onSelectModel: onSelectModel,
-                onSwitchHarness: onSwitchHarness,
-                onStop: onStop
+    private func scrollBottomFade(proxy: ScrollViewProxy) -> some View {
+        ZStack(alignment: .bottom) {
+            // Strictly keep the right 20pt scrollbar lane untouched so the scrollbar never fades or blurs.
+            LinearGradient(
+                colors: [LapisTheme.stageBg.opacity(0), LapisTheme.stageBg],
+                startPoint: .top,
+                endPoint: .bottom
             )
-            .frame(width: colWidth)
-            .background(
-                GeometryReader { geo in
-                    Color.clear.preference(key: ComposerHeightKey.self, value: geo.size.height)
-                }
-            )
-            .onPreferenceChange(ComposerHeightKey.self) { height in
-                if height > 0 {
-                    composerHeight = height
-                }
-            }
-            .padding(.bottom, 10)
             .frame(maxWidth: .infinity)
-            .background(LapisTheme.stageBg)
+            .frame(height: 24)
+            .padding(.trailing, 20)
+            .allowsHitTesting(false)
+
+            if !isNearBottom && (!items.isEmpty || showLiveStrip) {
+                Button {
+                    isNearBottom = true
+                    scrollToBottom(proxy: proxy, animated: true)
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(LapisTheme.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .background(LapisTheme.cardBg.opacity(0.96))
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(LapisTheme.hairline, lineWidth: 1)
+                        )
+                        .shadow(color: Color.black.opacity(LapisTheme.isLight ? 0.12 : 0.35), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+                .help("Scroll to latest")
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isNearBottom)
+    }
+
+    @ViewBuilder
+    private func composerDock(proxy: ScrollViewProxy, colWidth: CGFloat) -> some View {
+        ComposerView(
+            session: session,
+            promptHistory: promptHistory,
+            slashCommands: slashCommands,
+            harnessCatalog: harnessCatalog,
+            onSendPrompt: { prompt, sendNow in
+                isNearBottom = true
+                onSendPrompt(prompt, sendNow)
+                scrollToBottom(proxy: proxy, animated: true)
+            },
+            onAcceptOffer: onAcceptOffer,
+            onJumpNextAttention: onJumpNextAttention,
+            onToggleView: onToggleView,
+            onSelectModel: onSelectModel,
+            onSwitchHarness: onSwitchHarness,
+            onStop: onStop
+        )
+        .frame(width: colWidth)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .background(LapisTheme.stageBg)
     }
 
     private func updateNearBottom() {
@@ -1524,15 +1520,5 @@ private struct BottomAnchorMaxYKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
-    }
-}
-
-private struct ComposerHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 96
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        let next = nextValue()
-        if next > 0 {
-            value = next
-        }
     }
 }
