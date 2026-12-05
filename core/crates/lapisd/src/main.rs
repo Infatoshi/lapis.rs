@@ -20,6 +20,7 @@ use lapis_core::{
 };
 use pty::PtySession;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -34,8 +35,10 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use workspace_mirror::{
-    MirroredSession, category_color_by_order, category_color_for, forward_to_lapis_control_sock,
-    load_live_lapis_mirror, named_category_color,
+    MirroredSession, category_color_by_order, category_color_for, fetch_mirrored_render_frame,
+    forward_mirrored_control, forward_mirrored_input, forward_mirrored_stop,
+    forward_mirrored_submit, forward_to_lapis_control_sock, load_live_lapis_mirror,
+    named_category_color, resolve_mirror_category_id,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -928,30 +931,45 @@ fn handle_request(
             mode,
             None,
         ),
-        DaemonRequest::Send { id, text } => match state.lock() {
-            Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => {
-                    if let Some(pty) = &rec.pty {
-                        match pty.write_input(text.as_bytes()) {
-                            Ok(()) => DaemonResponse::Ok {
-                                message: "sent".into(),
-                            },
-                            Err(error) => DaemonResponse::Error { error },
+        DaemonRequest::Send { id, text } => {
+            let is_mirrored = match state.lock() {
+                Ok(guard) => match guard.sessions.get(&id) {
+                    Some(rec) => {
+                        if let Some(pty) = &rec.pty {
+                            return match pty.write_input(text.as_bytes()) {
+                                Ok(()) => DaemonResponse::Ok {
+                                    message: "sent".into(),
+                                },
+                                Err(error) => DaemonResponse::Error { error },
+                            };
                         }
-                    } else {
-                        DaemonResponse::Ok {
-                            message: "mirrored session ignores raw tty input".into(),
-                        }
+                        rec.mirrored
                     }
-                }
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
                 },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored {
+                match forward_mirrored_input(&id, &text) {
+                    Ok(()) => DaemonResponse::Ok {
+                        message: "sent to mirrored session".into(),
+                    },
+                    Err(error) => DaemonResponse::Error { error },
+                }
+            } else {
+                DaemonResponse::Error {
+                    error: "session has no PTY".into(),
+                }
+            }
+        }
         DaemonRequest::DraftPrompt { id, text } => {
             let hash = sha256_hex(text.as_bytes());
             let is_mirrored = match state.lock() {
@@ -1020,10 +1038,11 @@ fn handle_request(
                     };
                 }
             };
-            if is_mirrored
-                && let Err(error) = forward_to_lapis_control_sock("sendPrompt", &id, Some(&text))
-            {
-                return DaemonResponse::Error { error };
+            if is_mirrored {
+                let _ = forward_mirrored_stop(&id, true);
+                if let Err(error) = forward_mirrored_submit(&id, &text) {
+                    return DaemonResponse::Error { error };
+                }
             }
             DaemonResponse::PromptAck {
                 id,
@@ -1083,10 +1102,11 @@ fn handle_request(
                     };
                 }
             };
-            if is_mirrored
-                && let Err(error) = forward_to_lapis_control_sock("sendPrompt", &id, Some(&text))
-            {
-                return DaemonResponse::Error { error };
+            if is_mirrored {
+                let _ = forward_mirrored_stop(&id, true);
+                if let Err(error) = forward_mirrored_submit(&id, &text) {
+                    return DaemonResponse::Error { error };
+                }
             }
             DaemonResponse::PromptAck {
                 id,
@@ -1140,26 +1160,77 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
-        DaemonRequest::Render { id, since_revision } => match state.lock() {
-            Ok(guard) => match guard.sessions.get(&id) {
-                Some(rec) => {
-                    if let Some(pty) = &rec.pty {
-                        match pty.render_frame(since_revision) {
-                            Ok((revision, maybe_frame)) => DaemonResponse::Rendered {
-                                id,
-                                revision,
-                                unchanged: maybe_frame.is_none(),
-                                alive: pty.is_alive(),
-                                frame: maybe_frame.map(frame_to_dto),
-                            },
-                            Err(error) => DaemonResponse::Error { error },
+        DaemonRequest::Render { id, since_revision } => {
+            enum RenderTarget {
+                Native {
+                    revision: u64,
+                    frame: Option<RenderFrameDto>,
+                    alive: bool,
+                },
+                Mirrored {
+                    alive: bool,
+                    fallback: RenderFrameDto,
+                },
+            }
+            let target = match state.lock() {
+                Ok(guard) => match guard.sessions.get(&id) {
+                    Some(rec) => {
+                        if let Some(pty) = &rec.pty {
+                            match pty.render_frame(since_revision) {
+                                Ok((revision, maybe_frame)) => RenderTarget::Native {
+                                    revision,
+                                    frame: maybe_frame.map(frame_to_dto),
+                                    alive: pty.is_alive(),
+                                },
+                                Err(error) => return DaemonResponse::Error { error },
+                            }
+                        } else {
+                            RenderTarget::Mirrored {
+                                alive: rec.status != "exited",
+                                fallback: synthetic_mirrored_frame(rec),
+                            }
+                        }
+                    }
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            match target {
+                RenderTarget::Native {
+                    revision,
+                    frame,
+                    alive,
+                } => DaemonResponse::Rendered {
+                    id,
+                    revision,
+                    unchanged: frame.is_none(),
+                    alive,
+                    frame,
+                },
+                RenderTarget::Mirrored { alive, fallback } => {
+                    if let Some((revision, frame)) = fetch_mirrored_render_frame(&id) {
+                        let unchanged = since_revision == Some(revision);
+                        DaemonResponse::Rendered {
+                            id,
+                            revision,
+                            unchanged,
+                            alive,
+                            frame: if unchanged { None } else { Some(frame) },
                         }
                     } else if since_revision == Some(1) {
                         DaemonResponse::Rendered {
                             id,
                             revision: 1,
                             unchanged: true,
-                            alive: true,
+                            alive,
                             frame: None,
                         }
                     } else {
@@ -1167,19 +1238,13 @@ fn handle_request(
                             id,
                             revision: 1,
                             unchanged: false,
-                            alive: true,
-                            frame: Some(synthetic_mirrored_frame(rec)),
+                            alive,
+                            frame: Some(fallback),
                         }
                     }
                 }
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
-                },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+            }
+        }
         DaemonRequest::Scroll { id, delta } => match state.lock() {
             Ok(guard) => match guard.sessions.get(&id) {
                 Some(rec) => {
@@ -1480,48 +1545,77 @@ fn handle_request(
             },
         },
         // MARK: - Category & Session Workspace Mutations
-        DaemonRequest::CreateCategory { name, color } => match state.lock() {
-            Ok(mut guard) => {
-                let resolved = guard.ensure_category(&name, color.as_deref());
-                guard.config.category_colors.insert(name.trim().to_string(), resolved);
-                let _ = config::save_config(&guard.config);
-                DaemonResponse::Ok {
-                    message: "category created".into(),
-                }
-            }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::RenameCategory { old_name, new_name } => match state.lock() {
-            Ok(mut guard) => {
-                let clean = new_name.trim().to_string();
-                if clean.is_empty() {
-                    return DaemonResponse::Error {
-                        error: "category name cannot be empty".into(),
-                    };
-                }
-                if let Some(cat) = guard.categories.iter_mut().find(|c| c.name == old_name) {
-                    cat.name = clean.clone();
-                }
-                if let Some(col) = guard.config.category_colors.remove(&old_name) {
-                    guard.config.category_colors.insert(clean.clone(), col);
+        DaemonRequest::CreateCategory { name, color } => {
+            let trimmed = name.trim().to_string();
+            let resp = match state.lock() {
+                Ok(mut guard) => {
+                    let resolved = guard.ensure_category(&name, color.as_deref());
+                    guard.config.category_colors.insert(trimmed.clone(), resolved);
                     let _ = config::save_config(&guard.config);
-                }
-                for rec in guard.sessions.values_mut() {
-                    if rec.category == old_name {
-                        rec.category = clean.clone();
+                    DaemonResponse::Ok {
+                        message: "category created".into(),
                     }
                 }
-                guard.persist();
-                DaemonResponse::Ok {
-                    message: "category renamed".into(),
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
                 }
+            };
+            if mirror_enabled() && !trimmed.is_empty() {
+                let _ = forward_mirrored_control(json!({
+                    "request": "createCategory",
+                    "name": trimmed,
+                }));
             }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+            resp
+        }
+        DaemonRequest::RenameCategory { old_name, new_name } => {
+            let clean = new_name.trim().to_string();
+            if clean.is_empty() {
+                return DaemonResponse::Error {
+                    error: "category name cannot be empty".into(),
+                };
+            }
+            let mirror_cat_id = if mirror_enabled() {
+                resolve_mirror_category_id(&old_name)
+            } else {
+                None
+            };
+            let resp = match state.lock() {
+                Ok(mut guard) => {
+                    if let Some(cat) = guard.categories.iter_mut().find(|c| c.name == old_name) {
+                        cat.name = clean.clone();
+                    }
+                    if let Some(col) = guard.config.category_colors.remove(&old_name) {
+                        guard.config.category_colors.insert(clean.clone(), col);
+                        let _ = config::save_config(&guard.config);
+                    }
+                    for rec in guard.sessions.values_mut() {
+                        if rec.category == old_name {
+                            rec.category = clean.clone();
+                        }
+                    }
+                    guard.persist();
+                    DaemonResponse::Ok {
+                        message: "category renamed".into(),
+                    }
+                }
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if let Some(cid) = mirror_cat_id {
+                let _ = forward_mirrored_control(json!({
+                    "request": "renameCategory",
+                    "id": cid,
+                    "name": clean,
+                }));
+            }
+            resp
+        }
         DaemonRequest::SetCategoryColor { name, color } => match state.lock() {
             Ok(mut guard) => {
                 let hex = resolve_color_hex(&color).unwrap_or_else(|| color.clone());
@@ -1541,92 +1635,172 @@ fn handle_request(
                 error: "daemon state poisoned".into(),
             },
         },
-        DaemonRequest::RemoveCategory { name } => match state.lock() {
-            Ok(mut guard) => {
-                if guard.categories.len() <= 1 {
-                    return DaemonResponse::Error {
-                        error: "cannot remove the last category".into(),
-                    };
-                }
-                let has_sessions = guard.sessions.values().any(|s| s.category == name);
-                if has_sessions {
-                    return DaemonResponse::Error {
-                        error: format!("category '{name}' is not empty"),
-                    };
-                }
-                guard.categories.retain(|c| c.name != name);
-                guard.config.category_colors.remove(&name);
-                let _ = config::save_config(&guard.config);
-                DaemonResponse::Ok {
-                    message: "category removed".into(),
-                }
-            }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::ReorderCategory { name, index } => match state.lock() {
-            Ok(mut guard) => {
-                if let Some(pos) = guard.categories.iter().position(|c| c.name == name) {
-                    let item = guard.categories.remove(pos);
-                    let target = index.min(guard.categories.len());
-                    guard.categories.insert(target, item);
-                }
-                DaemonResponse::Ok {
-                    message: "category reordered".into(),
-                }
-            }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::RenameSession { id, title } => match state.lock() {
-            Ok(mut guard) => match guard.sessions.get_mut(&id) {
-                Some(rec) => {
-                    rec.title = title.trim().to_string();
-                    guard.persist();
+        DaemonRequest::RemoveCategory { name } => {
+            let mirror_cat_id = if mirror_enabled() {
+                resolve_mirror_category_id(&name)
+            } else {
+                None
+            };
+            let resp = match state.lock() {
+                Ok(mut guard) => {
+                    if guard.categories.len() <= 1 {
+                        return DaemonResponse::Error {
+                            error: "cannot remove the last category".into(),
+                        };
+                    }
+                    let has_sessions = guard.sessions.values().any(|s| s.category == name);
+                    if has_sessions {
+                        return DaemonResponse::Error {
+                            error: format!("category '{name}' is not empty"),
+                        };
+                    }
+                    guard.categories.retain(|c| c.name != name);
+                    guard.config.category_colors.remove(&name);
+                    let _ = config::save_config(&guard.config);
                     DaemonResponse::Ok {
-                        message: "session renamed".into(),
+                        message: "category removed".into(),
                     }
                 }
-                None => DaemonResponse::Error {
-                    error: format!("unknown session {id}"),
-                },
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::MoveSession { id, category, index } => match state.lock() {
-            Ok(mut guard) => {
-                let color = guard.ensure_category(&category, None);
-                if let Some(rec) = guard.sessions.get_mut(&id) {
-                    rec.category = category.clone();
-                    rec.category_color = color;
-                } else {
+                Err(_) => {
                     return DaemonResponse::Error {
-                        error: format!("unknown session {id}"),
+                        error: "daemon state poisoned".into(),
                     };
                 }
-                if let Some(target_idx) = index {
-                    guard.order.retain(|x| x != &id);
-                    let clamped = target_idx.min(guard.order.len());
-                    guard.order.insert(clamped, id);
+            };
+            if let Some(cid) = mirror_cat_id {
+                let _ = forward_mirrored_control(json!({
+                    "request": "removeCategory",
+                    "id": cid,
+                }));
+            }
+            resp
+        }
+        DaemonRequest::ReorderCategory { name, index } => {
+            let mirror_cat_id = if mirror_enabled() {
+                resolve_mirror_category_id(&name)
+            } else {
+                None
+            };
+            let resp = match state.lock() {
+                Ok(mut guard) => {
+                    if let Some(pos) = guard.categories.iter().position(|c| c.name == name) {
+                        let item = guard.categories.remove(pos);
+                        let target = index.min(guard.categories.len());
+                        guard.categories.insert(target, item);
+                    }
+                    DaemonResponse::Ok {
+                        message: "category reordered".into(),
+                    }
                 }
-                guard.persist();
-                DaemonResponse::Ok {
-                    message: "session moved".into(),
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if let Some(cid) = mirror_cat_id {
+                let _ = forward_mirrored_control(json!({
+                    "request": "placeCategory",
+                    "id": cid,
+                    "index": index,
+                }));
+            }
+            resp
+        }
+        DaemonRequest::RenameSession { id, title } => {
+            let clean = title.trim().to_string();
+            let is_mirrored = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                    Some(rec) => {
+                        rec.title = clean.clone();
+                        let mirrored = rec.mirrored;
+                        guard.persist();
+                        mirrored
+                    }
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored && let Err(error) = forward_mirrored_control(json!({
+                "request": "renameAgent",
+                "id": id,
+                "title": clean,
+            })) {
+                return DaemonResponse::Error { error };
+            }
+            DaemonResponse::Ok {
+                message: "session renamed".into(),
+            }
+        }
+        DaemonRequest::MoveSession { id, category, index } => {
+            let is_mirrored = match state.lock() {
+                Ok(mut guard) => {
+                    let color = guard.ensure_category(&category, None);
+                    let mirrored = if let Some(rec) = guard.sessions.get_mut(&id) {
+                        rec.category = category.clone();
+                        rec.category_color = color;
+                        rec.mirrored
+                    } else {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    };
+                    if let Some(target_idx) = index {
+                        guard.order.retain(|x| x != &id);
+                        let clamped = target_idx.min(guard.order.len());
+                        guard.order.insert(clamped, id.clone());
+                    }
+                    guard.persist();
+                    mirrored
+                }
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored {
+                let target_cat = resolve_mirror_category_id(&category).unwrap_or(category);
+                let _ = forward_mirrored_control(json!({
+                    "request": "placeAgent",
+                    "id": id,
+                    "category": target_cat,
+                    "index": index.unwrap_or(1usize << 20),
+                }));
+            }
+            DaemonResponse::Ok {
+                message: "session moved".into(),
+            }
+        }
+        DaemonRequest::RestartSession { id } => {
+            let (is_mirrored, spec) = match state.lock() {
+                Ok(guard) => match guard.sessions.get(&id) {
+                    Some(rec) => (rec.mirrored, Some(rec.to_closed_spec())),
+                    None => (false, None),
+                },
+                Err(_) => (false, None),
+            };
+            if is_mirrored {
+                match forward_mirrored_control(json!({
+                    "request": "restartAgent",
+                    "id": id,
+                })) {
+                    Ok(_) => {
+                        return DaemonResponse::Ok {
+                            message: "restarted mirrored session".into(),
+                        };
+                    }
+                    Err(error) => return DaemonResponse::Error { error },
                 }
             }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::RestartSession { id } => {
-            let spec = match state.lock() {
-                Ok(guard) => guard.sessions.get(&id).map(SessionRecord::to_closed_spec),
-                Err(_) => None,
-            };
             let Some(spec) = spec else {
                 return DaemonResponse::Error {
                     error: format!("unknown session {id}"),
@@ -1938,37 +2112,54 @@ fn handle_request(
             None,
             None,
         ),
-        DaemonRequest::Kill { id } => match state.lock() {
-            Ok(mut guard) => {
-                if let Some(rec) = guard.sessions.remove(&id) {
-                    let closed_spec = rec.to_closed_spec();
-                    if let Some(pty) = rec.pty {
-                        pty.terminate();
-                    } else if rec.mirrored {
-                        guard.dismissed_mirrors.insert(id.clone());
-                    }
-                    guard.closed_stack.push(closed_spec);
-                    if guard.closed_stack.len() > 10 {
-                        guard.closed_stack.remove(0);
-                    }
-                    guard.order.retain(|x| x != &id);
-                    if guard.focused_id.as_deref() == Some(id.as_str()) {
-                        guard.focused_id = guard.order.first().cloned();
-                    }
-                    guard.persist();
-                    DaemonResponse::Ok {
-                        message: "killed".into(),
-                    }
-                } else {
-                    DaemonResponse::Error {
-                        error: format!("unknown session {id}"),
+        DaemonRequest::Kill { id } => {
+            let was_mirrored = match state.lock() {
+                Ok(mut guard) => {
+                    if let Some(rec) = guard.sessions.remove(&id) {
+                        let mirrored = rec.mirrored;
+                        let closed_spec = rec.to_closed_spec();
+                        if let Some(pty) = rec.pty {
+                            pty.terminate();
+                        } else if mirrored {
+                            guard.dismissed_mirrors.insert(id.clone());
+                        }
+                        guard.closed_stack.push(closed_spec);
+                        if guard.closed_stack.len() > 10 {
+                            guard.closed_stack.remove(0);
+                        }
+                        guard.order.retain(|x| x != &id);
+                        if guard.focused_id.as_deref() == Some(id.as_str()) {
+                            guard.focused_id = guard.order.first().cloned();
+                        }
+                        guard.persist();
+                        mirrored
+                    } else {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
                     }
                 }
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if was_mirrored {
+                let req_kind = if id.starts_with("terminal-") {
+                    "closeTerminal"
+                } else {
+                    "closeAgent"
+                };
+                let _ = forward_mirrored_control(json!({
+                    "request": req_kind,
+                    "id": id,
+                }));
             }
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
+            DaemonResponse::Ok {
+                message: "killed".into(),
+            }
+        }
         DaemonRequest::Shutdown => {
             shutdown.store(true, Ordering::SeqCst);
             DaemonResponse::Ok {

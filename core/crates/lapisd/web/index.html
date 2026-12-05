@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lapis</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='5' y='5' width='14' height='14' rx='3' transform='rotate(45 12 12)' fill='%23d97757'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app-shell">
+    <aside id="sidebar" aria-label="Workspace sidebar">
+      <div id="sidebar-scroll">
+        <div id="sidebar-categories"></div>
+        <button id="sidebar-new-btn" type="button" title="New category (Ctrl+N) · Right-click for menu">
+          <svg class="icon-plus" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+          <span class="shortcut-tag">Ctrl+N</span>
+        </button>
+      </div>
+    </aside>
+
+    <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+
+    <div id="main-column">
+      <main id="stage">
+        <section id="thread-view" class="stage-pane" hidden>
+          <div id="thread-scroll-wrap">
+            <div id="thread-scroll" tabindex="-1">
+              <div id="thread-column"></div>
+            </div>
+            <div id="thread-bottom-fade" aria-hidden="true"></div>
+            <button id="scroll-latest-btn" type="button" title="Scroll to latest" hidden>
+              <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
+                <path d="M7 2.5v9M3.5 8l3.5 3.5L10.5 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <div id="composer-dock">
+            <div id="composer-column">
+              <div id="completion-popover" hidden></div>
+              <div id="composer-card">
+                <div id="attachments-strip" hidden></div>
+                <div id="composer-input-wrap">
+                  <div id="composer-placeholder" aria-hidden="true">Message the agent</div>
+                  <textarea id="composer-textarea" rows="1" spellcheck="true" aria-label="Message the agent"></textarea>
+                </div>
+                <div id="composer-toolbar">
+                  <button id="attach-btn" class="toolbar-icon-btn" type="button" title="Attach file or path">
+                    <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+                      <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                    </svg>
+                  </button>
+                  <input id="attach-file-input" type="file" multiple hidden>
+
+                  <button id="model-picker-btn" class="toolbar-btn" type="button" title="Switch model or harness">
+                    <span id="model-picker-label" class="effort-aura">Model</span>
+                    <svg class="chev-down" viewBox="0 0 10 6" width="8" height="5" aria-hidden="true">
+                      <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+
+                  <button id="effort-picker-btn" class="toolbar-btn" type="button" title="Set thinking effort">
+                    <span id="effort-picker-label">Effort</span>
+                    <svg class="chev-down" viewBox="0 0 10 6" width="8" height="5" aria-hidden="true">
+                      <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+
+                  <button id="composer-view-knob" class="view-knob is-thread" type="button" title="Show this agent's terminal" aria-label="Thread" aria-pressed="true">
+                    <span class="view-knob-track"><span class="view-knob-dot"></span></span>
+                    <span class="view-knob-label">Thread</span>
+                  </button>
+
+                  <button id="offer-author-btn" class="offer-author-btn" type="button" title="Click or press Tab to accept suggested prompt" hidden></button>
+
+                  <div class="toolbar-spacer"></div>
+
+                  <div id="context-ring" hidden></div>
+
+                  <button id="composer-action-btn" type="button" title="Send message" aria-label="Send message">
+                    <svg id="action-icon-send" viewBox="0 0 14 14" width="13" height="13" aria-hidden="true">
+                      <path d="M7 11.5v-9M3.5 6L7 2.5 10.5 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <svg id="action-icon-stop" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" hidden>
+                      <rect x="2" y="2" width="8" height="8" rx="1.5" fill="currentColor"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="composer-footer">Return to send · Shift-Return for newline · Esc for the terminal</div>
+            </div>
+          </div>
+        </section>
+
+        <section id="terminal-view" class="stage-pane" hidden>
+          <div id="term-find-bar" hidden>
+            <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
+              <circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M9.3 9.3L12.5 12.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <input id="term-find-input" type="text" placeholder="Find in terminal…" aria-label="Find in terminal">
+            <span id="term-find-count">0/0</span>
+            <button id="term-find-prev" class="term-find-btn" type="button" title="Previous match">▲</button>
+            <button id="term-find-next" class="term-find-btn" type="button" title="Next match">▼</button>
+            <button id="term-find-close" class="term-find-btn" type="button" title="Close find">✕</button>
+          </div>
+
+          <div id="terminal-viewport" tabindex="0" aria-label="Terminal">
+            <div id="terminal-grid"></div>
+            <div id="terminal-cursor" hidden></div>
+          </div>
+
+          <button id="terminal-scrollback-pill" type="button" hidden></button>
+
+          <button id="terminal-view-knob" class="view-knob floating" type="button" title="Show this agent's thread" aria-label="Thread" aria-pressed="false">
+            <span class="view-knob-track"><span class="view-knob-dot"></span></span>
+            <span class="view-knob-label">Thread</span>
+          </button>
+        </section>
+
+        <section id="empty-stage" class="stage-pane">
+          <div class="empty-stage-inner">
+            <div class="empty-stage-mark" aria-hidden="true">◆</div>
+            <div class="empty-stage-title">Lapis</div>
+            <div class="empty-stage-sub">Select an agent or press Ctrl+T to launch a new one.</div>
+            <div class="empty-stage-actions">
+              <button id="empty-new-agent-btn" class="primary-pill-btn" type="button">New Agent (Ctrl+T)</button>
+              <button id="empty-resume-btn" class="ghost-pill-btn" type="button">Resume (Ctrl+O)</button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <div id="preview-strip" hidden></div>
+    </div>
+  </div>
+
+  <div id="popover-layer" hidden></div>
+  <div id="context-menu" hidden></div>
+
+  <div id="modal-backdrop" hidden>
+    <div id="modal-host" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="toast-host" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

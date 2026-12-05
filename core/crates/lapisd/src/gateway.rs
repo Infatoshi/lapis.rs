@@ -1,13 +1,23 @@
-use lapis_core::{DaemonRequest, DaemonResponse};
+use lapis_core::{DaemonRequest, DaemonResponse, LapisConfigDto};
+use std::collections::HashMap;
+use std::env;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
 pub type Dispatcher = Arc<dyn Fn(DaemonRequest) -> DaemonResponse + Send + Sync>;
 
-/// Lightweight embedded HTTP+JSON gateway for `LapisIOS` and remote clients
-/// (replaces standalone Python `lapis_remote.py`).
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const APP_CSS: &str = include_str!("../web/app.css");
+const APP_JS: &str = include_str!("../web/app.js");
+
+const MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Lightweight embedded HTTP+JSON gateway + embedded Web Desktop UI for `lapisd`.
 pub fn spawn_gateway(
     listen_addr: String,
     token: Option<String>,
@@ -45,7 +55,9 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
         return;
     }
     let method = parts[0];
-    let path = parts[1];
+    let raw_target = parts[1];
+    let (path, query_str) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+    let query = parse_query(query_str);
 
     let mut content_len: usize = 0;
     let mut auth_header = String::new();
@@ -68,33 +80,143 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
         }
     }
 
+    if method == "OPTIONS" {
+        write_bytes(&mut stream, 204, "text/plain; charset=utf-8", b"");
+        return;
+    }
+
+    // Serve static embedded web UI without token gate.
+    if method == "GET" {
+        match path {
+            "/" | "/index.html" => {
+                write_bytes(
+                    &mut stream,
+                    200,
+                    "text/html; charset=utf-8",
+                    INDEX_HTML.as_bytes(),
+                );
+                return;
+            }
+            "/app.css" => {
+                write_bytes(
+                    &mut stream,
+                    200,
+                    "text/css; charset=utf-8",
+                    APP_CSS.as_bytes(),
+                );
+                return;
+            }
+            "/app.js" => {
+                write_bytes(
+                    &mut stream,
+                    200,
+                    "application/javascript; charset=utf-8",
+                    APP_JS.as_bytes(),
+                );
+                return;
+            }
+            _ => {}
+        }
+    }
+
     if let Some(expected) = token
         && !expected.is_empty()
     {
         let expected_hdr = format!("Bearer {expected}");
-        if auth_header != expected_hdr {
+        let query_ok = query.get("token").is_some_and(|t| t == expected);
+        if auth_header != expected_hdr && !query_ok {
             write_json(&mut stream, 401, r#"{"error":"unauthorized"}"#);
             return;
         }
     }
 
-    let mut body = vec![0u8; content_len.min(1024 * 1024)];
-    if !body.is_empty() {
-        let _ = reader.read_exact(&mut body);
+    if content_len > MAX_REQUEST_BODY_BYTES {
+        write_json(&mut stream, 413, r#"{"error":"payload too large"}"#);
+        return;
+    }
+
+    let mut body = vec![0u8; content_len];
+    if !body.is_empty() && reader.read_exact(&mut body).is_err() {
+        write_json(&mut stream, 400, r#"{"error":"incomplete body"}"#);
+        return;
+    }
+
+    if method == "GET" && path == "/api/media" {
+        handle_media(&mut stream, query.get("path").map(String::as_str));
+        return;
     }
 
     let resp = match (method, path) {
         ("GET", "/api/health") => dispatch(DaemonRequest::Ping),
         ("GET", "/api/sessions") => dispatch(DaemonRequest::List),
         ("GET", p) if p.starts_with("/api/transcript/") => {
-            let id = p.trim_start_matches("/api/transcript/").to_string();
-            dispatch(DaemonRequest::Transcript {
-                id,
-                max_items: Some(200),
-            })
+            let id = percent_decode(p.trim_start_matches("/api/transcript/"), false);
+            let max_items = query
+                .get("max_items")
+                .and_then(|s| s.parse::<usize>().ok())
+                .or(Some(240));
+            dispatch(DaemonRequest::Transcript { id, max_items })
         }
+        ("GET", p) if p.starts_with("/api/render/") => {
+            let id = percent_decode(p.trim_start_matches("/api/render/"), false);
+            let since_revision = query
+                .get("since")
+                .or_else(|| query.get("since_revision"))
+                .and_then(|s| s.parse::<u64>().ok());
+            dispatch(DaemonRequest::Render { id, since_revision })
+        }
+        ("GET", "/api/conversations") => {
+            let q = query
+                .get("q")
+                .or_else(|| query.get("query"))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let limit = query
+                .get("limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .or(Some(80));
+            dispatch(DaemonRequest::ListConversations { query: q, limit })
+        }
+        ("GET", "/api/tools") => {
+            let force = query
+                .get("force")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            dispatch(DaemonRequest::ProbeTools { force })
+        }
+        ("GET", "/api/harnesses") => dispatch(DaemonRequest::ListHarnessModels),
+        ("GET", "/api/slash") => {
+            let harness = query.get("harness").cloned().unwrap_or_default();
+            let cwd = query.get("cwd").cloned().unwrap_or_default();
+            dispatch(DaemonRequest::ListSlashCommands { harness, cwd })
+        }
+        ("GET", "/api/usage") => dispatch(DaemonRequest::GetUsage),
+        ("GET", "/api/search") => {
+            let q = query
+                .get("q")
+                .or_else(|| query.get("query"))
+                .cloned()
+                .unwrap_or_default();
+            dispatch(DaemonRequest::SearchSessions { query: q })
+        }
+        ("GET", "/api/config") => dispatch(DaemonRequest::GetConfig),
+        ("POST", "/api/config") => match serde_json::from_slice::<LapisConfigDto>(&body) {
+            Ok(config) => dispatch(DaemonRequest::UpdateConfig { config }),
+            Err(err) => {
+                let msg = serde_json::json!({ "error": format!("invalid config JSON: {err}") });
+                write_json(&mut stream, 400, &msg.to_string());
+                return;
+            }
+        },
+        ("POST", "/api/rpc") => match serde_json::from_slice::<DaemonRequest>(&body) {
+            Ok(req) => dispatch(req),
+            Err(err) => {
+                let msg = serde_json::json!({ "error": format!("invalid RPC JSON: {err}") });
+                write_json(&mut stream, 400, &msg.to_string());
+                return;
+            }
+        },
         ("POST", p) if p.starts_with("/api/send/") => {
-            let id = p.trim_start_matches("/api/send/").to_string();
+            let id = percent_decode(p.trim_start_matches("/api/send/"), false);
             let text = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(String::from))
@@ -102,7 +224,7 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
             dispatch(DaemonRequest::SendPrompt { id, text })
         }
         ("POST", p) if p.starts_with("/api/focus/") => {
-            let id = p.trim_start_matches("/api/focus/").to_string();
+            let id = percent_decode(p.trim_start_matches("/api/focus/"), false);
             dispatch(DaemonRequest::FocusAgent { id })
         }
         _ => {
@@ -115,19 +237,289 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
     write_json(&mut stream, 200, &encoded);
 }
 
-fn write_json(stream: &mut TcpStream, code: u16, body: &str) {
-    let reason = match code {
+fn handle_media(stream: &mut TcpStream, raw_path: Option<&str>) {
+    let Some(raw) = raw_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        write_json(stream, 400, r#"{"error":"missing path parameter"}"#);
+        return;
+    };
+    if raw.contains('\0') {
+        write_json(stream, 400, r#"{"error":"invalid path"}"#);
+        return;
+    }
+
+    let expanded = expand_tilde(raw);
+    let Some(content_type) = media_content_type(&expanded) else {
+        write_json(stream, 403, r#"{"error":"unsupported media extension"}"#);
+        return;
+    };
+
+    let Ok(meta) = fs::metadata(&expanded) else {
+        write_json(stream, 404, r#"{"error":"file not found"}"#);
+        return;
+    };
+    if !meta.is_file() {
+        write_json(stream, 400, r#"{"error":"not a regular file"}"#);
+        return;
+    }
+    if meta.len() > MAX_MEDIA_FILE_BYTES {
+        write_json(stream, 413, r#"{"error":"media file exceeds 32 MiB limit"}"#);
+        return;
+    }
+
+    match fs::read(&expanded) {
+        Ok(bytes) => write_bytes(stream, 200, content_type, &bytes),
+        Err(err) => {
+            let msg = serde_json::json!({ "error": format!("read failed: {err}") });
+            write_json(stream, 500, &msg.to_string());
+        }
+    }
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    if raw == "~"
+        && let Some(home) = env::var_os("HOME")
+    {
+        return PathBuf::from(home);
+    }
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Some(home) = env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+fn media_content_type(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "svg" => Some("image/svg+xml"),
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "m4a" => Some("audio/mp4"),
+        "aac" => Some("audio/aac"),
+        "ogg" => Some("audio/ogg"),
+        "mp4" => Some("video/mp4"),
+        "mov" => Some("video/quicktime"),
+        "webm" => Some("video/webm"),
+        "pdf" => Some("application/pdf"),
+        "txt" => Some("text/plain; charset=utf-8"),
+        "md" => Some("text/markdown; charset=utf-8"),
+        _ => None,
+    }
+}
+
+fn parse_query(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    if query.is_empty() {
+        return map;
+    }
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let dk = percent_decode(k, true);
+        let plus_as_space = dk != "path";
+        let dv = percent_decode(v, plus_as_space);
+        map.insert(dk, dv);
+    }
+    map
+}
+
+fn percent_decode(input: &str, plus_as_space: bool) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        if plus_as_space && bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn status_reason(code: u16) -> &'static str {
+    match code {
         200 => "OK",
+        204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        500 => "Internal Server Error",
         _ => "Error",
-    };
+    }
+}
+
+fn write_json(stream: &mut TcpStream, code: u16, body: &str) {
+    write_bytes(stream, code, "application/json; charset=utf-8", body.as_bytes());
+}
+
+fn write_bytes(stream: &mut TcpStream, code: u16, content_type: &str, body: &[u8]) {
+    let reason = status_reason(code);
     let header = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
+    if !body.is_empty() {
+        let _ = stream.write_all(body);
+    }
     let _ = stream.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn http_raw(addr: std::net::SocketAddr, req: &str) -> String {
+        let mut s = TcpStream::connect(addr).expect("connect");
+        s.write_all(req.as_bytes()).expect("write");
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).expect("read");
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[test]
+    fn serves_embedded_ui_without_auth_and_protects_api() {
+        let last_req: Arc<Mutex<Option<DaemonRequest>>> = Arc::new(Mutex::new(None));
+        let cap = Arc::clone(&last_req);
+        let dispatch: Dispatcher = Arc::new(move |req| {
+            *cap.lock().unwrap() = Some(req.clone());
+            match req {
+                DaemonRequest::Ping => DaemonResponse::Pong {
+                    version: 1,
+                    pid: 42,
+                    sessions: 1,
+                },
+                DaemonRequest::Render { id, since_revision } => DaemonResponse::Rendered {
+                    id,
+                    revision: since_revision.unwrap_or(0) + 1,
+                    unchanged: false,
+                    alive: true,
+                    frame: None,
+                },
+                DaemonRequest::ListConversations { query, limit } => {
+                    assert_eq!(query.as_deref(), Some("hello world"));
+                    assert_eq!(limit, Some(80));
+                    DaemonResponse::Conversations {
+                        items: vec![],
+                        hot_folders: vec![],
+                    }
+                }
+                _ => DaemonResponse::Ok {
+                    message: "ok".into(),
+                },
+            }
+        });
+
+        let addr = spawn_gateway("127.0.0.1:0".into(), Some("tok123".into()), dispatch)
+            .expect("spawn gateway");
+
+        // Static UI routes bypass token gate
+        let html = http_raw(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(html.starts_with("HTTP/1.1 200 OK"));
+        assert!(html.contains("text/html; charset=utf-8"));
+        assert!(html.contains("<title>Lapis</title>"));
+
+        let css = http_raw(addr, "GET /app.css HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(css.starts_with("HTTP/1.1 200 OK"));
+        assert!(css.contains("text/css; charset=utf-8"));
+
+        let js = http_raw(addr, "GET /app.js HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(js.starts_with("HTTP/1.1 200 OK"));
+        assert!(js.contains("application/javascript; charset=utf-8"));
+
+        // API route rejects unauthenticated requests
+        let unauth = http_raw(addr, "GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(unauth.starts_with("HTTP/1.1 401 Unauthorized"));
+
+        // Query token auth works
+        let q_auth = http_raw(
+            addr,
+            "GET /api/render/abc?since=7&token=tok123 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(q_auth.starts_with("HTTP/1.1 200 OK"));
+        assert!(q_auth.contains(r#""revision":8"#));
+
+        // Conversations query decoding works
+        let convs = http_raw(
+            addr,
+            "GET /api/conversations?q=hello%20world HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer tok123\r\n\r\n",
+        );
+        assert!(convs.starts_with("HTTP/1.1 200 OK"));
+
+        // RPC POST works
+        let body = r#"{"op":"ping"}"#;
+        let rpc_req = format!(
+            "POST /api/rpc HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer tok123\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let rpc_resp = http_raw(addr, &rpc_req);
+        assert!(rpc_resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(rpc_resp.contains(r#""pid":42"#));
+    }
+
+    #[test]
+    fn serves_allowed_media_and_rejects_disallowed_extensions() {
+        let dir = env::temp_dir().join(format!("lapis-gw-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let png_path = dir.join("sample.png");
+        fs::write(&png_path, b"\x89PNG\r\n\x1a\n").unwrap();
+        let bad_path = dir.join("secret.exe");
+        fs::write(&bad_path, b"nope").unwrap();
+
+        let dispatch: Dispatcher = Arc::new(|_| DaemonResponse::Ok {
+            message: "ok".into(),
+        });
+        let addr = spawn_gateway("127.0.0.1:0".into(), None, dispatch).expect("spawn");
+
+        let ok = http_raw(
+            addr,
+            &format!(
+                "GET /api/media?path={} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                png_path.display()
+            ),
+        );
+        assert!(ok.starts_with("HTTP/1.1 200 OK"));
+        assert!(ok.contains("Content-Type: image/png"));
+
+        let bad = http_raw(
+            addr,
+            &format!(
+                "GET /api/media?path={} HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                bad_path.display()
+            ),
+        );
+        assert!(bad.starts_with("HTTP/1.1 403 Forbidden"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
