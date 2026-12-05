@@ -1402,7 +1402,7 @@ struct MarkdownContentView: View {
 
     var body: some View {
         let blocks = parseMarkdownBlocks(text)
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: max(15, round(readingSize * 1.0))) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -1419,6 +1419,7 @@ struct MarkdownContentView: View {
 
         case .codeBlock(let language, let code):
             CodeBlockCard(language: language, code: code)
+                .padding(.vertical, 2)
 
         case .mathBlock(let expression):
             Text(formatLatexMath(expression))
@@ -1434,6 +1435,7 @@ struct MarkdownContentView: View {
 
         case .table(let headers, let alignments, let rows):
             MarkdownTableCard(headers: headers, alignments: alignments, rows: rows)
+                .padding(.vertical, 3)
 
         case .blockquote(let quoteText):
             HStack(alignment: .top, spacing: 12) {
@@ -1444,45 +1446,45 @@ struct MarkdownContentView: View {
                 Text(renderInlineMarkdown(quoteText, baseSize: readingSize))
                     .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                     .foregroundStyle(LapisTheme.textSecondary)
-                    .lineSpacing(5)
+                    .lineSpacing(7.5)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
 
         case .list(let items):
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 11) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     switch item {
                     case .bullet(let indent, let itemText):
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(indent > 0 ? "◦" : "•")
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textTertiary)
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(5)
+                                .lineSpacing(7.5)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.leading, CGFloat(min(indent, 3)) * 16 + 2)
+                        .padding(.leading, CGFloat(min(indent, 3)) * 18 + 4)
 
                     case .ordered(let indent, let number, let itemText):
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text("\(number).")
                                 .font(LapisTheme.readingFont(size: max(12.5, readingSize - 0.5), weight: .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(LapisTheme.textTertiary)
-                                .frame(minWidth: 18, alignment: .trailing)
+                                .frame(minWidth: 20, alignment: .trailing)
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(5)
+                                .lineSpacing(7.5)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.leading, CGFloat(min(indent, 3)) * 16)
+                        .padding(.leading, CGFloat(min(indent, 3)) * 18)
                     }
                 }
             }
@@ -1491,13 +1493,13 @@ struct MarkdownContentView: View {
             Rectangle()
                 .fill(LapisTheme.hairline)
                 .frame(height: 1)
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
 
         case .paragraph(let paraText):
             Text(renderInlineMarkdown(paraText, baseSize: readingSize))
                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                 .foregroundStyle(LapisTheme.textPrimary)
-                .lineSpacing(5.5)
+                .lineSpacing(7.5)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

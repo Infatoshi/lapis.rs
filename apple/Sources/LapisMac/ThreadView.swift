@@ -79,7 +79,7 @@ struct ThreadView: View {
                                     .frame(width: colWidth)
                                     .frame(maxWidth: .infinity)
                             } else {
-                                LazyVStack(alignment: .leading, spacing: 14) {
+                                LazyVStack(alignment: .leading, spacing: 18) {
                                     ForEach(transcript.rows) { row in
                                         rowView(row, colWidth: colWidth)
                                             .id(row.id)
