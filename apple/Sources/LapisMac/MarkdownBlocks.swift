@@ -1640,55 +1640,82 @@ struct MarkdownTableCard: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+        ViewThatFits(in: .horizontal) {
+            borderedCard(tableGrid(wrapCells: false))
+            borderedCard(tableGrid(wrapCells: true))
+            borderedCard(
+                ScrollView(.horizontal, showsIndicators: true) {
+                    tableGrid(wrapCells: true)
+                }
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func borderedCard<Content: View>(_ content: Content) -> some View {
+        content
+            .background(LapisTheme.stageBg)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(LapisTheme.hairline, lineWidth: 1)
+            )
+    }
+
+    @ViewBuilder
+    private func tableGrid(wrapCells: Bool) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
+                    cellText(header, weight: .semibold, color: LapisTheme.textPrimary, wrap: wrapCells)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
+                        .background(LapisTheme.cardBg)
+                }
+            }
+
+            Rectangle()
+                .fill(LapisTheme.hairline)
+                .frame(height: 1)
+                .gridCellUnsizedAxes(.horizontal)
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                 GridRow {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
-                        Text(renderInlineMarkdown(header, baseSize: cellFontSize))
-                            .font(LapisTheme.readingFont(size: cellFontSize, weight: .semibold))
-                            .foregroundStyle(LapisTheme.textPrimary)
-                            .monospacedDigit()
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 11)
+                    ForEach(Array(headers.indices), id: \.self) { colIndex in
+                        let cell = colIndex < row.count ? row[colIndex] : ""
+                        cellText(cell, weight: .regular, color: LapisTheme.textPrimary.opacity(0.88), wrap: wrapCells)
+                            .padding(.horizontal, 13)
                             .padding(.vertical, 7)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
-                            .background(LapisTheme.cardBg)
                     }
                 }
 
-                Rectangle()
-                    .fill(LapisTheme.hairline)
-                    .frame(height: 1)
-                    .gridCellUnsizedAxes(.horizontal)
-
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                    GridRow {
-                        ForEach(Array(headers.indices), id: \.self) { colIndex in
-                            let cell = colIndex < row.count ? row[colIndex] : ""
-                            Text(renderInlineMarkdown(cell, baseSize: cellFontSize))
-                                .font(LapisTheme.readingFont(size: cellFontSize, weight: .regular))
-                                .foregroundStyle(LapisTheme.textSecondary)
-                                .monospacedDigit()
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
-                        }
-                    }
-
-                    if rowIndex < rows.count - 1 {
-                        Rectangle()
-                            .fill(LapisTheme.hairline.opacity(0.65))
-                            .frame(height: 1)
-                            .gridCellUnsizedAxes(.horizontal)
-                    }
+                if rowIndex < rows.count - 1 {
+                    Rectangle()
+                        .fill(LapisTheme.hairline.opacity(0.65))
+                        .frame(height: 1)
+                        .gridCellUnsizedAxes(.horizontal)
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(LapisTheme.hairline, lineWidth: 1)
-        )
+    }
+
+    @ViewBuilder
+    private func cellText(_ text: String, weight: Font.Weight, color: Color, wrap: Bool) -> some View {
+        let base = Text(renderInlineMarkdown(text, baseSize: cellFontSize))
+            .font(LapisTheme.readingFont(size: cellFontSize, weight: weight))
+            .foregroundStyle(color)
+            .monospacedDigit()
+            .textSelection(.enabled)
+
+        if wrap {
+            base
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 320, alignment: .leading)
+        } else {
+            base
+                .fixedSize(horizontal: true, vertical: false)
+        }
     }
 }
