@@ -201,6 +201,7 @@
     activeModal: null,
     authModalOpen: false,
     dismissedErrors: new Set(),
+    daemonPid: null,
   };
 
   // =========================================================================
@@ -3919,13 +3920,30 @@
     });
   }
 
+  async function checkDaemonVersion() {
+    try {
+      const h = await apiGet('/api/health');
+      if (h && h.pid) {
+        if (state.daemonPid && state.daemonPid !== h.pid) {
+          window.location.reload();
+          return;
+        }
+        state.daemonPid = h.pid;
+      }
+    } catch (_) {}
+  }
+
   async function bootstrap() {
     applyTheme(state.config);
     try {
-      const [cfgRes, harRes] = await Promise.all([
+      const [healthRes, cfgRes, harRes] = await Promise.all([
+        apiGet('/api/health').catch(() => null),
         apiGet('/api/config').catch(() => null),
         apiGet('/api/harnesses').catch(() => null),
       ]);
+      if (healthRes && healthRes.pid) {
+        state.daemonPid = healthRes.pid;
+      }
       if (cfgRes && cfgRes.config) {
         state.config = Object.assign({}, state.config, cfgRes.config);
         applyTheme(state.config);
@@ -3946,6 +3964,7 @@
 
   function startTimers() {
     setInterval(() => refreshSessions(), 1000);
+    setInterval(() => checkDaemonVersion(), 4000);
     setInterval(() => {
       const s = currentSession();
       if (!s) return;

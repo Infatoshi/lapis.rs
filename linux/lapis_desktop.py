@@ -289,6 +289,10 @@ class LapisDesktopApp(Gtk.Application):
         return header
 
     def _build_webview(self) -> WebKit2.WebView:
+        try:
+            WebKit2.WebContext.get_default().set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
+        except Exception:
+            pass
         settings = WebKit2.Settings()
         set_setting_if_present(settings, "enable-javascript", True)
         set_setting_if_present(settings, "javascript-can-access-clipboard", True)
@@ -358,7 +362,7 @@ class LapisDesktopApp(Gtk.Application):
             self._schedule_retry()
         return False
 
-    def reload_or_retry(self, bypass_cache: bool = False) -> None:
+    def reload_or_retry(self, bypass_cache: bool = True) -> None:
         if self.webview is None:
             return
         if self._showing_waiting:
@@ -447,7 +451,7 @@ class LapisDesktopApp(Gtk.Application):
         keyval = event.keyval
 
         if keyval == Gdk.KEY_F5 or (ctrl and keyval in (Gdk.KEY_r, Gdk.KEY_R)):
-            self.reload_or_retry(bypass_cache=shift)
+            self.reload_or_retry(bypass_cache=True)
             return True
         if ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
             self.quit()
