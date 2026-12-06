@@ -146,6 +146,11 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
         return;
     }
 
+    if method == "GET" && path == "/api/file" {
+        handle_file_preview(&mut stream, query.get("path").map(String::as_str));
+        return;
+    }
+
     if method == "POST" && path == "/api/upload" {
         handle_upload(&mut stream, query.get("name").map(String::as_str), &body);
         return;
@@ -325,6 +330,96 @@ fn handle_upload(stream: &mut TcpStream, raw_name: Option<&str>, body: &[u8]) {
     write_json(stream, 200, &resp.to_string());
 }
 
+fn handle_file_preview(stream: &mut TcpStream, raw_path: Option<&str>) {
+    let Some(raw) = raw_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        write_json(stream, 400, r#"{"error":"missing path parameter"}"#);
+        return;
+    };
+    if raw.contains('\0') {
+        write_json(stream, 400, r#"{"error":"invalid path"}"#);
+        return;
+    }
+    let clean = raw
+        .strip_prefix("file://")
+        .unwrap_or(raw)
+        .split('#')
+        .next()
+        .unwrap_or(raw);
+    let expanded = expand_tilde(clean);
+    let Ok(meta) = fs::metadata(&expanded) else {
+        write_json(stream, 404, r#"{"error":"file not found"}"#);
+        return;
+    };
+    if !meta.is_file() {
+        write_json(stream, 400, r#"{"error":"not a regular file"}"#);
+        return;
+    }
+
+    let ext = expanded
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_media = matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "mp4" | "mov" | "webm" | "pdf"
+    );
+    let name = expanded
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+
+    if is_media {
+        let resp = serde_json::json!({
+            "path": expanded.to_string_lossy(),
+            "name": name,
+            "ext": ext,
+            "size": meta.len(),
+            "isMedia": true,
+            "isBinary": ext == "pdf",
+            "lineCount": 0,
+            "content": "",
+        });
+        write_json(stream, 200, &resp.to_string());
+        return;
+    }
+
+    let max_preview: usize = 512 * 1024;
+    let Ok(f) = fs::File::open(&expanded) else {
+        write_json(stream, 500, r#"{"error":"failed to open file"}"#);
+        return;
+    };
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(max_preview));
+    if Read::take(f, max_preview as u64).read_to_end(&mut buf).is_err() {
+        write_json(stream, 500, r#"{"error":"failed to read file"}"#);
+        return;
+    }
+    let is_binary = buf.iter().take(4096).any(|&b| b == 0);
+    let content = if is_binary {
+        String::new()
+    } else {
+        String::from_utf8_lossy(&buf).into_owned()
+    };
+    let line_count = if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    };
+    let resp = serde_json::json!({
+        "path": expanded.to_string_lossy(),
+        "name": name,
+        "ext": ext,
+        "size": meta.len(),
+        "truncated": meta.len() > max_preview as u64,
+        "isMedia": false,
+        "isBinary": is_binary,
+        "lineCount": line_count,
+        "content": content,
+    });
+    write_json(stream, 200, &resp.to_string());
+}
+
 fn expand_tilde(raw: &str) -> PathBuf {
     if raw == "~"
         && let Some(home) = env::var_os("HOME")
@@ -356,7 +451,11 @@ fn media_content_type(path: &Path) -> Option<&'static str> {
         "mov" => Some("video/quicktime"),
         "webm" => Some("video/webm"),
         "pdf" => Some("application/pdf"),
-        "txt" => Some("text/plain; charset=utf-8"),
+        "txt" | "log" | "diff" | "patch" | "rs" | "py" | "swift" | "js" | "jsx" | "ts"
+        | "tsx" | "json" | "toml" | "yaml" | "yml" | "css" | "html" | "sh" | "zsh" | "bash"
+        | "c" | "h" | "cpp" | "hpp" | "sql" | "xml" | "lock" | "ini" | "cfg" => {
+            Some("text/plain; charset=utf-8")
+        }
         "md" => Some("text/markdown; charset=utf-8"),
         _ => None,
     }
@@ -584,6 +683,28 @@ mod tests {
         assert!(saved_path.ends_with("-evil_shot.png"), "got: {saved_path}");
         assert_eq!(fs::read(saved_path).unwrap(), payload);
         let _ = fs::remove_file(saved_path);
+
+        let rs_path = dir.join("demo.rs");
+        fs::write(&rs_path, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+        let file_resp = http_raw(
+            addr,
+            &format!(
+                "GET /api/file?path=file://{}%23L2 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                rs_path.display()
+            ),
+        );
+        assert!(file_resp.starts_with("HTTP/1.1 200 OK"), "got: {file_resp}");
+        let file_json: serde_json::Value =
+            serde_json::from_str(file_resp.split("\r\n\r\n").nth(1).unwrap_or(""))
+                .expect("file json");
+        assert_eq!(file_json["ext"], "rs");
+        assert_eq!(file_json["lineCount"], 3);
+        assert!(
+            file_json["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains("println!")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

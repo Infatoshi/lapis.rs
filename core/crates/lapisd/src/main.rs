@@ -1938,7 +1938,26 @@ fn handle_request(
                     };
                     if let Some(target_idx) = index {
                         guard.order.retain(|x| x != &id);
-                        let clamped = target_idx.min(guard.order.len());
+                        let cat_positions: Vec<usize> = guard
+                            .order
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(pos, sid)| {
+                                guard
+                                    .sessions
+                                    .get(sid)
+                                    .filter(|r| r.category == category)
+                                    .map(|_| pos)
+                            })
+                            .collect();
+                        let insert_pos = if let Some(&pos) = cat_positions.get(target_idx) {
+                            pos
+                        } else if let Some(&last_pos) = cat_positions.last() {
+                            last_pos + 1
+                        } else {
+                            guard.order.len()
+                        };
+                        let clamped = insert_pos.min(guard.order.len());
                         guard.order.insert(clamped, id.clone());
                     }
                     guard.persist();

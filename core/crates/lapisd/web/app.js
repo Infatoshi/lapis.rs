@@ -156,6 +156,8 @@
     categories: [],
     closedCount: 0,
     selectedSessionId: null,
+    selectedAgentIds: new Set(),
+    lastClickedAgentId: null,
     harnesses: [],
     sshHosts: [],
     slashCommands: [],
@@ -832,47 +834,110 @@
     return blocks;
   }
 
-  function renderInlineMarkdown(text) {
-    // Tokenize inline code first so we don't parse markdown inside backticks.
-    const parts = [];
-    let idx = 0;
-    const str = String(text || '');
+  function parseFileLinkTarget(rawUrl) {
+    let u = String(rawUrl || '').trim();
+    if (!u) return null;
+    const isFileUrl = /^file:\/\//i.test(u);
+    const isAbsPath = u.startsWith('/') && !u.startsWith('//');
+    const isTildePath = u.startsWith('~/');
+    if (!isFileUrl && !isAbsPath && !isTildePath) return null;
+
+    if (isFileUrl) {
+      u = u.replace(/^file:\/\//i, '');
+      if (u.startsWith('localhost/')) u = u.slice('localhost'.length);
+    }
+    let lineSpec = '';
+    const hashIdx = u.indexOf('#');
+    if (hashIdx >= 0) {
+      lineSpec = u.slice(hashIdx + 1);
+      u = u.slice(0, hashIdx);
+    } else {
+      const colMatch = u.match(/:(\d+(?:-\d+)?)$/);
+      if (colMatch) {
+        lineSpec = 'L' + colMatch[1];
+        u = u.slice(0, colMatch.index);
+      }
+    }
+    try {
+      u = decodeURIComponent(u);
+    } catch (_) {}
+    if (!u) return null;
+    return { path: u, lineSpec };
+  }
+
+  function renderInlineLinkLabel(label) {
+    const raw = String(label || '');
     const codeRe = /`([^`\n]+)`/g;
+    let out = '';
+    let last = 0;
     let m;
-    while ((m = codeRe.exec(str)) !== null) {
-      if (m.index > idx) parts.push({ type: 'text', val: str.slice(idx, m.index) });
-      parts.push({ type: 'code', val: m[1] });
+    while ((m = codeRe.exec(raw)) !== null) {
+      if (m.index > last) out += escHtml(raw.slice(last, m.index));
+      out += `<code class="md-inline-code">${escHtml(m[1])}</code>`;
+      last = m.index + m[0].length;
+    }
+    if (last < raw.length) out += escHtml(raw.slice(last));
+    return out
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+  }
+
+  function renderInlineTextChunk(chunk) {
+    let out = escHtml(chunk);
+    // Bare https:// or file:/// URLs
+    out = out.replace(/(^|[\s(])((?:https?:\/\/|file:\/\/\/)[^\s<)]+)/g, (full, pre, url) => {
+      const cleanUrl = url.replace(/[.,;:!?]+$/, '');
+      const trail = url.slice(cleanUrl.length);
+      const fileTarget = parseFileLinkTarget(cleanUrl);
+      if (fileTarget) {
+        const display = shortenPath(fileTarget.path) + (fileTarget.lineSpec ? `#${fileTarget.lineSpec}` : '');
+        return `${pre}<a class="md-link md-file-link" href="#" data-open-file="${escHtml(fileTarget.path)}" data-file-line="${escHtml(fileTarget.lineSpec)}" title="${escHtml(cleanUrl)}">${escHtml(display)}</a>${trail}`;
+      }
+      return `${pre}<a class="md-link" href="${escHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(cleanUrl)}</a>${trail}`;
+    });
+    // Bold, Italic, Strike
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    out = out.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+    return out;
+  }
+
+  function renderInlineMarkdown(text) {
+    // Parse images, markdown links (including backtick labels [`file.rs`](url)), and standalone backticks in one pass.
+    const str = String(text || '');
+    const tokenRe = /!\[([^\]]*)\]\(([^)\s]+)\)|\[((?:`[^`\n]+`|\\.|[^\]])+)\]\(([^)\s]+)\)|`([^`\n]+)`/g;
+    let out = '';
+    let idx = 0;
+    let m;
+    while ((m = tokenRe.exec(str)) !== null) {
+      if (m.index > idx) {
+        out += renderInlineTextChunk(str.slice(idx, m.index));
+      }
+      if (m[1] !== undefined) {
+        const alt = escHtml(m[1]);
+        const resolved = resolveInlineImageSrc(m[2]);
+        out += `<img class="md-inline-img" src="${escHtml(resolved)}" alt="${alt}" style="max-width:100%;max-height:360px;border-radius:6px;display:block;margin:6px 0;cursor:zoom-in;" data-lightbox="${escHtml(resolved)}">`;
+      } else if (m[3] !== undefined) {
+        const labelHtml = renderInlineLinkLabel(m[3]);
+        const rawUrl = String(m[4] || '').trim();
+        const fileTarget = parseFileLinkTarget(rawUrl);
+        if (fileTarget) {
+          out += `<a class="md-link md-file-link" href="#" data-open-file="${escHtml(fileTarget.path)}" data-file-line="${escHtml(fileTarget.lineSpec)}" title="${escHtml(rawUrl)}"><svg viewBox="0 0 14 16" width="11" height="12" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M2.5 1.5h6l3 3v10h-9z"/><path d="M8.5 1.5v3h3"/></svg>${labelHtml}</a>`;
+        } else if (/^https?:\/\//i.test(rawUrl)) {
+          out += `<a class="md-link" href="${escHtml(rawUrl)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
+        } else {
+          out += `${labelHtml} (${escHtml(rawUrl)})`;
+        }
+      } else if (m[5] !== undefined) {
+        out += `<code class="md-inline-code">${escHtml(m[5])}</code>`;
+      }
       idx = m.index + m[0].length;
     }
-    if (idx < str.length) parts.push({ type: 'text', val: str.slice(idx) });
-
-    return parts.map(p => {
-      if (p.type === 'code') {
-        return `<code class="md-inline-code">${escHtml(p.val)}</code>`;
-      }
-      let out = escHtml(p.val);
-      // Inline images ![alt](url)
-      out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => {
-        const resolved = resolveInlineImageSrc(src);
-        return `<img class="md-inline-img" src="${escHtml(resolved)}" alt="${alt}" style="max-width:100%;max-height:360px;border-radius:6px;display:block;margin:6px 0;cursor:zoom-in;" data-lightbox="${escHtml(resolved)}">`;
-      });
-      // Markdown links [label](url)
-      out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => {
-        return `<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-      });
-      // Bare URLs
-      out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (full, pre, url) => {
-        const cleanUrl = url.replace(/[.,;:!?]+$/, '');
-        const trail = url.slice(cleanUrl.length);
-        return `${pre}<a class="md-link" href="${cleanUrl}" target="_blank" rel="noopener noreferrer">${cleanUrl}</a>${trail}`;
-      });
-      // Bold, Italic, Strike
-      out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-      out = out.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
-      out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-      out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-      return out;
-    }).join('');
+    if (idx < str.length) {
+      out += renderInlineTextChunk(str.slice(idx));
+    }
+    return out;
   }
 
   function resolveInlineImageSrc(src) {
@@ -1168,10 +1233,17 @@
         ${caption ? `<div style="font-size:12px;color:var(--text-secondary)">${escHtml(caption)}</div>` : ''}
       </div></div>`;
     }
-    return `<div class="media-card"><div class="media-file-wrap">
-      <a class="md-link" href="${escHtml(url)}" target="_blank" rel="noopener">${escHtml(shortenPath(path))}</a>
-      ${caption ? `<div style="font-size:12px;color:var(--text-secondary)">${escHtml(caption)}</div>` : ''}
-    </div></div>`;
+    const name = path.split('/').pop() || path;
+    return `<div class="media-card">
+      <button class="inline-file-card" type="button" data-open-file="${escHtml(path)}" data-file-line="">
+        <svg viewBox="0 0 16 18" width="16" height="18" fill="none" stroke="var(--accent)" stroke-width="1.4" aria-hidden="true"><path d="M2.5 1.5h7.5l3.5 3.5v11.5h-11z"/><path d="M10 1.5v3.5h3.5"/></svg>
+        <span class="inline-file-card-meta">
+          <span class="inline-file-card-name">${escHtml(name)}</span>
+          <span class="inline-file-card-path">${escHtml(shortenPath(path))}</span>
+        </span>
+      </button>
+      ${caption ? `<div class="media-caption">${escHtml(caption)}</div>` : ''}
+    </div>`;
   }
 
   function renderFaultBarHtml(title, msg, dismissKey = null) {
@@ -1414,6 +1486,7 @@
 
       const rowsHtml = sessions.map(s => {
         const isSel = s.id === state.selectedSessionId;
+        const isMulti = state.selectedAgentIds.has(s.id) && (state.selectedAgentIds.size > 1 || !isSel);
         const exited = !s.alive || s.status === 'exited';
         const mName = displayModelName(s.model);
         const effCls = effortClass(s.effort);
@@ -1428,7 +1501,7 @@
           statusHtml = `<span class="status-unseen-dot" title="Unread update"></span>`;
         }
 
-        return `<button class="session-row${isSel ? ' is-selected' : ''}${exited ? ' is-exited' : ''}" type="button" draggable="true" data-session-id="${escHtml(s.id)}">
+        return `<button class="session-row${isSel ? ' is-selected' : ''}${isMulti ? ' is-multi-selected' : ''}${exited ? ' is-exited' : ''}" type="button" draggable="true" data-session-id="${escHtml(s.id)}">
           <span class="session-row-icon">${harnessMarkSvg(s.harness, 14)}</span>
           <span class="session-row-title">${escHtml(displayTitleForSession(s))}</span>
           ${mName ? `<span class="session-row-model effort-aura ${effCls}">${escHtml(mName)}</span>` : ''}
@@ -1437,7 +1510,7 @@
       }).join('');
 
       return `<div class="cat-section${isActive ? ' is-active' : ''}" style="--cat-color:${escHtml(fullHex)};--cat-muted:${escHtml(mutedHex)}" data-category="${escHtml(cat.name)}">
-        <div class="cat-header" data-cat-header="${escHtml(cat.name)}">
+        <div class="cat-header" draggable="true" data-cat-header="${escHtml(cat.name)}">
           <span class="cat-label">${escHtml(cat.name.toUpperCase())}</span>
         </div>
         <div class="cat-sessions">${rowsHtml}</div>
@@ -2191,6 +2264,107 @@
     };
     document.getElementById('auth-tok-save').onclick = submit;
     inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+  }
+
+  function parseLineRange(spec) {
+    const clean = String(spec || '').trim().replace(/^#/, '');
+    const m = clean.match(/^L?(\d+)(?:-L?(\d+))?$/i);
+    if (!m) return { start: 0, end: 0 };
+    const start = parseInt(m[1], 10);
+    const end = m[2] ? parseInt(m[2], 10) : start;
+    return { start, end: Math.max(start, end) };
+  }
+
+  async function openFileViewerModal(filePath, lineSpec = '') {
+    const targetPath = String(filePath || '').trim();
+    if (!targetPath) return;
+    const ext = fileExtension(targetPath);
+    if (MEDIA_EXTS.image.has(ext)) {
+      openLightbox(mediaUrl(targetPath));
+      return;
+    }
+
+    state.activeModal = 'file';
+    const fileName = targetPath.split('/').pop() || targetPath;
+    openModalShell({
+      width: 820,
+      height: 620,
+      headerHtml: `<span style="display:flex;align-items:center;gap:8px;min-width:0">
+        <span>${escHtml(fileName)}${lineSpec ? `:${escHtml(lineSpec.replace(/^L/i, ''))}` : ''}</span>
+        <span style="font-size:11px;font-weight:400;color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(shortenPath(targetPath))}</span>
+      </span>`,
+      bodyHtml: '<div style="padding:36px;text-align:center;color:var(--text-secondary)">Loading file…</div>',
+      footerHtml: `<span id="fv-meta"></span>
+        <div style="display:flex;gap:8px">
+          <button id="fv-copy-path" class="ghost-pill-btn" type="button">Copy Path</button>
+          <button id="fv-copy-content" class="ghost-pill-btn" type="button" hidden>Copy Content</button>
+        </div>`,
+    });
+
+    document.getElementById('fv-copy-path').onclick = () => {
+      copyText(targetPath);
+      toast('Path copied');
+    };
+
+    try {
+      let url = `/api/file?path=${encodeURIComponent(targetPath)}`;
+      if (gatewayToken) url += `&token=${encodeURIComponent(gatewayToken)}`;
+      const data = await apiGet(url);
+      const bodyEl = document.querySelector('#modal-host .modal-body');
+      const metaEl = document.getElementById('fv-meta');
+      if (metaEl) {
+        const kb = data.size < 1024 ? `${data.size} B` : `${(data.size / 1024).toFixed(1)} KB`;
+        metaEl.textContent = data.lineCount ? `${data.lineCount} lines · ${kb}${data.truncated ? ' (truncated)' : ''}` : kb;
+      }
+
+      if (data.isMedia) {
+        const mUrl = mediaUrl(data.path || targetPath);
+        if (MEDIA_EXTS.audio.has(data.ext)) {
+          bodyEl.innerHTML = `<div style="padding:20px 0"><audio controls autoplay style="width:100%" src="${escHtml(mUrl)}"></audio></div>`;
+        } else if (MEDIA_EXTS.video.has(data.ext)) {
+          bodyEl.innerHTML = `<video controls style="width:100%;max-height:460px;border-radius:6px" src="${escHtml(mUrl)}"></video>`;
+        } else if (data.ext === 'pdf') {
+          bodyEl.innerHTML = `<iframe src="${escHtml(mUrl)}" style="width:100%;height:460px;border:none;border-radius:6px;background:#fff"></iframe>`;
+        } else {
+          bodyEl.innerHTML = `<img src="${escHtml(mUrl)}" style="max-width:100%;max-height:460px;display:block;margin:0 auto;border-radius:6px">`;
+        }
+        return;
+      }
+
+      if (data.isBinary) {
+        bodyEl.innerHTML = renderFaultBarHtml('Binary file', `${fileName} (${data.size} bytes) cannot be previewed as text.`);
+        return;
+      }
+
+      const content = data.content || '';
+      const copyBtn = document.getElementById('fv-copy-content');
+      if (copyBtn) {
+        copyBtn.hidden = false;
+        copyBtn.onclick = () => {
+          copyText(content);
+          toast('File contents copied');
+        };
+      }
+
+      const range = parseLineRange(lineSpec);
+      const lines = content.split('\n');
+      const highlighted = highlightCodeHtml(content, data.ext).split('\n');
+      bodyEl.innerHTML = `<div class="file-viewer-wrap" id="fv-scroll">
+        ${lines.map((_, idx) => {
+          const ln = idx + 1;
+          const isHit = range.start > 0 && ln >= range.start && ln <= range.end;
+          return `<div class="file-viewer-line${isHit ? ' is-highlight' : ''}" data-ln="${ln}"><span class="file-viewer-ln">${ln}</span><span class="file-viewer-code">${highlighted[idx] || ' '}</span></div>`;
+        }).join('')}
+      </div>`;
+
+      if (range.start > 0) {
+        const hitEl = document.querySelector(`#fv-scroll [data-ln="${range.start}"]`);
+        if (hitEl) hitEl.scrollIntoView({ block: 'center' });
+      }
+    } catch (e) {
+      const bodyEl = document.querySelector('#modal-host .modal-body');
+      if (bodyEl) bodyEl.innerHTML = renderFaultBarHtml('Cannot open file', e.message);
+    }
   }
 
   function openLightbox(src) {
@@ -3070,46 +3244,180 @@
   // =========================================================================
 
   function wireEvents() {
-    // Sidebar clicks, drag-drop, context menu
+    // Sidebar clicks, multi-select, category/session drag-drop, context menu
     const sbCats = document.getElementById('sidebar-categories');
-    let draggedSessionId = null;
+    const sbNewBtn = document.getElementById('sidebar-new-btn');
+    let dragState = null; // { kind: 'category', name } | { kind: 'session', ids: string[] }
+
+    function clearDragIndicators() {
+      sbCats.querySelectorAll('.drag-over, .drag-before, .drag-after, .drop-before, .drop-after')
+        .forEach(el => el.classList.remove('drag-over', 'drag-before', 'drag-after', 'drop-before', 'drop-after'));
+      sbNewBtn.classList.remove('drag-over');
+    }
 
     sbCats.addEventListener('click', (e) => {
       const row = e.target.closest('.session-row');
-      if (row) selectSession(row.getAttribute('data-session-id'));
+      if (!row) return;
+      const sid = row.getAttribute('data-session-id');
+      if (!sid) return;
+      if (e.ctrlKey || e.metaKey) {
+        if (state.selectedAgentIds.size === 0 && state.selectedSessionId) {
+          state.selectedAgentIds.add(state.selectedSessionId);
+        }
+        if (state.selectedAgentIds.has(sid)) state.selectedAgentIds.delete(sid);
+        else state.selectedAgentIds.add(sid);
+        state.lastClickedAgentId = sid;
+        if (!state.selectedSessionId) selectSession(sid);
+        else renderSidebar();
+        return;
+      }
+      if (e.shiftKey) {
+        const visibleIds = [...sbCats.querySelectorAll('.session-row')].map(el => el.getAttribute('data-session-id'));
+        const anchor = state.lastClickedAgentId || state.selectedSessionId || sid;
+        const aIdx = visibleIds.indexOf(anchor);
+        const bIdx = visibleIds.indexOf(sid);
+        if (aIdx >= 0 && bIdx >= 0) {
+          const [lo, hi] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+          state.selectedAgentIds = new Set(visibleIds.slice(lo, hi + 1));
+          renderSidebar();
+          return;
+        }
+      }
+      state.selectedAgentIds = new Set([sid]);
+      state.lastClickedAgentId = sid;
+      selectSession(sid);
     });
 
     sbCats.addEventListener('dragstart', (e) => {
+      const catHdr = e.target.closest('.cat-header');
+      if (catHdr) {
+        const name = catHdr.getAttribute('data-cat-header');
+        dragState = { kind: 'category', name };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `__lapis_category__:${name}`);
+        return;
+      }
       const row = e.target.closest('.session-row');
       if (row) {
-        draggedSessionId = row.getAttribute('data-session-id');
-        e.dataTransfer.setData('text/plain', draggedSessionId);
+        const sid = row.getAttribute('data-session-id');
+        let ids;
+        if (state.selectedAgentIds.has(sid) && state.selectedAgentIds.size > 1) {
+          ids = state.sessions.map(s => s.id).filter(id => state.selectedAgentIds.has(id));
+        } else {
+          ids = [sid];
+        }
+        dragState = { kind: 'session', ids };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', sid);
       }
+    });
+
+    sbCats.addEventListener('dragend', () => {
+      dragState = null;
+      clearDragIndicators();
     });
 
     sbCats.addEventListener('dragover', (e) => {
-      const hdr = e.target.closest('.cat-header');
-      if (hdr && draggedSessionId) {
-        e.preventDefault();
-        hdr.classList.add('drag-over');
+      if (!dragState) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      clearDragIndicators();
+
+      if (dragState.kind === 'category') {
+        const sec = e.target.closest('.cat-section');
+        if (sec && sec.getAttribute('data-category') !== dragState.name) {
+          const rect = sec.getBoundingClientRect();
+          sec.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drag-before' : 'drag-after');
+        }
+        return;
       }
+
+      const row = e.target.closest('.session-row');
+      if (row && !dragState.ids.includes(row.getAttribute('data-session-id'))) {
+        const rect = row.getBoundingClientRect();
+        row.classList.add(e.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+        return;
+      }
+
+      const sec = e.target.closest('.cat-section');
+      if (sec) sec.classList.add('drag-over');
     });
 
     sbCats.addEventListener('dragleave', (e) => {
-      const hdr = e.target.closest('.cat-header');
-      if (hdr) hdr.classList.remove('drag-over');
+      if (!sbCats.contains(e.relatedTarget)) clearDragIndicators();
     });
 
     sbCats.addEventListener('drop', async (e) => {
-      const hdr = e.target.closest('.cat-header');
-      if (hdr && draggedSessionId) {
-        e.preventDefault();
-        hdr.classList.remove('drag-over');
-        const targetCat = hdr.getAttribute('data-cat-header');
-        const sid = draggedSessionId;
-        draggedSessionId = null;
-        await rpc({ op: 'moveSession', id: sid, category: targetCat, index: null }).catch(err => toast(err.message, true));
+      if (!dragState) return;
+      e.preventDefault();
+      const activeDrag = dragState;
+      dragState = null;
+
+      if (activeDrag.kind === 'category') {
+        const sec = e.target.closest('.cat-section');
+        clearDragIndicators();
+        if (!sec) return;
+        const targetCat = sec.getAttribute('data-category');
+        if (!targetCat || targetCat === activeDrag.name) return;
+        const catNames = state.categories.map(c => c.name);
+        const fromIdx = catNames.indexOf(activeDrag.name);
+        const toSecIdx = catNames.indexOf(targetCat);
+        if (fromIdx < 0 || toSecIdx < 0) return;
+        const rect = sec.getBoundingClientRect();
+        const after = e.clientY >= rect.top + rect.height / 2;
+        let insertIdx = toSecIdx + (after ? 1 : 0);
+        if (fromIdx < insertIdx) insertIdx -= 1;
+        await rpc({ op: 'reorderCategory', name: activeDrag.name, index: Math.max(0, insertIdx) })
+          .catch(err => toast(err.message, true));
         refreshSessions();
+        return;
+      }
+
+      const targetRow = e.target.closest('.session-row');
+      const targetSec = e.target.closest('.cat-section');
+      clearDragIndicators();
+      if (!targetSec) return;
+      const targetCat = targetSec.getAttribute('data-category');
+      if (!targetCat) return;
+
+      if (targetRow) {
+        const targetSid = targetRow.getAttribute('data-session-id');
+        if (activeDrag.ids.includes(targetSid)) return;
+        const rect = targetRow.getBoundingClientRect();
+        const after = e.clientY >= rect.top + rect.height / 2;
+        const remainingInCat = state.sessions
+          .filter(s => s.category === targetCat && !activeDrag.ids.includes(s.id));
+        let catIndex = remainingInCat.findIndex(s => s.id === targetSid);
+        if (catIndex < 0) catIndex = remainingInCat.length;
+        else if (after) catIndex += 1;
+
+        for (let i = 0; i < activeDrag.ids.length; i++) {
+          await rpc({ op: 'moveSession', id: activeDrag.ids[i], category: targetCat, index: catIndex + i })
+            .catch(err => toast(err.message, true));
+        }
+      } else {
+        for (const id of activeDrag.ids) {
+          await rpc({ op: 'moveSession', id, category: targetCat, index: null })
+            .catch(err => toast(err.message, true));
+        }
+      }
+      refreshSessions();
+    });
+
+    sbNewBtn.addEventListener('dragover', (e) => {
+      if (dragState && dragState.kind === 'session') {
+        e.preventDefault();
+        sbNewBtn.classList.add('drag-over');
+      }
+    });
+    sbNewBtn.addEventListener('dragleave', () => sbNewBtn.classList.remove('drag-over'));
+    sbNewBtn.addEventListener('drop', (e) => {
+      sbNewBtn.classList.remove('drag-over');
+      if (dragState && dragState.kind === 'session') {
+        e.preventDefault();
+        const ids = dragState.ids.slice();
+        dragState = null;
+        openNewCategoryModal(ids);
       }
     });
 
@@ -3145,7 +3453,13 @@
             await rpc({ op: 'restartSession', id: s.id }).catch(err => toast(err.message, true));
             refreshSessions();
           } else if (act.startsWith('move:')) {
-            await rpc({ op: 'moveSession', id: s.id, category: act.slice(5), index: null }).catch(err => toast(err.message, true));
+            const targetCat = act.slice(5);
+            const moveIds = (state.selectedAgentIds.has(s.id) && state.selectedAgentIds.size > 1)
+              ? [...state.selectedAgentIds]
+              : [s.id];
+            for (const mid of moveIds) {
+              await rpc({ op: 'moveSession', id: mid, category: targetCat, index: null }).catch(err => toast(err.message, true));
+            }
             refreshSessions();
           } else if (act === 'copyCwd') {
             copyText(s.cwd || ''); toast('Folder path copied');
@@ -3314,6 +3628,15 @@
       if (disErr) {
         state.dismissedErrors.add(disErr.getAttribute('data-dismiss-error'));
         renderThreadView(true);
+        return;
+      }
+      const fileLink = e.target.closest('[data-open-file]');
+      if (fileLink) {
+        e.preventDefault();
+        openFileViewerModal(
+          fileLink.getAttribute('data-open-file'),
+          fileLink.getAttribute('data-file-line') || ''
+        );
         return;
       }
       const lb = e.target.closest('[data-lightbox]');

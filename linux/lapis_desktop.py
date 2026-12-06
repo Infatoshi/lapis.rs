@@ -391,9 +391,19 @@ class LapisDesktopApp(Gtk.Application):
         if not uri:
             return False
 
-        scheme = urllib.parse.urlsplit(uri).scheme.lower()
+        parsed = urllib.parse.urlsplit(uri)
+        scheme = parsed.scheme.lower()
         if scheme in ("http", "https"):
             if is_local_uri(uri, self.target_host):
+                is_app_root = parsed.path in ("", "/", "/index.html")
+                if not is_app_root and (
+                    parsed.path.startswith("/api/media")
+                    or parsed.path.startswith("/api/file")
+                    or decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION
+                ):
+                    self._open_external(uri)
+                    decision.ignore()
+                    return True
                 if decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
                     decision.ignore()
                     self._showing_waiting = False
@@ -404,7 +414,10 @@ class LapisDesktopApp(Gtk.Application):
             decision.ignore()
             return True
 
-        if decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION and scheme not in ("about", "data", "blob"):
+        if scheme == "file" or (
+            decision_type == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION
+            and scheme not in ("about", "data", "blob")
+        ):
             self._open_external(uri)
             decision.ignore()
             return True

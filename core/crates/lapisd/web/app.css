@@ -155,8 +155,38 @@ select {
   transition: background 0.1s ease;
 }
 
-.cat-header.drag-over {
+.cat-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 14px;
+  margin: 0 6px;
+  border-radius: 5px;
+  cursor: grab;
+  transition: background 0.1s ease;
+}
+
+.cat-header:active {
+  cursor: grabbing;
+}
+
+.cat-header.drag-over,
+.cat-section.drag-over {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 6px;
+}
+
+.cat-section.drag-before {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.cat-section.drag-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+#sidebar-new-btn.drag-over {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
 }
 
 .cat-label {
@@ -202,6 +232,19 @@ select {
 
 .session-row.is-selected {
   background: var(--selected-bg);
+}
+
+.session-row.is-multi-selected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.session-row.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.session-row.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
 }
 
 .session-row-icon {
@@ -1036,6 +1079,111 @@ select {
 
 .md-link:hover {
   text-decoration-color: var(--accent);
+}
+
+.md-file-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  text-decoration: none;
+}
+
+.md-file-link:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+}
+
+.md-file-link .md-inline-code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.inline-file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--raised-bg, var(--card-bg));
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.inline-file-card:hover {
+  border-color: var(--accent);
+  background: var(--hover-bg);
+}
+
+.inline-file-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.inline-file-card-name {
+  font-family: var(--code-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-file-card-path {
+  font-family: var(--code-font);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-viewer-wrap {
+  font-family: var(--code-font);
+  font-size: 12px;
+  line-height: 1.55;
+  background: var(--code-bg);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  overflow: auto;
+  max-height: 460px;
+  padding: 8px 0;
+}
+
+.file-viewer-line {
+  display: flex;
+  gap: 14px;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.file-viewer-line.is-highlight {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 3px 0 0 0 var(--accent);
+}
+
+.file-viewer-ln {
+  min-width: 40px;
+  text-align: right;
+  color: var(--text-tertiary);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.file-viewer-code {
+  color: var(--text-primary);
 }
 
 .md-blockquote {
