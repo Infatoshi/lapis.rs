@@ -12,12 +12,20 @@
     <aside id="sidebar" aria-label="Workspace sidebar">
       <div id="sidebar-scroll">
         <div id="sidebar-categories"></div>
-        <button id="sidebar-new-btn" type="button" title="New category (Ctrl+N) · Right-click for menu">
-          <svg class="icon-plus" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-            <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-          </svg>
-          <span class="shortcut-tag">Ctrl+N</span>
-        </button>
+        <div id="sidebar-footer-actions">
+          <button id="sidebar-new-btn" type="button" title="New category (Ctrl+N) · Right-click for menu">
+            <svg class="icon-plus" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+              <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+            <span class="shortcut-tag">Ctrl+N</span>
+          </button>
+          <button id="sidebar-clear-pings-btn" type="button" title="Clear all unread session pings" hidden>
+            <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+              <path d="M2 6.5L4.7 9.2 10 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Clear</span>
+          </button>
+        </div>
       </div>
     </aside>
 

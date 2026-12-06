@@ -211,28 +211,60 @@ struct SidebarView: View {
 
     // MARK: - Bottom "+ ⌘N" Action
 
+    private var unreadSessionCount: Int {
+        store.sessions.filter {
+            $0.id != store.sideTerminalSessionId
+                && $0.id != store.selectedSessionId
+                && $0.status != "working"
+                && ($0.unseen || $0.needsMe)
+        }.count
+    }
+
     private var bottomNewButton: some View {
-        Button {
-            onNewAgent(store.activeCategoryName)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                Text("⌘N")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                Spacer(minLength: 0)
+        HStack(spacing: 4) {
+            Button {
+                onNewAgent(store.activeCategoryName)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("⌘N")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isNewButtonDropTargeted ? LapisTheme.accent.opacity(0.15) : Color.clear)
+                        .padding(.leading, 8)
+                )
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isNewButtonDropTargeted ? LapisTheme.accent.opacity(0.15) : Color.clear)
+            .buttonStyle(.plain)
+
+            if unreadSessionCount > 0 {
+                Button {
+                    store.markAllSeen()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Clear")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(LapisTheme.textTertiary)
                     .padding(.horizontal, 8)
-            )
-            .contentShape(Rectangle())
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .help("Clear all unread session pings")
+            }
         }
-        .buttonStyle(.plain)
         .dropDestination(for: String.self) { items, _ in
             let movedIds = resolveDraggedSessionIds(from: items)
             guard !movedIds.isEmpty else { return false }
@@ -614,10 +646,15 @@ struct SessionSidebarRow: View {
                 .fill(LapisTheme.textTertiary)
                 .frame(width: 7, height: 2)
                 .frame(width: 9, height: 9)
-        } else if session.status != "working" && (session.needsMe || session.unseen) {
+        } else if session.status == "working" {
+            Circle()
+                .fill(LapisTheme.activity)
+                .frame(width: 5.5, height: 5.5)
+                .frame(width: 9, height: 9)
+        } else if !isSelected && (session.needsMe || session.unseen) {
             Circle()
                 .fill(LapisTheme.accent)
-                .frame(width: 6, height: 6)
+                .frame(width: 5.5, height: 5.5)
                 .frame(width: 9, height: 9)
         }
     }

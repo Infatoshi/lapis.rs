@@ -446,6 +446,29 @@
     return apiPost('/api/rpc', opObj);
   }
 
+  async function uploadAttachmentFile(file) {
+    const name = encodeURIComponent(file && file.name ? file.name : 'attachment.png');
+    const data = await apiFetch(`/api/upload?name=${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    return data.path;
+  }
+
+  async function addAttachedFiles(fileList) {
+    for (const f of fileList) {
+      if (!f) continue;
+      try {
+        const remotePath = await uploadAttachmentFile(f);
+        if (remotePath) state.attachments.push(`@${remotePath}`);
+      } catch (err) {
+        toast(`Upload failed (${f.name || 'file'}): ${err.message}`, true);
+      }
+    }
+    renderComposer();
+  }
+
   // =========================================================================
   // 5. Theme Engine
   // =========================================================================
@@ -1399,8 +1422,10 @@
           statusHtml = `<span class="status-diamond" title="Needs attention"></span>`;
         } else if (exited) {
           statusHtml = `<span class="status-exited-bar" title="Exited"></span>`;
-        } else if (s.status !== 'working' && (s.needsMe || s.unseen)) {
-          statusHtml = `<span class="status-unseen-dot" title="Updated"></span>`;
+        } else if (s.status === 'working') {
+          statusHtml = `<span class="status-working-dot" title="Working"></span>`;
+        } else if (!isSel && (s.needsMe || s.unseen)) {
+          statusHtml = `<span class="status-unseen-dot" title="Unread update"></span>`;
         }
 
         return `<button class="session-row${isSel ? ' is-selected' : ''}${exited ? ' is-exited' : ''}" type="button" draggable="true" data-session-id="${escHtml(s.id)}">
@@ -1418,6 +1443,14 @@
         <div class="cat-sessions">${rowsHtml}</div>
       </div>`;
     }).join('');
+
+    const clearBtn = document.getElementById('sidebar-clear-pings-btn');
+    if (clearBtn) {
+      const unreadCount = state.sessions.filter(
+        s => s.id !== state.selectedSessionId && s.status !== 'working' && (s.needsMe || s.unseen)
+      ).length;
+      clearBtn.hidden = unreadCount === 0;
+    }
 
     if (state.config.previewsVisible) {
       renderPreviewStrip();
@@ -2070,6 +2103,10 @@
     state.expandedLiveWork = false;
     state.expandedRunningTasks = false;
     const s = currentSession();
+    if (s) {
+      s.unseen = false;
+      s.needsMe = false;
+    }
     renderSidebar();
     renderThreadView(true);
     if (s) {
@@ -2853,6 +2890,7 @@
       { id: 'usage', title: 'Usage Summary', shortcut: '', run: () => openUsageModal() },
       { id: 'attention', title: 'Attention Queue', shortcut: '', run: () => openAttentionModal() },
       { id: 'nextAttention', title: 'Jump to Next Attention', shortcut: 'Ctrl+J', run: () => jumpNextAttention() },
+      { id: 'clearPings', title: 'Clear All Notifications', shortcut: '', run: () => clearAllPings() },
       { id: 'syncMirror', title: 'Sync Live Lapis Workspace', shortcut: '', run: () => rpc({ op: 'syncMirror' }).then(() => refreshSessions()) },
       { id: 'textBigger', title: 'Text Size Bigger', shortcut: 'Ctrl+=', run: () => saveConfig(c => { c.readingSize = Math.min(24, (c.readingSize || 16) + 1); }) },
       { id: 'textSmaller', title: 'Text Size Smaller', shortcut: 'Ctrl+-', run: () => saveConfig(c => { c.readingSize = Math.max(11, (c.readingSize || 16) - 1); }) },
@@ -2972,12 +3010,27 @@
     } catch (e) { toast(e.message, true); }
   }
 
+  async function clearAllPings() {
+    for (const s of state.sessions) {
+      s.unseen = false;
+      if (!s.attentionRequests || !s.attentionRequests.length) {
+        s.needsMe = false;
+      }
+    }
+    renderSidebar();
+    await rpc({ op: 'markAllSeen' }).catch(() => {});
+    refreshSessions();
+  }
+
   function jumpNextAttention() {
     const idx = state.sessions.findIndex(s => s.id === state.selectedSessionId);
     const ordered = idx >= 0
       ? [...state.sessions.slice(idx + 1), ...state.sessions.slice(0, idx + 1)]
       : state.sessions;
-    const hit = ordered.find(s => (s.attentionRequests && s.attentionRequests.length) || s.needsMe);
+    const hit = ordered.find(
+      s => s.id !== state.selectedSessionId
+        && ((s.attentionRequests && s.attentionRequests.length) || (s.status !== 'working' && (s.needsMe || s.unseen)))
+    );
     if (hit) selectSession(hit.id);
     else toast('No agents need attention right now');
   }
@@ -3356,17 +3409,29 @@
       e.preventDefault();
       card.classList.remove('is-drag-over');
       const files = [...(e.dataTransfer.files || [])];
+      if (files.length) addAttachedFiles(files);
+    });
+
+    ta.addEventListener('paste', (e) => {
+      const items = [...((e.clipboardData && e.clipboardData.items) || [])];
+      const files = items
+        .filter(it => it.kind === 'file')
+        .map(it => it.getAsFile())
+        .filter(Boolean);
       if (files.length) {
-        for (const f of files) state.attachments.push(f.name);
-        renderComposer();
+        e.preventDefault();
+        addAttachedFiles(files);
       }
     });
 
+    const clearPingsBtn = document.getElementById('sidebar-clear-pings-btn');
+    if (clearPingsBtn) clearPingsBtn.onclick = () => clearAllPings();
+
     document.getElementById('attach-btn').onclick = () => document.getElementById('attach-file-input').click();
     document.getElementById('attach-file-input').onchange = (e) => {
-      for (const f of e.target.files) state.attachments.push(f.name);
+      const files = [...(e.target.files || [])];
       e.target.value = '';
-      renderComposer();
+      if (files.length) addAttachedFiles(files);
     };
     document.getElementById('attachments-strip').onclick = (e) => {
       const rm = e.target.closest('[data-rm-attach]');

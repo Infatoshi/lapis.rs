@@ -251,7 +251,7 @@ private struct PreviewStatusMark: View {
     let session: SessionInfo
 
     var body: some View {
-        if session.needsMe {
+        if !session.attentionRequests.isEmpty {
             Rectangle()
                 .fill(LapisTheme.attention)
                 .frame(width: 5.5, height: 5.5)
@@ -267,11 +267,11 @@ private struct PreviewStatusMark: View {
                 .fill(LapisTheme.fault)
                 .frame(width: 5.5, height: 5.5)
                 .help("Exited")
-        } else if session.unseen {
+        } else if session.unseen || session.needsMe {
             Circle()
                 .fill(LapisTheme.activity)
                 .frame(width: 5.5, height: 5.5)
-                .help("Unread output")
+                .help("Unread update")
         } else {
             Circle()
                 .fill(LapisTheme.textTertiary.opacity(0.55))

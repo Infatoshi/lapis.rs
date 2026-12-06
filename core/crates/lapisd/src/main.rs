@@ -36,9 +36,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use workspace_mirror::{
     MirroredSession, category_color_by_order, category_color_for, fetch_mirrored_render_frame,
-    forward_mirrored_control, forward_mirrored_input, forward_mirrored_stop,
-    forward_mirrored_submit, forward_to_lapis_control_sock, load_live_lapis_mirror,
-    named_category_color, resolve_mirror_category_id,
+    forward_mirrored_control, forward_mirrored_stop, forward_mirrored_submit,
+    forward_to_lapis_control_sock, load_live_lapis_mirror, named_category_color,
+    resolve_mirror_category_id,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +64,8 @@ struct SavedSession {
 struct PersistedState {
     version: u32,
     sessions: Vec<SavedSession>,
+    #[serde(default)]
+    acknowledged_at_ms: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,8 +107,10 @@ struct SessionRecord {
     offer: Option<OfferInfo>,
     attention_requests: Vec<AttentionRequestDto>,
     turn_started_at_ms: u64,
+    mirror_signal_ms: u64,
     queue_mode: String,
     draft_text: String,
+    mirror_tty_buf: String,
 }
 
 impl SessionRecord {
@@ -154,16 +158,34 @@ impl SessionRecord {
             offer: None,
             attention_requests: Vec::new(),
             turn_started_at_ms: 0,
+            mirror_signal_ms: 0,
             queue_mode,
             draft_text: String::new(),
+            mirror_tty_buf: String::new(),
         }
     }
 
-    fn from_mirrored(m: MirroredSession) -> Self {
+    fn from_mirrored(m: MirroredSession, suppressed: bool) -> Self {
         let queue_mode = if m.queue_mode.is_empty() {
             default_queue_mode(&m.harness)
         } else {
             m.queue_mode
+        };
+        let signal_ms = m.needed_at_ms.max(m.turn_started_at_ms);
+        let needs_me = if suppressed && m.attention_requests.is_empty() {
+            false
+        } else {
+            m.needs_me
+        };
+        let unseen = if suppressed && m.attention_requests.is_empty() {
+            false
+        } else {
+            m.unseen
+        };
+        let judge_reason = if suppressed && m.attention_requests.is_empty() {
+            String::new()
+        } else {
+            m.judge_reason
         };
         Self {
             id: m.id,
@@ -184,9 +206,9 @@ impl SessionRecord {
                 m.view_mode
             },
             status: m.status,
-            needs_me: m.needs_me,
-            unseen: m.unseen,
-            judge_reason: m.judge_reason,
+            needs_me,
+            unseen,
+            judge_reason,
             conversation_path: m.conversation_path,
             remote_host: m.remote_host,
             context_tokens: m.context_tokens,
@@ -194,13 +216,23 @@ impl SessionRecord {
             offer: m.offer,
             attention_requests: m.attention_requests,
             turn_started_at_ms: m.turn_started_at_ms,
+            mirror_signal_ms: signal_ms,
             queue_mode,
             draft_text: String::new(),
+            mirror_tty_buf: String::new(),
         }
     }
 
-    fn update_from_mirrored(&mut self, m: MirroredSession, custom_cat_color: Option<&str>) -> bool {
+    fn update_from_mirrored(
+        &mut self,
+        m: MirroredSession,
+        custom_cat_color: Option<&str>,
+        ack_ms: u64,
+        is_focused: bool,
+    ) -> (bool, Option<u64>) {
         let prev_needs_me = self.needs_me;
+        let was_working = self.status.eq_ignore_ascii_case("working");
+        let now_working = m.status.eq_ignore_ascii_case("working");
         self.title = m.title;
         self.category = m.category;
         self.category_color = custom_cat_color
@@ -215,10 +247,12 @@ impl SessionRecord {
         if !m.effort.is_empty() {
             self.effort = m.effort;
         }
+        let mut signal_ms = m.needed_at_ms.max(m.turn_started_at_ms);
+        if was_working && !now_working {
+            signal_ms = signal_ms.max(now_ms());
+        }
+        self.mirror_signal_ms = self.mirror_signal_ms.max(signal_ms);
         self.status = m.status;
-        self.needs_me = m.needs_me;
-        self.unseen = m.unseen;
-        self.judge_reason = m.judge_reason;
         if !m.conversation_path.is_empty() {
             self.conversation_path = m.conversation_path;
         }
@@ -234,7 +268,27 @@ impl SessionRecord {
         if m.turn_started_at_ms > 0 {
             self.turn_started_at_ms = m.turn_started_at_ms;
         }
-        !prev_needs_me && self.needs_me
+
+        let has_requests = !self.attention_requests.is_empty();
+        if is_focused && !has_requests {
+            self.needs_me = false;
+            self.unseen = false;
+            self.judge_reason.clear();
+            let next_ack = now_ms().max(self.mirror_signal_ms);
+            return (false, Some(next_ack));
+        }
+
+        let suppressed = !has_requests && ack_ms > 0 && ack_ms >= self.mirror_signal_ms;
+        if suppressed {
+            self.needs_me = false;
+            self.unseen = false;
+            self.judge_reason.clear();
+        } else {
+            self.needs_me = m.needs_me || (was_working && !now_working && m.unseen);
+            self.unseen = m.unseen || (was_working && !now_working);
+            self.judge_reason = m.judge_reason;
+        }
+        (!prev_needs_me && self.needs_me, None)
     }
 
     fn info(&self) -> SessionInfo {
@@ -316,6 +370,8 @@ struct DaemonState {
     categories: Vec<CategoryMetaDto>,
     closed_stack: Vec<ClosedAgentSpec>,
     dismissed_mirrors: HashSet<String>,
+    acknowledged_at_ms: HashMap<String, u64>,
+    started_at_ms: u64,
     focused_id: Option<String>,
     browser_url: Option<String>,
     state_path: Option<PathBuf>,
@@ -325,16 +381,44 @@ struct DaemonState {
 impl DaemonState {
     fn new(state_path: Option<PathBuf>) -> Self {
         let cfg = config::load_config();
+        let acknowledged_at_ms = state_path
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
+            .map(|p| p.acknowledged_at_ms)
+            .unwrap_or_default();
         Self {
             sessions: HashMap::new(),
             order: Vec::new(),
             categories: Vec::new(),
             closed_stack: Vec::new(),
             dismissed_mirrors: HashSet::new(),
+            acknowledged_at_ms,
+            started_at_ms: now_ms(),
             focused_id: None,
             browser_url: None,
             state_path,
             config: cfg,
+        }
+    }
+
+    fn acknowledge_session(&mut self, id: &str) {
+        if let Some(rec) = self.sessions.get_mut(id) {
+            let sig = rec.mirror_signal_ms.max(rec.turn_started_at_ms);
+            let ack = now_ms().max(sig);
+            rec.unseen = false;
+            if rec.attention_requests.is_empty() {
+                rec.needs_me = false;
+                rec.judge_reason.clear();
+            }
+            self.acknowledged_at_ms.insert(id.to_string(), ack);
+        }
+    }
+
+    fn acknowledge_all(&mut self) {
+        let ids: Vec<String> = self.sessions.keys().cloned().collect();
+        for id in ids {
+            self.acknowledge_session(&id);
         }
     }
 
@@ -394,15 +478,39 @@ impl DaemonState {
                 m.category_color = cat_color;
             }
             live_ids.insert(m.id.clone());
+            let signal_ms = m.needed_at_ms.max(m.turn_started_at_ms);
+            // Pre-boot historical turns sitting idle in Qt Lapis for >15 minutes do not flood the sidebar on startup.
+            if !self.acknowledged_at_ms.contains_key(&m.id)
+                && signal_ms > 0
+                && self.started_at_ms > signal_ms.saturating_add(15 * 60 * 1000)
+                && !m.status.eq_ignore_ascii_case("working")
+                && m.attention_requests.is_empty()
+            {
+                self.acknowledged_at_ms.insert(m.id.clone(), signal_ms);
+            }
+            let ack_ms = self.acknowledged_at_ms.get(&m.id).copied().unwrap_or(0);
+            let is_focused = self.focused_id.as_deref() == Some(m.id.as_str());
             if let Some(existing) = self.sessions.get_mut(&m.id) {
-                if existing.mirrored
-                    && existing.update_from_mirrored(m, custom_override.as_deref())
-                {
-                    flipped_needs_me = true;
+                if existing.mirrored {
+                    let (flipped, focus_ack) = existing.update_from_mirrored(
+                        m.clone(),
+                        custom_override.as_deref(),
+                        ack_ms,
+                        is_focused,
+                    );
+                    if flipped {
+                        flipped_needs_me = true;
+                    }
+                    if let Some(next_ack) = focus_ack {
+                        self.acknowledged_at_ms.insert(m.id, next_ack);
+                    }
                 }
             } else {
                 let id = m.id.clone();
-                self.sessions.insert(id.clone(), SessionRecord::from_mirrored(m));
+                let suppressed = is_focused
+                    || (m.attention_requests.is_empty() && ack_ms > 0 && ack_ms >= signal_ms);
+                self.sessions
+                    .insert(id.clone(), SessionRecord::from_mirrored(m, suppressed));
                 self.order.push(id);
             }
         }
@@ -419,7 +527,7 @@ impl DaemonState {
         }
 
         if self.focused_id.is_none() {
-            self.focused_id = self
+            let picked = self
                 .order
                 .iter()
                 .find(|id| {
@@ -429,6 +537,10 @@ impl DaemonState {
                 })
                 .or_else(|| self.order.first())
                 .cloned();
+            if let Some(ref fid) = picked {
+                self.acknowledge_session(fid);
+            }
+            self.focused_id = picked;
         }
 
         if notify_chime && flipped_needs_me && self.config.alert_sound {
@@ -466,6 +578,7 @@ impl DaemonState {
                     }
                 })
                 .collect(),
+            acknowledged_at_ms: self.acknowledged_at_ms.clone(),
         };
         let Ok(bytes) = serde_json::to_vec_pretty(&saved) else {
             return;
@@ -932,8 +1045,13 @@ fn handle_request(
             None,
         ),
         DaemonRequest::Send { id, text } => {
-            let is_mirrored = match state.lock() {
-                Ok(guard) => match guard.sessions.get(&id) {
+            enum MirrorSendAction {
+                Stop { ctrl_c: bool },
+                Submit(String),
+                Buffered,
+            }
+            let action = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if let Some(pty) = &rec.pty {
                             return match pty.write_input(text.as_bytes()) {
@@ -943,7 +1061,33 @@ fn handle_request(
                                 Err(error) => DaemonResponse::Error { error },
                             };
                         }
-                        rec.mirrored
+                        if !rec.mirrored {
+                            return DaemonResponse::Error {
+                                error: "session has no PTY".into(),
+                            };
+                        }
+                        if text == "\x03" {
+                            rec.mirror_tty_buf.clear();
+                            MirrorSendAction::Stop { ctrl_c: true }
+                        } else if text == "\x1b" {
+                            rec.mirror_tty_buf.clear();
+                            MirrorSendAction::Stop { ctrl_c: false }
+                        } else if text == "\x7f" || text == "\x08" {
+                            rec.mirror_tty_buf.pop();
+                            MirrorSendAction::Buffered
+                        } else if text == "\x15" {
+                            rec.mirror_tty_buf.clear();
+                            MirrorSendAction::Buffered
+                        } else if text.ends_with('\r') || text.ends_with('\n') {
+                            let prefix = std::mem::take(&mut rec.mirror_tty_buf);
+                            let full = format!("{prefix}{}", text.trim_end_matches(['\r', '\n']));
+                            MirrorSendAction::Submit(full)
+                        } else {
+                            if !text.starts_with('\x1b') {
+                                rec.mirror_tty_buf.push_str(&text);
+                            }
+                            MirrorSendAction::Buffered
+                        }
                     }
                     None => {
                         return DaemonResponse::Error {
@@ -957,17 +1101,35 @@ fn handle_request(
                     };
                 }
             };
-            if is_mirrored {
-                match forward_mirrored_input(&id, &text) {
+            match action {
+                MirrorSendAction::Stop { ctrl_c } => match forward_mirrored_stop(&id, ctrl_c) {
                     Ok(()) => DaemonResponse::Ok {
-                        message: "sent to mirrored session".into(),
+                        message: "stopped mirrored session".into(),
                     },
                     Err(error) => DaemonResponse::Error { error },
+                },
+                MirrorSendAction::Submit(line) => {
+                    if line.is_empty() {
+                        return DaemonResponse::Ok {
+                            message: "empty line ignored".into(),
+                        };
+                    }
+                    match forward_mirrored_submit(&id, &line) {
+                        Ok(()) => {
+                            if let Ok(mut guard) = state.lock() {
+                                guard.acknowledge_session(&id);
+                                guard.persist();
+                            }
+                            DaemonResponse::Ok {
+                                message: "submitted to mirrored session".into(),
+                            }
+                        }
+                        Err(error) => DaemonResponse::Error { error },
+                    }
                 }
-            } else {
-                DaemonResponse::Error {
-                    error: "session has no PTY".into(),
-                }
+                MirrorSendAction::Buffered => DaemonResponse::Ok {
+                    message: "buffered terminal input".into(),
+                },
             }
         }
         DaemonRequest::DraftPrompt { id, text } => {
@@ -1007,6 +1169,8 @@ fn handle_request(
                         if rec.mirrored {
                             rec.draft_text.clear();
                             rec.offer = None;
+                            guard.acknowledge_session(&id);
+                            guard.persist();
                             true
                         } else if let Some(pty) = &rec.pty {
                             let payload = format!("{text}\r");
@@ -1016,6 +1180,7 @@ fn handle_request(
                                     rec.offer = None;
                                     rec.status = "working".into();
                                     rec.turn_started_at_ms = now_ms();
+                                    guard.acknowledge_session(&id);
                                     false
                                 }
                                 Err(error) => return DaemonResponse::Error { error },
@@ -1058,6 +1223,8 @@ fn handle_request(
                         if rec.mirrored {
                             rec.draft_text.clear();
                             rec.offer = None;
+                            guard.acknowledge_session(&id);
+                            guard.persist();
                             true
                         } else if let Some(pty) = &rec.pty {
                             // Harness-specific immediate steer / interrupt-and-send matching Moonshot:
@@ -1080,6 +1247,7 @@ fn handle_request(
                                     rec.offer = None;
                                     rec.status = "working".into();
                                     rec.turn_started_at_ms = now_ms();
+                                    guard.acknowledge_session(&id);
                                     false
                                 }
                                 Err(error) => return DaemonResponse::Error { error },
@@ -1116,9 +1284,10 @@ fn handle_request(
         }
         DaemonRequest::FocusAgent { id } => match state.lock() {
             Ok(mut guard) => {
-                if let Some(rec) = guard.sessions.get_mut(&id) {
-                    rec.unseen = false;
+                if guard.sessions.contains_key(&id) {
+                    guard.acknowledge_session(&id);
                     guard.focused_id = Some(id);
+                    guard.persist();
                     DaemonResponse::Ok {
                         message: "focused".into(),
                     }
@@ -1126,6 +1295,18 @@ fn handle_request(
                     DaemonResponse::Error {
                         error: format!("unknown session {id}"),
                     }
+                }
+            }
+            Err(_) => DaemonResponse::Error {
+                error: "daemon state poisoned".into(),
+            },
+        },
+        DaemonRequest::MarkAllSeen => match state.lock() {
+            Ok(mut guard) => {
+                guard.acknowledge_all();
+                guard.persist();
+                DaemonResponse::Ok {
+                    message: "all notifications cleared".into(),
                 }
             }
             Err(_) => DaemonResponse::Error {
@@ -1478,6 +1659,8 @@ fn handle_request(
                                     let _ = pty.write_input(format!("{text}\r").as_bytes());
                                 }
                                 rec.offer = None;
+                                guard.acknowledge_session(&id);
+                                guard.persist();
                             } else {
                                 rec.draft_text = text.clone();
                                 if rec.mirrored {
@@ -2754,5 +2937,107 @@ mod tests {
             handle_request(DaemonRequest::ReopenClosed, &state, &shutdown),
             DaemonResponse::Spawned { .. }
         ));
+    }
+
+    #[test]
+    fn mirrored_ping_acknowledgement_persists_across_snapshots_and_restart() {
+        let dir = env::temp_dir().join(format!("lapis-ack-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("daemon.state.json");
+
+        let make_mirror = |id: &str, needed_at_ms: u64, status: &str| MirroredSession {
+            id: id.into(),
+            title: id.into(),
+            category: "apps".into(),
+            category_color: "#6fa6ff".into(),
+            harness: "agy".into(),
+            program: "agy".into(),
+            cwd: "/tmp".into(),
+            model: "Neon".into(),
+            effort: "high".into(),
+            view_mode: "thread".into(),
+            status: status.into(),
+            needs_me: true,
+            unseen: true,
+            judge_reason: "Done".into(),
+            conversation_path: String::new(),
+            remote_host: String::new(),
+            context_tokens: 0,
+            context_window: 0,
+            offer: None,
+            attention_requests: Vec::new(),
+            turn_started_at_ms: 0,
+            needed_at_ms,
+            queue_mode: "queue".into(),
+        };
+
+        let now = now_ms();
+        let recent = now.saturating_sub(5_000);
+        let stale_old = now.saturating_sub(2 * 60 * 60 * 1000);
+
+        let mut ds = DaemonState::new(Some(state_path.clone()));
+        ds.apply_mirror_snapshot(
+            vec![
+                make_mirror("m-recent", recent, "idle"),
+                make_mirror("m-stale", stale_old, "idle"),
+                make_mirror("m-other", recent, "idle"),
+            ],
+            false,
+        );
+        // Focused session m-recent and >15m pre-boot stale m-stale are clean; m-other stays unseen.
+        assert!(!ds.sessions["m-recent"].unseen);
+        assert!(!ds.sessions["m-stale"].unseen);
+        assert!(ds.sessions["m-other"].unseen);
+
+        // Focusing m-other clears it and keeps it cleared across subsequent mirror polls + restarts.
+        let state = Arc::new(Mutex::new(ds));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        assert!(matches!(
+            handle_request(
+                DaemonRequest::FocusAgent {
+                    id: "m-other".into()
+                },
+                &state,
+                &shutdown,
+            ),
+            DaemonResponse::Ok { .. }
+        ));
+        {
+            let mut g = state.lock().unwrap();
+            g.apply_mirror_snapshot(
+                vec![
+                    make_mirror("m-recent", recent, "idle"),
+                    make_mirror("m-other", recent, "idle"),
+                ],
+                false,
+            );
+            assert!(!g.sessions["m-other"].unseen);
+            assert!(!g.sessions["m-other"].needs_me);
+        }
+
+        // Simulate restart loading persisted acknowledged_at_ms
+        let mut reloaded = DaemonState::new(Some(state_path.clone()));
+        reloaded.apply_mirror_snapshot(vec![make_mirror("m-other", recent, "idle")], false);
+        assert!(!reloaded.sessions["m-other"].unseen);
+
+        // Genuine newer turn (newer timestamp) surfaces cleanly until cleared via MarkAllSeen
+        let newer = now_ms() + 10_000;
+        reloaded.focused_id = Some("m-recent".into());
+        reloaded.apply_mirror_snapshot(
+            vec![
+                make_mirror("m-recent", recent, "idle"),
+                make_mirror("m-other", newer, "idle"),
+            ],
+            false,
+        );
+        assert!(reloaded.sessions["m-other"].unseen);
+        let state2 = Arc::new(Mutex::new(reloaded));
+        assert!(matches!(
+            handle_request(DaemonRequest::MarkAllSeen, &state2, &shutdown),
+            DaemonResponse::Ok { .. }
+        ));
+        assert!(!state2.lock().unwrap().sessions["m-other"].unseen);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

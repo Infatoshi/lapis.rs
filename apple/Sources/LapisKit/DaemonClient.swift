@@ -117,6 +117,10 @@ public struct DaemonClient: Sendable {
         _ = try call(["op": "focusAgent", "id": id])
     }
 
+    public func markAllSeen() throws {
+        _ = try call(["op": "markAllSeen"])
+    }
+
     public func setViewMode(id: String, mode: String) throws {
         _ = try call(["op": "setViewMode", "id": id, "mode": mode])
     }

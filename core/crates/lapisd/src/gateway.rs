@@ -146,6 +146,11 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
         return;
     }
 
+    if method == "POST" && path == "/api/upload" {
+        handle_upload(&mut stream, query.get("name").map(String::as_str), &body);
+        return;
+    }
+
     let resp = match (method, path) {
         ("GET", "/api/health") => dispatch(DaemonRequest::Ping),
         ("GET", "/api/sessions") => dispatch(DaemonRequest::List),
@@ -273,6 +278,51 @@ fn handle_media(stream: &mut TcpStream, raw_path: Option<&str>) {
             write_json(stream, 500, &msg.to_string());
         }
     }
+}
+
+fn handle_upload(stream: &mut TcpStream, raw_name: Option<&str>, body: &[u8]) {
+    if body.is_empty() {
+        write_json(stream, 400, r#"{"error":"empty upload body"}"#);
+        return;
+    }
+    let clean_base: String = raw_name
+        .unwrap_or("attachment.bin")
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("attachment.bin")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_name = if clean_base.is_empty() || clean_base.starts_with('.') {
+        format!("upload-{}.bin", uuid::Uuid::new_v4())
+    } else {
+        format!("{}-{}", uuid::Uuid::new_v4(), clean_base)
+    };
+    let dir = lapis_core::runtime_dir().join("uploads");
+    if let Err(err) = fs::create_dir_all(&dir) {
+        let msg = serde_json::json!({ "error": format!("create upload dir failed: {err}") });
+        write_json(stream, 500, &msg.to_string());
+        return;
+    }
+    let out_path = dir.join(final_name);
+    if let Err(err) = fs::write(&out_path, body) {
+        let msg = serde_json::json!({ "error": format!("write upload failed: {err}") });
+        write_json(stream, 500, &msg.to_string());
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(0o600));
+    }
+    let resp = serde_json::json!({ "path": out_path.to_string_lossy() });
+    write_json(stream, 200, &resp.to_string());
 }
 
 fn expand_tilde(raw: &str) -> PathBuf {
@@ -519,6 +569,21 @@ mod tests {
             ),
         );
         assert!(bad.starts_with("HTTP/1.1 403 Forbidden"));
+
+        let payload = b"png-bytes";
+        let up_req = format!(
+            "POST /api/upload?name=../../evil%20shot.png HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            String::from_utf8_lossy(payload)
+        );
+        let up_resp = http_raw(addr, &up_req);
+        assert!(up_resp.starts_with("HTTP/1.1 200 OK"), "got: {up_resp}");
+        let json_body = up_resp.split("\r\n\r\n").nth(1).unwrap_or("");
+        let parsed: serde_json::Value = serde_json::from_str(json_body).expect("upload json");
+        let saved_path = parsed["path"].as_str().expect("uploaded path");
+        assert!(saved_path.ends_with("-evil_shot.png"), "got: {saved_path}");
+        assert_eq!(fs::read(saved_path).unwrap(), payload);
+        let _ = fs::remove_file(saved_path);
 
         let _ = fs::remove_dir_all(&dir);
     }

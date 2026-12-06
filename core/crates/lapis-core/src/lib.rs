@@ -329,6 +329,7 @@ pub enum DaemonRequest {
     FocusAgent {
         id: String,
     },
+    MarkAllSeen,
     Capture {
         id: String,
     },

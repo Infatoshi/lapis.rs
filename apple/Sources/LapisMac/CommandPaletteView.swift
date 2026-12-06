@@ -23,6 +23,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
     case openAttention
     case toggleBrowser
     case nextAttention
+    case clearPings
     case syncMirror
     case textBigger
     case textSmaller
@@ -53,6 +54,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openAttention: return "Attention Requests"
         case .toggleBrowser: return "Toggle Browser Pane"
         case .nextAttention: return "Jump to Next Attention"
+        case .clearPings: return "Clear All Notifications"
         case .syncMirror: return "Sync Live Lapis Workspace"
         case .textBigger: return "Text Size Bigger"
         case .textSmaller: return "Text Size Smaller"
@@ -83,6 +85,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openAttention: return nil
         case .toggleBrowser: return "⌘⇧B"
         case .nextAttention: return "⌘J"
+        case .clearPings: return nil
         case .syncMirror: return "⌘⇧R"
         case .textBigger: return "⌘="
         case .textSmaller: return "⌘-"
@@ -113,6 +116,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openAttention: return "bell.badge"
         case .toggleBrowser: return "globe"
         case .nextAttention: return "arrow.forward.circle"
+        case .clearPings: return "checkmark.circle"
         case .syncMirror: return "arrow.triangle.2.circlepath"
         case .textBigger: return "textformat.size.larger"
         case .textSmaller: return "textformat.size.smaller"
@@ -143,6 +147,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openAttention: return "attention requests approvals waiting"
         case .toggleBrowser: return "web preview browser pane"
         case .nextAttention: return "attention needs me jump next"
+        case .clearPings: return "clear notifications pings unseen seen mark all read"
         case .syncMirror: return "sync mirror live lapis workspace refresh"
         case .textBigger: return "font zoom larger bigger increase text size"
         case .textSmaller: return "font zoom smaller decrease text size"

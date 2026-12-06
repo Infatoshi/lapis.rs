@@ -832,6 +832,8 @@ struct ContentView: View {
             if isBrowserOpen { store.openBrowser("") } else { store.openBrowser("https://localhost:3000") }
         case .nextAttention:
             store.jumpToNextAttention()
+        case .clearPings:
+            store.markAllSeen()
         case .syncMirror:
             store.syncWorkspaceMirror()
         case .textBigger:

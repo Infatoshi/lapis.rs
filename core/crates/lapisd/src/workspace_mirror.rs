@@ -54,6 +54,8 @@ pub struct MirroredSession {
     #[serde(default)]
     pub turn_started_at_ms: u64,
     #[serde(default)]
+    pub needed_at_ms: u64,
+    #[serde(default)]
     pub queue_mode: String,
 }
 
@@ -126,6 +128,7 @@ struct LiveAgentState {
     offer: Option<OfferInfo>,
     attention_requests: Vec<AttentionRequestDto>,
     turn_started_at_ms: u64,
+    needed_at_ms: u64,
 }
 
 /// Testable core loader operating on explicit `workspace.json`, `agent_state.json`,
@@ -250,6 +253,7 @@ pub fn load_mirror_from_paths(
             .map(|st| st.attention_requests.clone())
             .unwrap_or_default();
         let turn_started_at_ms = live.map(|st| st.turn_started_at_ms).unwrap_or(0);
+        let needed_at_ms = live.map(|st| st.needed_at_ms).unwrap_or(0);
         let queue_mode = match harness.as_str() {
             "codex" => "steer".to_string(),
             "agy" => "queue".to_string(),
@@ -280,6 +284,7 @@ pub fn load_mirror_from_paths(
                 offer,
                 attention_requests,
                 turn_started_at_ms,
+                needed_at_ms,
                 queue_mode,
             },
         ));
@@ -373,11 +378,21 @@ fn parse_single_agent_state(entry: &Value) -> LiveAgentState {
         .or_else(|| entry.get("needs_attention"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let unseen = entry
+        .get("unseen")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let needed_at_ms = u64_field(entry, &["neededAtMs", "needed_at_ms"]).unwrap_or(0);
     let parked_at_ms = u64_field(entry, &["parkedAtMs", "parked_at_ms"]).unwrap_or(0);
+    let has_requests = u64_field(entry, &["requests"]).unwrap_or(0) > 0
+        || entry
+            .get("attentionRequests")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
     let needs_me = explicit_needs_me
-        || (needed_at_ms > 0
-            && needed_at_ms > parked_at_ms
+        || has_requests
+        || (unseen
+            && (needed_at_ms == 0 || needed_at_ms > parked_at_ms)
             && !status.eq_ignore_ascii_case("working"));
 
     let explicit_reason = str_field(
@@ -450,14 +465,12 @@ fn parse_single_agent_state(entry: &Value) -> LiveAgentState {
         effort: str_field(entry, &["effort"]).unwrap_or_default(),
         status,
         needs_me,
-        unseen: entry
-            .get("unseen")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        unseen,
         judge_reason,
         offer,
         attention_requests,
         turn_started_at_ms: u64_field(entry, &["turnAtMs", "turn_at_ms"]).unwrap_or(0),
+        needed_at_ms,
     }
 }
 
@@ -1336,6 +1349,7 @@ fn forward_mirrored_submit_at(
 
 /// Forwards raw terminal input (submit on `\r`/`\n`, stop on `\x03`/`\x1b`, or draft text)
 /// to a mirrored session.
+#[allow(dead_code)]
 pub fn forward_mirrored_input(id: &str, text: &str) -> Result<(), String> {
     let addr = find_remote_addr();
     let sock_path = workspace_control_sock_path();

@@ -270,18 +270,32 @@ select {
 }
 
 .status-unseen-dot {
-  width: 6px;
-  height: 6px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+.status-working-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--info);
+}
+
+#sidebar-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 10px 8px 0;
 }
 
 #sidebar-new-btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(100% - 16px);
-  margin: 10px 8px 0;
+  flex: 1;
   padding: 6px 10px;
   border: none;
   border-radius: 6px;
@@ -289,6 +303,28 @@ select {
   color: var(--text-tertiary);
   cursor: pointer;
   text-align: left;
+}
+
+#sidebar-clear-pings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#sidebar-clear-pings-btn[hidden] {
+  display: none;
+}
+
+#sidebar-clear-pings-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-secondary);
 }
 
 #sidebar-new-btn:hover {

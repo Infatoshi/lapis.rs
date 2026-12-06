@@ -568,6 +568,11 @@ public final class WorkspaceStore {
         captureSelected()
     }
 
+    public func markAllSeen() {
+        try? client.markAllSeen()
+        _ = try? refresh()
+    }
+
     public func syncWorkspaceMirror() {
         try? client.syncMirror()
         _ = try? refresh()
@@ -583,7 +588,10 @@ public final class WorkspaceStore {
 
     public func jumpToNextAttention() {
         let visible = sessions.filter { $0.id != sideTerminalSessionId }
-        let candidates = visible.filter { $0.id != selectedSessionId && ($0.needsMe || !$0.attentionRequests.isEmpty || $0.offer != nil || $0.unseen) }
+        let candidates = visible.filter {
+            $0.id != selectedSessionId
+                && (!$0.attentionRequests.isEmpty || ($0.status != "working" && ($0.needsMe || $0.unseen)))
+        }
         if let priority = candidates.first(where: { !$0.attentionRequests.isEmpty })
             ?? candidates.first(where: { $0.needsMe })
             ?? candidates.first
