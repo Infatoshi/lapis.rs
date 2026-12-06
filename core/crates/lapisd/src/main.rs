@@ -111,6 +111,7 @@ struct SessionRecord {
     queue_mode: String,
     draft_text: String,
     mirror_tty_buf: String,
+    model_override: Option<(String, String, u64)>,
 }
 
 impl SessionRecord {
@@ -162,6 +163,7 @@ impl SessionRecord {
             queue_mode,
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
+            model_override: None,
         }
     }
 
@@ -220,7 +222,27 @@ impl SessionRecord {
             queue_mode,
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
+            model_override: None,
         }
+    }
+
+    fn override_active(&mut self, incoming_model: &str, incoming_effort: &str) -> bool {
+        let Some((om, oe, ts)) = self.model_override.clone() else {
+            return false;
+        };
+        let model_matches = om.is_empty()
+            || (!incoming_model.is_empty() && incoming_model.eq_ignore_ascii_case(&om));
+        let effort_matches = oe.is_empty()
+            || (!incoming_effort.is_empty() && incoming_effort.eq_ignore_ascii_case(&oe));
+        if !incoming_model.is_empty() && model_matches && effort_matches {
+            self.model_override = None;
+            return false;
+        }
+        if now_ms().saturating_sub(ts) < 120_000 {
+            return true;
+        }
+        self.model_override = None;
+        false
     }
 
     fn update_from_mirrored(
@@ -241,11 +263,13 @@ impl SessionRecord {
         self.harness = m.harness;
         self.program = m.program;
         self.cwd = m.cwd;
-        if !m.model.is_empty() {
-            self.model = m.model;
-        }
-        if !m.effort.is_empty() {
-            self.effort = m.effort;
+        if !self.override_active(&m.model, &m.effort) {
+            if !m.model.is_empty() {
+                self.model = m.model;
+            }
+            if !m.effort.is_empty() {
+                self.effort = m.effort;
+            }
         }
         let mut signal_ms = m.needed_at_ms.max(m.turn_started_at_ms);
         if was_working && !now_working {
@@ -597,6 +621,66 @@ fn resolve_color_hex(raw: &str) -> Option<String> {
         return Some(trimmed.to_string());
     }
     named_category_color(trimmed).map(str::to_string)
+}
+
+fn resolve_agy_model_id(raw_model: &str, display_model: &str, effort: &str) -> Option<String> {
+    let raw = raw_model.trim();
+    if raw.is_empty() && display_model.is_empty() {
+        return None;
+    }
+    let eff = match effort.trim().to_ascii_lowercase().as_str() {
+        "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        "xhigh" => "xhigh",
+        _ => "",
+    };
+    let disp_lower = display_model.trim().to_ascii_lowercase();
+    let family = if disp_lower.contains("neon") || raw.to_ascii_lowercase().contains("neon") {
+        Some(("gemini-4-neon", if eff.is_empty() { "high" } else { eff }))
+    } else if disp_lower.contains("hydrogen") || raw.to_ascii_lowercase().contains("hydrogen") {
+        Some((
+            "gemini-4-hydrogen",
+            if eff.is_empty() { "medium" } else { eff },
+        ))
+    } else if disp_lower.contains("carbon") || raw.to_ascii_lowercase().contains("carbon") {
+        let clamped_eff = if eff == "xhigh" || eff.is_empty() {
+            "high"
+        } else {
+            eff
+        };
+        Some(("gemini-4-carbon", clamped_eff))
+    } else if disp_lower.contains("helium") || raw.to_ascii_lowercase().contains("helium") {
+        Some(("gemini-4-helium", if eff.is_empty() { "medium" } else { eff }))
+    } else if disp_lower.contains("opus 5.5") || raw.to_ascii_lowercase().contains("claude-opus-5-5")
+    {
+        let clamped_eff = if eff == "xhigh" || eff.is_empty() {
+            "high"
+        } else {
+            eff
+        };
+        Some(("claude-opus-5-5", clamped_eff))
+    } else if disp_lower.contains("sonnet 5.5")
+        || raw.to_ascii_lowercase().contains("claude-sonnet-5-5")
+    {
+        let clamped_eff = if eff == "xhigh" || eff.is_empty() {
+            "high"
+        } else {
+            eff
+        };
+        Some(("claude-sonnet-5-5", clamped_eff))
+    } else {
+        None
+    };
+
+    if let Some((prefix, suffix)) = family {
+        return Some(format!("{prefix}-{suffix}"));
+    }
+    if !raw.is_empty() {
+        Some(raw.to_string())
+    } else {
+        None
+    }
 }
 
 fn frame_to_dto(frame: lapis_vt::RenderFrame) -> RenderFrameDto {
@@ -1501,32 +1585,43 @@ fn handle_request(
             let limit = max_items.unwrap_or(240);
             match parse_transcript_file(Path::new(&conv_path), Some(&harness), limit) {
                 Ok(parsed) => {
-                    let eff_model = if !parsed.model.is_empty() {
-                        parsed.model.clone()
-                    } else {
-                        model
-                    };
-                    let eff_effort = if !parsed.effort.is_empty() {
-                        parsed.effort.clone()
-                    } else {
-                        effort
-                    };
+                    let (mut eff_model, mut eff_effort) = (
+                        if !parsed.model.is_empty() {
+                            parsed.model.clone()
+                        } else {
+                            model
+                        },
+                        if !parsed.effort.is_empty() {
+                            parsed.effort.clone()
+                        } else {
+                            effort
+                        },
+                    );
                     let eff_queue_mode = if !parsed.queue_mode.is_empty() {
                         parsed.queue_mode.clone()
                     } else {
                         queue_mode
                     };
+                    if let Ok(mut guard) = state.lock()
+                        && let Some(rec) = guard.sessions.get_mut(&id)
+                    {
+                        if rec.override_active(&parsed.model, &parsed.effort) {
+                            eff_model = rec.model.clone();
+                            eff_effort = rec.effort.clone();
+                        } else {
+                            if !parsed.model.is_empty() {
+                                rec.model = parsed.model.clone();
+                            }
+                            if !parsed.effort.is_empty() {
+                                rec.effort = parsed.effort.clone();
+                            }
+                        }
+                    }
                     let usage =
                         measure_transcript_context(Path::new(&conv_path), &harness, &eff_model);
                     if let Ok(mut guard) = state.lock()
                         && let Some(rec) = guard.sessions.get_mut(&id)
                     {
-                        if !parsed.model.is_empty() {
-                            rec.model = parsed.model.clone();
-                        }
-                        if !parsed.effort.is_empty() {
-                            rec.effort = parsed.effort.clone();
-                        }
                         if usage.tokens > 0 {
                             rec.context_tokens = usage.tokens;
                         }
@@ -1577,19 +1672,41 @@ fn handle_request(
             let resp = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
+                        let prev_model = rec.model.clone();
+                        let prev_effort = rec.effort.clone();
                         let (m, e) = normalize_model_display(&model, &effort);
-                        if !m.is_empty() {
+                        let mut model_changed = false;
+                        let mut effort_changed = false;
+                        if !m.is_empty() && m != prev_model {
                             rec.model = m;
                             rec.context_window = window_for_model(&model, &rec.model);
+                            model_changed = true;
+                        } else if !m.is_empty() {
+                            rec.context_window = window_for_model(&model, &rec.model);
                         }
-                        if !e.is_empty() {
+                        if !e.is_empty() && e != prev_effort {
                             rec.effort = e;
+                            effort_changed = true;
                         }
-                        let slash_cmd = if rec.harness == "agy" || rec.harness == "claude" {
-                            if !model.is_empty() {
+                        if model_changed || effort_changed {
+                            rec.model_override =
+                                Some((rec.model.clone(), rec.effort.clone(), now_ms()));
+                        }
+                        let slash_cmd = if rec.harness == "agy" {
+                            if model_changed {
+                                resolve_agy_model_id(&model, &rec.model, &rec.effort)
+                                    .map(|id| format!("/model {id}"))
+                                    .or_else(|| Some(format!("/model {model}")))
+                            } else if effort_changed {
+                                Some(format!("/effort {}", rec.effort.to_ascii_lowercase()))
+                            } else {
+                                None
+                            }
+                        } else if rec.harness == "claude" {
+                            if model_changed && !model.is_empty() {
                                 Some(format!("/model {model}"))
-                            } else if !effort.is_empty() {
-                                Some(format!("/effort {effort}"))
+                            } else if effort_changed && !rec.effort.is_empty() {
+                                Some(format!("/effort {}", rec.effort.to_ascii_lowercase()))
                             } else {
                                 None
                             }
@@ -1617,7 +1734,9 @@ fn handle_request(
                 },
             };
             if let Some(cmd) = forward_cmd {
-                let _ = forward_to_lapis_control_sock("sendPrompt", &id, Some(&cmd));
+                if let Err(error) = forward_mirrored_submit(&id, &cmd) {
+                    return DaemonResponse::Error { error };
+                }
             }
             resp
         }
@@ -1681,7 +1800,13 @@ fn handle_request(
                 },
             };
             if let Some((op, text)) = mirrored_forward {
-                let _ = forward_to_lapis_control_sock(op, &id, Some(&text));
+                if op == "sendPrompt" {
+                    if let Err(error) = forward_mirrored_submit(&id, &text) {
+                        return DaemonResponse::Error { error };
+                    }
+                } else {
+                    let _ = forward_to_lapis_control_sock(op, &id, Some(&text));
+                }
             }
             resp
         }
@@ -3058,5 +3183,70 @@ mod tests {
         assert!(!state2.lock().unwrap().sessions["m-other"].unseen);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_agy_model_and_override_prevent_mirror_snapback() {
+        assert_eq!(
+            resolve_agy_model_id("Hydrogen", "Hydrogen", "Medium").as_deref(),
+            Some("gemini-4-hydrogen-medium")
+        );
+        assert_eq!(
+            resolve_agy_model_id("gemini-4-neon-high", "Neon", "High").as_deref(),
+            Some("gemini-4-neon-high")
+        );
+        assert_eq!(
+            resolve_agy_model_id("Carbon", "Carbon", "xhigh").as_deref(),
+            Some("gemini-4-carbon-high")
+        );
+        assert_eq!(
+            resolve_agy_model_id("Opus 5.5", "Opus 5.5", "medium").as_deref(),
+            Some("claude-opus-5-5-medium")
+        );
+
+        let stale = MirroredSession {
+            id: "s-agy".into(),
+            title: "Test".into(),
+            category: "General".into(),
+            category_color: "".into(),
+            harness: "agy".into(),
+            program: "agy".into(),
+            cwd: "/tmp".into(),
+            model: "Neon".into(),
+            effort: "High".into(),
+            view_mode: "visual".into(),
+            status: "idle".into(),
+            needs_me: false,
+            unseen: false,
+            judge_reason: "".into(),
+            conversation_path: "".into(),
+            remote_host: "".into(),
+            context_tokens: 0,
+            context_window: 1_000_000,
+            offer: None,
+            attention_requests: vec![],
+            turn_started_at_ms: 0,
+            needed_at_ms: 0,
+            queue_mode: "queue".into(),
+        };
+        let mut rec = SessionRecord::from_mirrored(stale.clone(), false);
+        rec.model = "Hydrogen".into();
+        rec.effort = "Medium".into();
+        rec.model_override = Some(("Hydrogen".into(), "Medium".into(), now_ms()));
+
+        // Mirror still reports stale Neon/High -> override must hold.
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        assert_eq!(rec.model, "Hydrogen");
+        assert_eq!(rec.effort, "Medium");
+        assert!(rec.model_override.is_some());
+
+        // Mirror catches up to Hydrogen/Medium -> override clears cleanly.
+        let mut caught_up = stale;
+        caught_up.model = "Hydrogen".into();
+        caught_up.effort = "Medium".into();
+        let _ = rec.update_from_mirrored(caught_up, None, 0, false);
+        assert_eq!(rec.model, "Hydrogen");
+        assert_eq!(rec.effort, "Medium");
+        assert!(rec.model_override.is_none());
     }
 }

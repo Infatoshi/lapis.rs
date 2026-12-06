@@ -1807,7 +1807,7 @@
       const primaryHtml = `<div class="flyout-col">
         <div class="flyout-section-hdr">${harnessMarkSvg(primary.id, 12)} <span>${escHtml(primary.label)}</span></div>
         ${primary.models.map(m => {
-          const isCur = m.id.toLowerCase() === String(session.model || '').toLowerCase();
+          const isCur = displayModelName(m.id).toLowerCase() === displayModelName(session.model).toLowerCase();
           return `<button class="flyout-item${isCur ? ' is-active' : ''}" type="button" data-pick-model="${escHtml(m.id)}" data-pick-effort="${escHtml(m.defaultEffort || session.effort || 'high')}">
             <span>${escHtml(displayModelName(m.id) || m.label)}</span>
             ${isCur ? '<span style="color:var(--accent)">✓</span>' : ''}
@@ -1862,13 +1862,20 @@
       const pm = e.target.closest('[data-pick-model]');
       if (pm) {
         layer.hidden = true;
+        const pickedModel = pm.getAttribute('data-pick-model');
+        const pickedEffort = pm.getAttribute('data-pick-effort') || session.effort || 'high';
+        session.model = displayModelName(pickedModel) || pickedModel;
+        session.effort = normalizeEffort(pickedEffort) || pickedEffort;
+        renderComposer();
+        renderSidebar();
         await rpc({
           op: 'setModel',
           id: session.id,
-          model: pm.getAttribute('data-pick-model'),
-          effort: session.effort || pm.getAttribute('data-pick-effort') || 'high',
+          model: pickedModel,
+          effort: pickedEffort,
         }).catch(err => toast(err.message, true));
-        refreshSessions();
+        await refreshSessions();
+        if (session.viewMode === 'thread') refreshTranscript(session.id);
       }
     };
   }
@@ -1898,9 +1905,14 @@
       const btn = e.target.closest('[data-pick-eff]');
       if (btn) {
         layer.hidden = true;
-        await rpc({ op: 'setModel', id: session.id, model: session.model || '', effort: btn.getAttribute('data-pick-eff') })
+        const pickedEff = btn.getAttribute('data-pick-eff');
+        session.effort = pickedEff;
+        renderComposer();
+        renderSidebar();
+        await rpc({ op: 'setModel', id: session.id, model: '', effort: pickedEff })
           .catch(err => toast(err.message, true));
-        refreshSessions();
+        await refreshSessions();
+        if (session.viewMode === 'thread') refreshTranscript(session.id);
       }
     };
   }
