@@ -22,6 +22,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
     case openUsage
     case openAttention
     case toggleBrowser
+    case switchModel
     case nextAttention
     case clearPings
     case syncMirror
@@ -53,6 +54,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openUsage: return "Usage Summary"
         case .openAttention: return "Attention Requests"
         case .toggleBrowser: return "Toggle Browser Pane"
+        case .switchModel: return "Switch Model & Thinking"
         case .nextAttention: return "Jump to Next Attention"
         case .clearPings: return "Clear All Notifications"
         case .syncMirror: return "Sync Live Lapis Workspace"
@@ -84,7 +86,8 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openUsage: return nil
         case .openAttention: return nil
         case .toggleBrowser: return "⌘⇧B"
-        case .nextAttention: return "⌘J"
+        case .switchModel: return "⌘J"
+        case .nextAttention: return "⌘⌥J"
         case .clearPings: return nil
         case .syncMirror: return "⌘⇧R"
         case .textBigger: return "⌘="
@@ -115,6 +118,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openUsage: return "chart.bar"
         case .openAttention: return "bell.badge"
         case .toggleBrowser: return "globe"
+        case .switchModel: return "cpu"
         case .nextAttention: return "arrow.forward.circle"
         case .clearPings: return "checkmark.circle"
         case .syncMirror: return "arrow.triangle.2.circlepath"
@@ -146,6 +150,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
         case .openUsage: return "usage tokens billing daily sparkline"
         case .openAttention: return "attention requests approvals waiting"
         case .toggleBrowser: return "web preview browser pane"
+        case .switchModel: return "model harness thinking effort reasoning slider switch"
         case .nextAttention: return "attention needs me jump next"
         case .clearPings: return "clear notifications pings unseen seen mark all read"
         case .syncMirror: return "sync mirror live lapis workspace refresh"

@@ -24,7 +24,6 @@ struct ComposerView: View {
     @State private var isDropTargeted: Bool = false
     @State private var editorHeight: CGFloat = 40
     @State private var isAttachHovered: Bool = false
-    @State private var isEffortHovered: Bool = false
     @State private var isOfferTagHovered: Bool = false
     @State private var isActionHovered: Bool = false
     @State private var completionSelectedIndex: Int = 0
@@ -161,20 +160,6 @@ struct ComposerView: View {
 
     private var invertedInk: Color {
         LapisTheme.isLight ? LapisTheme.cardBg : LapisTheme.stageBg
-    }
-
-    private var availableEfforts: [String] {
-        let currentModelLower = session.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !currentModelLower.isEmpty {
-            for entry in harnessCatalog {
-                if let match = entry.models.first(where: { $0.id.lowercased() == currentModelLower }),
-                   !match.efforts.isEmpty
-                {
-                    return match.efforts
-                }
-            }
-        }
-        return EffortTone.allCases.map(\.rawValue)
     }
 
     private var footerCaption: String {
@@ -372,15 +357,17 @@ struct ComposerView: View {
             attachButton
 
             ModelFlyoutPicker(
+                sessionId: session.id,
                 currentHarness: session.harness,
                 currentModel: session.model,
                 currentEffort: session.effort,
                 harnessCatalog: harnessCatalog,
                 onSelectModel: onSelectModel,
-                onSwitchHarness: onSwitchHarness
+                onSwitchHarness: onSwitchHarness,
+                onDismissRestoreFocus: {
+                    focusRequestToken &+= 1
+                }
             )
-
-            effortMenu
 
             ViewKnob(
                 isThread: session.viewMode == "thread",
@@ -440,43 +427,6 @@ struct ComposerView: View {
             isAttachHovered = hovering
         }
         .help("Attach files or images")
-    }
-
-    private var effortMenu: some View {
-        let currentNorm = Self.normalizeEffort(session.effort)
-        return Menu {
-            ForEach(availableEfforts, id: \.self) { effortKey in
-                Button {
-                    onSelectModel(session.model, effortKey)
-                } label: {
-                    HStack {
-                        Text(Self.effortLabel(effortKey))
-                        if Self.normalizeEffort(effortKey) == currentNorm {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text("\(session.effort.isEmpty ? "Effort" : Self.effortLabel(session.effort))  ⌄")
-                .font(.system(size: 12.5))
-                .foregroundStyle(isEffortHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(isEffortHovered ? LapisTheme.textPrimary.opacity(0.08) : .clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { hovering in
-            isEffortHovered = hovering
-        }
-        .help("Set thinking effort")
     }
 
     private var actionCircleButton: some View {
@@ -929,26 +879,6 @@ struct ComposerView: View {
             return lhs.count < rhs.count
         }
         return Array(sorted.prefix(6))
-    }
-
-    private static func normalizeEffort(_ raw: String) -> String {
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "med": return "medium"
-        case "extra_high", "extra high", "extrahigh": return "xhigh"
-        default: return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
-    }
-
-    private static func effortLabel(_ raw: String) -> String {
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "minimal": return "Minimal"
-        case "low": return "Low"
-        case "medium", "med": return "Medium"
-        case "high": return "High"
-        case "xhigh", "extra_high", "extra high", "extrahigh": return "Extra High"
-        case "max": return "Max"
-        default: return raw.isEmpty ? "Effort" : raw.capitalized
-        }
     }
 }
 

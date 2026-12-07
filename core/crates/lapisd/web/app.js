@@ -1601,14 +1601,22 @@
       attStrip.innerHTML = '';
     }
 
-    // Model + Effort labels
+    // Model + Effort bars + quick-key hint
     const mLabel = document.getElementById('model-picker-label');
     mLabel.textContent = displayModelName(session.model) || 'Model';
     mLabel.className = 'effort-aura ' + effortClass(session.effort);
 
-    const eLabel = document.getElementById('effort-picker-label');
-    const eff = normalizeEffort(session.effort);
-    eLabel.textContent = eff ? (eff === 'xhigh' ? 'XHigh' : eff[0].toUpperCase() + eff.slice(1)) : 'Effort';
+    const mBars = document.getElementById('model-effort-bars');
+    if (mBars) {
+      const effNorm = normalizeEffort(session.effort);
+      const litCount = effNorm === 'low' ? 1 : effNorm === 'medium' ? 2 : effNorm === 'high' ? 3 : (effNorm === 'xhigh' || effNorm === 'max') ? 4 : 0;
+      mBars.className = 'effort-bars effort-aura ' + effortClass(session.effort);
+      mBars.innerHTML = [4, 6, 8, 10].map((h, i) => `<span class="effort-bar${i < litCount ? ' is-lit' : ''}" style="height:${h}px"></span>`).join('');
+    }
+    const mKbd = document.getElementById('model-picker-kbd');
+    if (mKbd) {
+      mKbd.textContent = /mac/i.test(navigator.platform || '') ? '⌘J' : 'Ctrl+J';
+    }
 
     knob.classList.toggle('is-thread', session.viewMode === 'thread');
     knob.setAttribute('aria-pressed', session.viewMode === 'thread' ? 'true' : 'false');
@@ -1790,129 +1798,400 @@
     }
   }
 
+  let activePickerCleanup = null;
+
+  function closeModelFlyout(restoreFocus) {
+    const layer = document.getElementById('popover-layer');
+    if (layer) layer.hidden = true;
+    const btn = document.getElementById('model-picker-btn');
+    if (btn) btn.classList.remove('is-open');
+    if (activePickerCleanup) {
+      activePickerCleanup();
+      activePickerCleanup = null;
+    }
+    if (restoreFocus) {
+      const ta = document.getElementById('composer-textarea');
+      if (ta && !ta.hidden) ta.focus();
+    }
+  }
+
   function openModelFlyout(anchorEl) {
     const session = currentSession();
     if (!session) return;
     const layer = document.getElementById('popover-layer');
+    if (!layer.hidden && activePickerCleanup) {
+      closeModelFlyout(true);
+      return;
+    }
+
     const catalog = resolvedHarnessCatalog().filter(h => h.models.length > 0);
+    if (!catalog.length) return;
     const curHarness = String(session.harness || '').toLowerCase();
-    const primary = catalog.find(h => h.id === curHarness) || catalog[0];
-    const others = catalog.filter(h => h.id !== primary.id);
+    const curNormHarness = catalog.find(h => h.id === curHarness) ? curHarness : (catalog.find(h => h.models.some(m => displayModelName(m.id).toLowerCase() === displayModelName(session.model).toLowerCase()))?.id || catalog[0].id);
 
-    const rect = anchorEl.getBoundingClientRect();
-    let activeFlyout = null;
-
-    const renderPop = () => {
-      const flyoutGroup = others.find(o => o.id === activeFlyout);
-      const primaryHtml = `<div class="flyout-col">
-        <div class="flyout-section-hdr">${harnessMarkSvg(primary.id, 12)} <span>${escHtml(primary.label)}</span></div>
-        ${primary.models.map(m => {
-          const isCur = displayModelName(m.id).toLowerCase() === displayModelName(session.model).toLowerCase();
-          return `<button class="flyout-item${isCur ? ' is-active' : ''}" type="button" data-pick-model="${escHtml(m.id)}" data-pick-effort="${escHtml(m.defaultEffort || session.effort || 'high')}">
-            <span>${escHtml(displayModelName(m.id) || m.label)}</span>
-            ${isCur ? '<span style="color:var(--accent)">✓</span>' : ''}
-          </button>`;
-        }).join('')}
-        ${others.length ? '<div class="flyout-divider"></div><div class="flyout-section-hdr">Switch Harness</div>' : ''}
-        ${others.map(o => `<button class="flyout-item${activeFlyout === o.id ? ' is-active' : ''}" type="button" data-hover-harness="${escHtml(o.id)}">
-          <span style="display:flex;align-items:center;gap:7px">${harnessMarkSvg(o.id, 13)} ${escHtml(o.label)}</span>
-          <span style="color:var(--text-tertiary)">›</span>
-        </button>`).join('')}
-      </div>`;
-
-      const secondaryHtml = flyoutGroup ? `<div class="flyout-col">
-        <div class="flyout-section-hdr">${harnessMarkSvg(flyoutGroup.id, 12)} <span>${escHtml(flyoutGroup.label)}</span></div>
-        ${flyoutGroup.models.map(m => `<button class="flyout-item" type="button" data-switch-harness="${escHtml(flyoutGroup.id)}" data-pick-model="${escHtml(m.id)}" data-pick-effort="${escHtml(m.defaultEffort || 'high')}">
-          <span>${escHtml(displayModelName(m.id) || m.label)}</span>
-        </button>`).join('')}
-      </div>` : '';
-
-      layer.innerHTML = `<div class="floating-popover" style="left:${Math.max(8, rect.left)}px;bottom:${window.innerHeight - rect.top + 8}px">${primaryHtml}${secondaryHtml}</div>`;
+    const defaultEffortsFor = (hid) => (hid === 'claude' ? ['low', 'medium', 'high', 'max'] : (hid === 'agy' || hid === 'codex' || hid === 'kimi') ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']);
+    const clampEffort = (raw, allowed) => {
+      const n = normalizeEffort(raw || '');
+      if (allowed.includes(n)) return n;
+      if (n === 'max' && allowed.includes('xhigh')) return 'xhigh';
+      if (n === 'xhigh' && allowed.includes('max')) return 'max';
+      if (allowed.includes('high')) return 'high';
+      return allowed[allowed.length - 1] || 'high';
+    };
+    const shortEffLabel = (raw) => {
+      const n = normalizeEffort(raw || 'high');
+      return n === 'low' ? 'Low' : n === 'medium' ? 'Med' : n === 'xhigh' ? 'XHigh' : n === 'max' ? 'Max' : 'High';
     };
 
-    layer.hidden = false;
-    renderPop();
+    let level = 'models';
+    let viewHarnessId = curNormHarness;
+    let modelIdx = 0;
+    let onSwitchRow = false;
+    let harnessIdx = Math.max(0, catalog.findIndex(h => h.id === curNormHarness));
+    let effortTouched = false;
 
-    layer.onmouseover = (e) => {
-      const hBtn = e.target.closest('[data-hover-harness]');
-      if (hBtn) {
-        const hid = hBtn.getAttribute('data-hover-harness');
-        if (hid !== activeFlyout) {
-          activeFlyout = hid;
-          renderPop();
-        }
+    const getGroup = (hid) => catalog.find(h => h.id === hid) || catalog[0];
+    const findInitialModelIdx = (g) => {
+      const idx = g.models.findIndex(m => displayModelName(m.id).toLowerCase() === displayModelName(session.model).toLowerCase() || m.id.toLowerCase() === String(session.model || '').toLowerCase());
+      return idx >= 0 ? idx : 0;
+    };
+    modelIdx = findInitialModelIdx(getGroup(viewHarnessId));
+
+    const getEfforts = () => {
+      const g = getGroup(viewHarnessId);
+      const m = g.models[modelIdx];
+      return (m && m.efforts && m.efforts.length) ? m.efforts : defaultEffortsFor(g.id);
+    };
+    let selectedEffort = clampEffort(session.effort || getGroup(viewHarnessId).models[modelIdx]?.defaultEffort || 'high', getEfforts());
+
+    const selectModelIdx = (idx) => {
+      const g = getGroup(viewHarnessId);
+      if (!g.models.length) return;
+      modelIdx = Math.max(0, Math.min(idx, g.models.length - 1));
+      onSwitchRow = false;
+      const m = g.models[modelIdx];
+      const allowed = (m.efforts && m.efforts.length) ? m.efforts : defaultEffortsFor(g.id);
+      if (effortTouched) {
+        selectedEffort = clampEffort(selectedEffort, allowed);
+      } else {
+        const isSame = g.id === curNormHarness && (displayModelName(m.id).toLowerCase() === displayModelName(session.model).toLowerCase());
+        selectedEffort = clampEffort((isSame && session.effort) ? session.effort : (m.defaultEffort || 'high'), allowed);
       }
     };
-    layer.onclick = async (e) => {
-      if (e.target === layer) { layer.hidden = true; return; }
-      const sw = e.target.closest('[data-switch-harness]');
-      if (sw) {
-        layer.hidden = true;
+
+    const enterHarnesses = () => {
+      level = 'harnesses';
+      harnessIdx = Math.max(0, catalog.findIndex(h => h.id === viewHarnessId));
+      renderPop();
+    };
+
+    const openHarnessModels = (hid) => {
+      viewHarnessId = hid;
+      level = 'models';
+      onSwitchRow = false;
+      const g = getGroup(hid);
+      selectModelIdx(hid === curNormHarness ? findInitialModelIdx(g) : 0);
+      renderPop();
+    };
+
+    const commitModel = async (hid, m) => {
+      const allowed = (m.efforts && m.efforts.length) ? m.efforts : defaultEffortsFor(hid);
+      const finalEffort = clampEffort(selectedEffort, allowed);
+      const sameHarness = hid === curNormHarness;
+      closeModelFlyout(true);
+      if (!sameHarness) {
         await rpc({
           op: 'switchHarness',
           id: session.id,
-          harness: sw.getAttribute('data-switch-harness'),
-          model: sw.getAttribute('data-pick-model'),
-          effort: sw.getAttribute('data-pick-effort'),
+          harness: hid,
+          model: m.id,
+          effort: finalEffort,
           carry_context: true,
         }).catch(err => toast(err.message, true));
         refreshSessions();
         return;
       }
-      const pm = e.target.closest('[data-pick-model]');
-      if (pm) {
-        layer.hidden = true;
-        const pickedModel = pm.getAttribute('data-pick-model');
-        const pickedEffort = pm.getAttribute('data-pick-effort') || session.effort || 'high';
-        session.model = displayModelName(pickedModel) || pickedModel;
-        session.effort = normalizeEffort(pickedEffort) || pickedEffort;
-        renderComposer();
-        renderSidebar();
-        await rpc({
-          op: 'setModel',
-          id: session.id,
-          model: pickedModel,
-          effort: pickedEffort,
-        }).catch(err => toast(err.message, true));
-        await refreshSessions();
-        if (session.viewMode === 'thread') refreshTranscript(session.id);
+      session.model = displayModelName(m.id) || m.id;
+      session.effort = finalEffort;
+      renderComposer();
+      renderSidebar();
+      await rpc({
+        op: 'setModel',
+        id: session.id,
+        model: m.id,
+        effort: finalEffort,
+      }).catch(err => toast(err.message, true));
+      await refreshSessions();
+      if (session.viewMode === 'thread') refreshTranscript(session.id);
+    };
+
+    const rect = anchorEl ? anchorEl.getBoundingClientRect() : { left: 280, top: window.innerHeight - 64 };
+    const leftPos = Math.min(window.innerWidth - 276, Math.max(8, rect.left));
+    const bottomPos = Math.min(window.innerHeight - 80, Math.max(12, window.innerHeight - rect.top + 8));
+
+    const renderPop = () => {
+      const g = getGroup(viewHarnessId);
+      const curModelLow = displayModelName(session.model).toLowerCase();
+      let innerHtml = '';
+      if (level === 'models') {
+        const efforts = getEfforts();
+        const clampedEff = clampEffort(selectedEffort, efforts);
+        const effIdx = Math.max(0, efforts.indexOf(clampedEff));
+        const pct = efforts.length > 1 ? (effIdx / (efforts.length - 1)) * 100 : 100;
+        const effCls = effortClass(clampedEff);
+
+        innerHtml = `<div class="picker-col">
+          <button class="picker-header-btn" type="button" data-picker-back="1">
+            <span class="picker-header-left">${catalog.length > 1 ? '<span>‹</span>' : ''}${harnessMarkSvg(g.id, 11)}<span>${escHtml(g.label)}</span></span>
+            <span class="picker-kbd-mini">↑↓ · ↩</span>
+          </button>
+          <div class="picker-list">
+            ${g.models.map((m, idx) => {
+              const isCur = g.id === curNormHarness && displayModelName(m.id).toLowerCase() === curModelLow;
+              const isHi = !onSwitchRow && idx === modelIdx;
+              const effText = shortEffLabel(isHi ? clampedEff : (isCur && session.effort ? session.effort : (m.defaultEffort || 'high')));
+              const auraCls = isHi ? `effort-aura ${effCls}` : (isCur ? `effort-aura ${effortClass(session.effort)}` : '');
+              return `<button class="flyout-item${isHi ? ' is-active' : ''}" type="button" data-pick-idx="${idx}">
+                <span style="display:flex;align-items:center;gap:7px;min-width:0">
+                  <span style="width:11px;font-size:10px;opacity:${isCur ? 1 : 0}" class="effort-aura ${effortClass(isHi ? clampedEff : session.effort)}">✓</span>
+                  <span class="${auraCls}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:${isHi || isCur ? 500 : 400}">${escHtml(displayModelName(m.id) || m.label)}</span>
+                </span>
+                <span style="font-size:10px;font-weight:500;color:${isHi ? 'var(--text-primary)' : 'var(--text-tertiary)'}" class="${isHi ? `effort-aura ${effCls}` : ''}">${escHtml(effText)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+          ${catalog.length > 1 ? `<div class="flyout-divider"></div>
+          <div style="padding:2px 4px 4px">
+            <button class="flyout-item${onSwitchRow ? ' is-active' : ''}" type="button" data-open-harnesses="1">
+              <span style="color:var(--text-secondary)">Switch Harness</span>
+              <span style="display:flex;align-items:center;gap:6px"><span class="picker-kbd-mini">Tab</span><span style="color:var(--text-tertiary)">›</span></span>
+            </button>
+          </div>` : ''}
+          <div class="flyout-divider"></div>
+          <div class="picker-slider-wrap">
+            <div class="picker-slider-hdr">
+              <span class="picker-slider-title">Thinking</span>
+              <span style="display:flex;align-items:center;gap:6px">
+                <span class="effort-aura ${effCls}" style="font-size:11px;font-weight:600">${escHtml(shortEffLabel(clampedEff))}</span>
+                <span class="picker-kbd-mini">← →</span>
+              </span>
+            </div>
+            <div class="picker-slider-track" id="picker-effort-track">
+              <div class="picker-slider-rail">
+                <div class="picker-slider-fill effort-aura ${effCls}" style="width:${pct}%;background:currentColor"></div>
+                ${efforts.map((e, i) => {
+                  const p = efforts.length > 1 ? (i / (efforts.length - 1)) * 100 : 100;
+                  return `<span class="picker-slider-stop" style="left:${p}%;background:${i <= effIdx ? 'currentColor' : 'color-mix(in srgb, var(--text-tertiary) 45%, transparent)'};color:inherit"></span>`;
+                }).join('')}
+                <span class="picker-slider-thumb effort-aura ${effCls}" style="left:${pct}%;background:currentColor"></span>
+              </div>
+            </div>
+            <div class="picker-slider-labels">
+              ${efforts.map((e, i) => `<button type="button" class="picker-slider-stop-btn${i === effIdx ? ` is-active effort-aura ${effCls}` : ''}" data-slider-eff="${escHtml(e)}">${escHtml(shortEffLabel(e))}</button>`).join('')}
+            </div>
+          </div>
+        </div>`;
+      } else {
+        innerHtml = `<div class="picker-col">
+          <button class="picker-header-btn" type="button" data-back-models="1">
+            <span class="picker-header-left"><span>‹</span><span>Harnesses</span></span>
+            <span class="picker-kbd-mini">← / ↩</span>
+          </button>
+          <div class="picker-list">
+            ${catalog.map((h, idx) => {
+              const isCur = h.id === curNormHarness;
+              const isHi = idx === harnessIdx;
+              return `<button class="flyout-item${isHi ? ' is-active' : ''}" type="button" data-pick-harness="${escHtml(h.id)}">
+                <span style="display:flex;align-items:center;gap:8px">
+                  ${harnessMarkSvg(h.id, 13)}
+                  <span style="font-weight:${isHi || isCur ? 500 : 400}">${escHtml(h.label)}</span>
+                </span>
+                <span style="display:flex;align-items:center;gap:6px">
+                  ${isCur ? '<span style="color:var(--accent);font-size:10px">✓</span>' : ''}
+                  <span style="color:var(--text-tertiary)">›</span>
+                </span>
+              </button>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }
+      layer.innerHTML = `<div class="floating-popover" style="left:${leftPos}px;bottom:${bottomPos}px">${innerHtml}</div>`;
+
+      const track = document.getElementById('picker-effort-track');
+      if (track) {
+        const applyTrackX = (clientX) => {
+          const r = track.getBoundingClientRect();
+          const efforts = getEfforts();
+          const ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+          const snapped = Math.round(ratio * Math.max(1, efforts.length - 1));
+          if (efforts[snapped]) {
+            effortTouched = true;
+            onSwitchRow = false;
+            selectedEffort = efforts[snapped];
+            renderPop();
+          }
+        };
+        track.onmousedown = (ev) => {
+          ev.preventDefault();
+          applyTrackX(ev.clientX);
+          const onMove = (mv) => applyTrackX(mv.clientX);
+          const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        };
       }
     };
-  }
 
-  function openEffortMenu(anchorEl) {
-    const session = currentSession();
-    if (!session) return;
-    const layer = document.getElementById('popover-layer');
-    const rect = anchorEl.getBoundingClientRect();
-    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
-    const cur = normalizeEffort(session.effort);
+    const stepEffort = (delta) => {
+      const efforts = getEfforts();
+      const cur = clampEffort(selectedEffort, efforts);
+      const idx = Math.max(0, efforts.indexOf(cur));
+      const next = Math.max(0, Math.min(efforts.length - 1, idx + delta));
+      effortTouched = true;
+      onSwitchRow = false;
+      selectedEffort = efforts[next];
+      renderPop();
+    };
 
+    const onKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModelFlyout(true);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModelFlyout(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models' && catalog.length > 1) enterHarnesses();
+        else { level = 'models'; renderPop(); }
+        return;
+      }
+      if (e.key === 'Backspace' && level === 'harnesses') {
+        e.preventDefault();
+        e.stopPropagation();
+        level = 'models';
+        renderPop();
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models') {
+          const count = getGroup(viewHarnessId).models.length;
+          if (!onSwitchRow) {
+            if (modelIdx + 1 < count) selectModelIdx(modelIdx + 1);
+            else if (catalog.length > 1) onSwitchRow = true;
+            else if (count) selectModelIdx(0);
+          } else if (count) {
+            selectModelIdx(0);
+          }
+        } else {
+          harnessIdx = (harnessIdx + 1) % catalog.length;
+        }
+        renderPop();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models') {
+          const count = getGroup(viewHarnessId).models.length;
+          if (onSwitchRow) selectModelIdx(Math.max(0, count - 1));
+          else if (modelIdx > 0) selectModelIdx(modelIdx - 1);
+          else if (catalog.length > 1) onSwitchRow = true;
+          else if (count) selectModelIdx(count - 1);
+        } else {
+          harnessIdx = (harnessIdx - 1 + catalog.length) % catalog.length;
+        }
+        renderPop();
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models') stepEffort(-1);
+        else { level = 'models'; renderPop(); }
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models') {
+          if (onSwitchRow) enterHarnesses();
+          else stepEffort(1);
+        } else if (catalog[harnessIdx]) {
+          openHarnessModels(catalog[harnessIdx].id);
+        }
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (level === 'models') {
+          if (onSwitchRow) enterHarnesses();
+          else {
+            const g = getGroup(viewHarnessId);
+            if (g.models[modelIdx]) commitModel(g.id, g.models[modelIdx]);
+          }
+        } else if (catalog[harnessIdx]) {
+          openHarnessModels(catalog[harnessIdx].id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    activePickerCleanup = () => window.removeEventListener('keydown', onKeyDown, true);
+
+    if (anchorEl) anchorEl.classList.add('is-open');
     layer.hidden = false;
-    layer.innerHTML = `<div class="floating-popover" style="left:${Math.max(8, rect.left)}px;bottom:${window.innerHeight - rect.top + 8}px">
-      <div class="flyout-col" style="width:168px">
-        <div class="flyout-section-hdr">Thinking Effort</div>
-        ${efforts.map(e => `<button class="flyout-item${cur === e ? ' is-active' : ''}" type="button" data-pick-eff="${e}">
-          <span class="effort-aura effort-${e}">${e === 'xhigh' ? 'XHigh' : e[0].toUpperCase() + e.slice(1)}</span>
-          ${cur === e ? '<span style="color:var(--accent)">✓</span>' : ''}
-        </button>`).join('')}
-      </div>
-    </div>`;
+    renderPop();
 
-    layer.onmouseover = null;
+    layer.onmouseover = (e) => {
+      const pb = e.target.closest('[data-pick-idx]');
+      if (pb) {
+        const i = Number(pb.getAttribute('data-pick-idx'));
+        if (onSwitchRow || i !== modelIdx) { selectModelIdx(i); renderPop(); }
+        return;
+      }
+      if (e.target.closest('[data-open-harnesses]') && !onSwitchRow) {
+        onSwitchRow = true;
+        renderPop();
+        return;
+      }
+      const hb = e.target.closest('[data-pick-harness]');
+      if (hb) {
+        const idx = catalog.findIndex(h => h.id === hb.getAttribute('data-pick-harness'));
+        if (idx >= 0 && idx !== harnessIdx) { harnessIdx = idx; renderPop(); }
+      }
+    };
     layer.onclick = async (e) => {
-      if (e.target === layer) { layer.hidden = true; return; }
-      const btn = e.target.closest('[data-pick-eff]');
-      if (btn) {
-        layer.hidden = true;
-        const pickedEff = btn.getAttribute('data-pick-eff');
-        session.effort = pickedEff;
-        renderComposer();
-        renderSidebar();
-        await rpc({ op: 'setModel', id: session.id, model: '', effort: pickedEff })
-          .catch(err => toast(err.message, true));
-        await refreshSessions();
-        if (session.viewMode === 'thread') refreshTranscript(session.id);
+      if (e.target === layer) { closeModelFlyout(true); return; }
+      if (e.target.closest('[data-picker-back]') || e.target.closest('[data-open-harnesses]')) { enterHarnesses(); return; }
+      if (e.target.closest('[data-back-models]')) { level = 'models'; renderPop(); return; }
+      const hb = e.target.closest('[data-pick-harness]');
+      if (hb) { openHarnessModels(hb.getAttribute('data-pick-harness')); return; }
+      const sb = e.target.closest('[data-slider-eff]');
+      if (sb) {
+        effortTouched = true;
+        onSwitchRow = false;
+        selectedEffort = sb.getAttribute('data-slider-eff');
+        renderPop();
+        return;
+      }
+      const pm = e.target.closest('[data-pick-idx]');
+      if (pm) {
+        const g = getGroup(viewHarnessId);
+        const m = g.models[Number(pm.getAttribute('data-pick-idx'))];
+        if (m) await commitModel(g.id, m);
       }
     };
   }
@@ -2852,7 +3131,7 @@
           ${[
             ['New agent', 'Ctrl+T'], ['New category', 'Ctrl+N'], ['Resume conversation', 'Ctrl+O'],
             ['Search agents', 'Ctrl+K'], ['Commands palette', 'Ctrl+Shift+P'], ['Settings', 'Ctrl+,'],
-            ['Toggle sidebar', 'Ctrl+B'], ['Find in terminal', 'Ctrl+F'], ['Jump to attention', 'Ctrl+J'],
+            ['Toggle sidebar', 'Ctrl+B'], ['Find in terminal', 'Ctrl+F'], ['Switch model & thinking', 'Ctrl+J'], ['Jump to attention', 'Ctrl+Alt+J'],
             ['Switch session 1–9', 'Ctrl+1..9'], ['Toggle thread / terminal', 'Esc'],
           ].map(([a, k]) => `<div class="setting-row" style="padding:4px 0"><span style="font-size:12.5px">${a}</span><span class="pill-badge">${k}</span></div>`).join('')}
         </div>` : '',
@@ -3076,7 +3355,8 @@
       { id: 'tools', title: 'Tools Health Probe', shortcut: '', run: () => openToolsModal() },
       { id: 'usage', title: 'Usage Summary', shortcut: '', run: () => openUsageModal() },
       { id: 'attention', title: 'Attention Queue', shortcut: '', run: () => openAttentionModal() },
-      { id: 'nextAttention', title: 'Jump to Next Attention', shortcut: 'Ctrl+J', run: () => jumpNextAttention() },
+      { id: 'switchModel', title: 'Switch Model & Thinking', shortcut: 'Ctrl+J', run: () => openModelFlyout(document.getElementById('model-picker-btn')) },
+      { id: 'nextAttention', title: 'Jump to Next Attention', shortcut: 'Ctrl+Alt+J', run: () => jumpNextAttention() },
       { id: 'clearPings', title: 'Clear All Notifications', shortcut: '', run: () => clearAllPings() },
       { id: 'syncMirror', title: 'Sync Live Lapis Workspace', shortcut: '', run: () => rpc({ op: 'syncMirror' }).then(() => refreshSessions()) },
       { id: 'textBigger', title: 'Text Size Bigger', shortcut: 'Ctrl+=', run: () => saveConfig(c => { c.readingSize = Math.min(24, (c.readingSize || 16) + 1); }) },
@@ -3775,7 +4055,6 @@
     };
 
     document.getElementById('model-picker-btn').onclick = (e) => openModelFlyout(e.currentTarget);
-    document.getElementById('effort-picker-btn').onclick = (e) => openEffortMenu(e.currentTarget);
     document.getElementById('composer-view-knob').onclick = () => toggleViewMode();
     document.getElementById('terminal-view-knob').onclick = () => toggleViewMode();
     document.getElementById('offer-author-btn').onclick = () => acceptOrSendOffer(false);
@@ -3903,7 +4182,7 @@
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!document.getElementById('popover-layer').hidden) { document.getElementById('popover-layer').hidden = true; return; }
+        if (!document.getElementById('popover-layer').hidden) { closeModelFlyout(true); return; }
         if (!document.getElementById('context-menu').hidden) { closeContextMenu(); return; }
         if (state.activeModal) { closeModal(); return; }
       }
@@ -3915,13 +4194,14 @@
       if (e.shiftKey && k === 'p') { e.preventDefault(); openCommandPalette(); return; }
       if (e.shiftKey && k === 't') { e.preventDefault(); reopenClosedSession(); return; }
       if (e.shiftKey && k === 'n') { e.preventDefault(); quickSpawnTerminal(); return; }
-      if (!e.shiftKey && k === 'k') { e.preventDefault(); openSearchModal(); return; }
-      if (!e.shiftKey && k === 'o') { e.preventDefault(); openResumeModal(); return; }
-      if (!e.shiftKey && k === 't') { e.preventDefault(); openNewAgentWizard(); return; }
-      if (!e.shiftKey && k === 'n') { e.preventDefault(); openNewCategoryModal([]); return; }
-      if (!e.shiftKey && k === ',') { e.preventDefault(); openSettingsModal(); return; }
-      if (!e.shiftKey && k === 'b') { e.preventDefault(); saveConfig(c => { c.sidebarVisible = !c.sidebarVisible; }); return; }
-      if (!e.shiftKey && k === 'j') { e.preventDefault(); jumpNextAttention(); return; }
+      if (!e.shiftKey && e.altKey && k === 'j') { e.preventDefault(); jumpNextAttention(); return; }
+      if (!e.shiftKey && !e.altKey && k === 'k') { e.preventDefault(); openSearchModal(); return; }
+      if (!e.shiftKey && !e.altKey && k === 'o') { e.preventDefault(); openResumeModal(); return; }
+      if (!e.shiftKey && !e.altKey && k === 't') { e.preventDefault(); openNewAgentWizard(); return; }
+      if (!e.shiftKey && !e.altKey && k === 'n') { e.preventDefault(); openNewCategoryModal([]); return; }
+      if (!e.shiftKey && !e.altKey && k === ',') { e.preventDefault(); openSettingsModal(); return; }
+      if (!e.shiftKey && !e.altKey && k === 'b') { e.preventDefault(); saveConfig(c => { c.sidebarVisible = !c.sidebarVisible; }); return; }
+      if (!e.shiftKey && !e.altKey && k === 'j') { e.preventDefault(); openModelFlyout(document.getElementById('model-picker-btn')); return; }
       if (!e.shiftKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); saveConfig(c => { c.readingSize = Math.min(24, (c.readingSize || 16) + 1); }); return; }
       if (!e.shiftKey && e.key === '-') { e.preventDefault(); saveConfig(c => { c.readingSize = Math.max(11, (c.readingSize || 16) - 1); }); return; }
       if (!e.shiftKey && e.key === '0') { e.preventDefault(); saveConfig(c => { c.readingSize = 16; }); return; }

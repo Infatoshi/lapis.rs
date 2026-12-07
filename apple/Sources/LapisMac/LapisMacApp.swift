@@ -198,10 +198,19 @@ struct LapisMacApp: App {
 
                 Divider()
 
+                Button("Switch Model & Thinking") {
+                    activeModal = nil
+                    NotificationCenter.default.post(
+                        name: .lapisToggleModelPicker,
+                        object: store.selectedSessionId
+                    )
+                }
+                .keyboardShortcut("j", modifiers: .command)
+
                 Button("Jump to Next Attention") {
                     store.jumpToNextAttention()
                 }
-                .keyboardShortcut("j", modifiers: .command)
+                .keyboardShortcut("j", modifiers: [.command, .option])
 
                 Button("Previous Category") {
                     stepCategory(delta: -1)
@@ -418,6 +427,7 @@ struct ContentView: View {
     @State private var dragStartWidth: CGFloat? = nil
     @State private var browserWidth: CGFloat = 440
     @State private var browserDragStartWidth: CGFloat? = nil
+    @State private var showTerminalModelPicker: Bool = false
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -576,6 +586,41 @@ struct ContentView: View {
                 modalOverlay(for: modal)
                     .zIndex(80)
             }
+
+            if showTerminalModelPicker, let session = store.selectedSession {
+                ZStack(alignment: .bottomLeading) {
+                    Color.black.opacity(0.22)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            showTerminalModelPicker = false
+                        }
+
+                    HierarchicalModelPickerPanel(
+                        currentHarness: session.harness,
+                        currentModel: session.model,
+                        currentEffort: session.effort,
+                        harnessCatalog: store.harnessCatalog,
+                        onSelectModel: { m, e in store.selectModel(m, effort: e) },
+                        onSwitchHarness: { h, m, e in store.switchHarness(id: session.id, harness: h, model: m, effort: e) },
+                        onDismiss: { showTerminalModelPicker = false }
+                    )
+                    .shadow(color: Color.black.opacity(0.42), radius: 18, y: 8)
+                    .padding(.leading, showSidebar ? sidebarWidth + 16 : 20)
+                    .padding(.bottom, store.config.previewsVisible ? 88 : 24)
+                }
+                .zIndex(75)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lapisToggleModelPicker)) { _ in
+            if store.selectedSession?.viewMode != "thread" {
+                showTerminalModelPicker.toggle()
+            } else {
+                showTerminalModelPicker = false
+            }
+        }
+        .onChange(of: store.selectedSessionId) { _, _ in
+            showTerminalModelPicker = false
         }
         .onAppear {
             if store.config.sidebarWidth >= 180 && store.config.sidebarWidth <= 460 {
@@ -830,6 +875,8 @@ struct ContentView: View {
             activeModal = .attention
         case .toggleBrowser:
             if isBrowserOpen { store.openBrowser("") } else { store.openBrowser("https://localhost:3000") }
+        case .switchModel:
+            NotificationCenter.default.post(name: .lapisToggleModelPicker, object: store.selectedSessionId)
         case .nextAttention:
             store.jumpToNextAttention()
         case .clearPings:
