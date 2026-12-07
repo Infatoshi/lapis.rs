@@ -16,6 +16,7 @@ struct ComposerView: View {
     let onSelectModel: (String, String) -> Void
     let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
+    var isActiveSession: Bool = true
 
     @State private var draft: String = ""
     @State private var filledOfferText: String?
@@ -193,6 +194,11 @@ struct ComposerView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
         }
+        .onAppear {
+            if isActiveSession {
+                focusRequestToken &+= 1
+            }
+        }
         .onChange(of: session.id) { _, _ in
             draft = ""
             filledOfferText = nil
@@ -207,6 +213,14 @@ struct ComposerView: View {
             cachedFiles = []
             fileIndexTask?.cancel()
             fileIndexTask = nil
+            if isActiveSession {
+                focusRequestToken &+= 1
+            }
+        }
+        .onChange(of: isActiveSession) { _, active in
+            if active {
+                focusRequestToken &+= 1
+            }
         }
         .onChange(of: session.offer?.key) { _, _ in
             if session.offer == nil {
@@ -580,11 +594,7 @@ struct ComposerView: View {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
 
-        let matchesFilledOffer = (filledOfferText != nil && draft == filledOfferText && attachments.isEmpty)
         sendCurrentPayload(sendNow: sendNow)
-        if matchesFilledOffer {
-            onAcceptOffer(true)
-        }
     }
 
     private func sendCurrentPayload(sendNow: Bool) {
@@ -645,7 +655,6 @@ struct ComposerView: View {
 
         if let filled = filledOfferText, draft == filled, !draft.isEmpty {
             sendCurrentPayload(sendNow: false)
-            onAcceptOffer(true)
             return true
         }
 

@@ -65,16 +65,16 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let model: String
     public let effort: String
     public let viewMode: String
-    public let status: String
-    public let needsMe: Bool
-    public let unseen: Bool
+    public var status: String
+    public var needsMe: Bool
+    public var unseen: Bool
     public let judgeReason: String
     public let conversationPath: String
     public let remoteHost: String
     public let contextTokens: UInt64
     public let contextWindow: UInt64
     public let mirrored: Bool
-    public let offer: OfferInfo?
+    public var offer: OfferInfo?
     public let attentionRequests: [AttentionRequestInfo]
     public let turnStartedAtMs: UInt64
     public let queueMode: String

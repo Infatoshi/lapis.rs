@@ -22,6 +22,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$ROOT/apple/.build/release/LapisMac" "$APP_DIR/Contents/MacOS/LapisMac"
 cp "$ROOT/core/target/release/lapisd" "$APP_DIR/Contents/MacOS/lapisd"
+cp "$ROOT/assets/lapis.icns" "$APP_DIR/Contents/Resources/lapis.icns"
 chmod +x "$APP_DIR/Contents/MacOS/LapisMac" "$APP_DIR/Contents/MacOS/lapisd"
 
 cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
@@ -33,6 +34,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>LapisMac</string>
+    <key>CFBundleIconFile</key>
+    <string>lapis</string>
     <key>CFBundleIdentifier</key>
     <string>com.infatoshi.lapis-next</string>
     <key>CFBundleInfoDictionaryVersion</key>

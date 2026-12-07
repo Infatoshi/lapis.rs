@@ -1753,6 +1753,10 @@
     state.attachments = [];
     state.filledOfferText = null;
     state.historyCursor = null;
+    session.offer = null;
+    session.status = 'working';
+    session.needsMe = false;
+    session.unseen = false;
     autoGrowTextarea();
 
     const hist = state.promptHistory.get(session.id) || [];
@@ -1786,7 +1790,6 @@
     const ta = document.getElementById('composer-textarea');
     if (andSend) {
       ta.value = session.offer.text;
-      await rpc({ op: 'useOffer', id: session.id, key: session.offer.key, send: false }).catch(() => {});
       await submitPrompt(false);
     } else {
       ta.value = session.offer.text;
@@ -2477,8 +2480,10 @@
     if (s) {
       if (focusOnServer) rpc({ op: 'focusAgent', id: s.id }).catch(() => {});
       refreshSlashForSession(s);
-      if (s.viewMode === 'thread') refreshTranscript(s.id);
-      else {
+      if (s.viewMode === 'thread') {
+        refreshTranscript(s.id);
+        document.getElementById('composer-textarea')?.focus();
+      } else {
         syncTerminalSize();
         refreshRender(s.id);
       }
@@ -3492,12 +3497,16 @@
   function jumpNextAttention() {
     const idx = state.sessions.findIndex(s => s.id === state.selectedSessionId);
     const ordered = idx >= 0
-      ? [...state.sessions.slice(idx + 1), ...state.sessions.slice(0, idx + 1)]
-      : state.sessions;
-    const hit = ordered.find(
-      s => s.id !== state.selectedSessionId
-        && ((s.attentionRequests && s.attentionRequests.length) || (s.status !== 'working' && (s.needsMe || s.unseen)))
+      ? [...state.sessions.slice(idx + 1), ...state.sessions.slice(0, idx)]
+      : state.sessions.filter(s => s.id !== state.selectedSessionId);
+    const eligible = ordered.filter(
+      s => (s.attentionRequests && s.attentionRequests.length)
+        || (s.status !== 'working' && (s.needsMe || s.unseen || Boolean(s.offer)))
     );
+    const hit = eligible.find(s => s.attentionRequests && s.attentionRequests.length)
+      || eligible.find(s => s.needsMe)
+      || eligible.find(s => s.unseen)
+      || eligible[0];
     if (hit) selectSession(hit.id);
     else toast('No agents need attention right now');
   }
@@ -3971,6 +3980,7 @@
         if (s && s.offer) {
           if (ta.value === s.offer.text) acceptOrSendOffer(true);
           else if (!ta.value) acceptOrSendOffer(false);
+          else jumpNextAttention();
         } else if (!ta.value) {
           jumpNextAttention();
         }

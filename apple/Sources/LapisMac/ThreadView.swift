@@ -22,6 +22,7 @@ struct ThreadView: View {
     let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
     let onDismissError: () -> Void
+    var isActiveSession: Bool = true
 
     @State private var expandedWorkBlocks: Set<String> = []
     @State private var expandedSteps: Set<String> = []
@@ -260,7 +261,8 @@ struct ThreadView: View {
             onToggleView: onToggleView,
             onSelectModel: onSelectModel,
             onSwitchHarness: onSwitchHarness,
-            onStop: onStop
+            onStop: onStop,
+            isActiveSession: isActiveSession
         )
         .frame(width: colWidth)
         .padding(.top, 4)

@@ -512,6 +512,12 @@ public final class WorkspaceStore {
                 }
                 _ = try client.sendPrompt(id: id, text: text)
             }
+            if let idx = sessions.firstIndex(where: { $0.id == id }) {
+                sessions[idx].offer = nil
+                sessions[idx].status = "working"
+                sessions[idx].needsMe = false
+                sessions[idx].unseen = false
+            }
             captureSelected(forceTranscript: true)
             lastError = nil
         } catch {
@@ -581,6 +587,12 @@ public final class WorkspaceStore {
 
     public func acceptOffer(send: Bool) {
         guard let session = selectedSession, let offer = session.offer else { return }
+        if send, let idx = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[idx].offer = nil
+            sessions[idx].status = "working"
+            sessions[idx].needsMe = false
+            sessions[idx].unseen = false
+        }
         try? client.useOffer(id: session.id, key: offer.key, send: send)
         _ = try? refresh()
         captureSelected(forceTranscript: true)
@@ -588,12 +600,20 @@ public final class WorkspaceStore {
 
     public func jumpToNextAttention() {
         let visible = sessions.filter { $0.id != sideTerminalSessionId }
-        let candidates = visible.filter {
-            $0.id != selectedSessionId
-                && (!$0.attentionRequests.isEmpty || ($0.status != "working" && ($0.needsMe || $0.unseen)))
+        guard !visible.isEmpty else { return }
+        let ordered: [SessionInfo]
+        if let currentIdx = visible.firstIndex(where: { $0.id == selectedSessionId }) {
+            ordered = Array(visible[(currentIdx + 1)...]) + Array(visible[..<currentIdx])
+        } else {
+            ordered = visible.filter { $0.id != selectedSessionId }
+        }
+        let candidates = ordered.filter {
+            !$0.attentionRequests.isEmpty
+                || ($0.status != "working" && ($0.needsMe || $0.unseen || $0.offer != nil))
         }
         if let priority = candidates.first(where: { !$0.attentionRequests.isEmpty })
             ?? candidates.first(where: { $0.needsMe })
+            ?? candidates.first(where: { $0.unseen })
             ?? candidates.first
         {
             selectedSessionId = priority.id

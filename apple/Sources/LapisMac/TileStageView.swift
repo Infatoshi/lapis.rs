@@ -434,7 +434,8 @@ struct TileStageView: View {
                     },
                     onDismissError: {
                         store.dismissTerminalError()
-                    }
+                    },
+                    isActiveSession: isSelected
                 )
                 .simultaneousGesture(
                     TapGesture().onEnded {

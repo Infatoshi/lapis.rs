@@ -112,6 +112,7 @@ struct SessionRecord {
     draft_text: String,
     mirror_tty_buf: String,
     model_override: Option<(String, String, u64)>,
+    suppressed_offer_key: Option<String>,
 }
 
 impl SessionRecord {
@@ -164,6 +165,7 @@ impl SessionRecord {
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
             model_override: None,
+            suppressed_offer_key: None,
         }
     }
 
@@ -223,6 +225,20 @@ impl SessionRecord {
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
             model_override: None,
+            suppressed_offer_key: None,
+        }
+    }
+
+    fn consume_offer(&mut self, expected_key: Option<&str>) {
+        if let Some(key) = expected_key {
+            self.suppressed_offer_key = Some(key.to_string());
+            if self.offer.as_ref().is_some_and(|o| o.key == key) {
+                self.offer = None;
+            }
+            return;
+        }
+        if let Some(offer) = self.offer.take() {
+            self.suppressed_offer_key = Some(offer.key);
         }
     }
 
@@ -287,7 +303,15 @@ impl SessionRecord {
         if m.context_window > 0 {
             self.context_window = m.context_window;
         }
-        self.offer = m.offer;
+        self.offer = match m.offer {
+            Some(offer) if self.suppressed_offer_key.as_deref() == Some(offer.key.as_str()) => {
+                None
+            }
+            other => {
+                self.suppressed_offer_key = None;
+                other
+            }
+        };
         self.attention_requests = m.attention_requests;
         if m.turn_started_at_ms > 0 {
             self.turn_started_at_ms = m.turn_started_at_ms;
@@ -1252,7 +1276,7 @@ fn handle_request(
                     Some(rec) => {
                         if rec.mirrored {
                             rec.draft_text.clear();
-                            rec.offer = None;
+                            rec.consume_offer(None);
                             guard.acknowledge_session(&id);
                             guard.persist();
                             true
@@ -1261,7 +1285,7 @@ fn handle_request(
                             match pty.write_input(payload.as_bytes()) {
                                 Ok(()) => {
                                     rec.draft_text.clear();
-                                    rec.offer = None;
+                                    rec.consume_offer(None);
                                     rec.status = "working".into();
                                     rec.turn_started_at_ms = now_ms();
                                     guard.acknowledge_session(&id);
@@ -1306,7 +1330,7 @@ fn handle_request(
                     Some(rec) => {
                         if rec.mirrored {
                             rec.draft_text.clear();
-                            rec.offer = None;
+                            rec.consume_offer(None);
                             guard.acknowledge_session(&id);
                             guard.persist();
                             true
@@ -1328,7 +1352,7 @@ fn handle_request(
                             match res {
                                 Ok(()) => {
                                     rec.draft_text.clear();
-                                    rec.offer = None;
+                                    rec.consume_offer(None);
                                     rec.status = "working".into();
                                     rec.turn_started_at_ms = now_ms();
                                     guard.acknowledge_session(&id);
@@ -1777,7 +1801,7 @@ fn handle_request(
                                 } else if let Some(pty) = &rec.pty {
                                     let _ = pty.write_input(format!("{text}\r").as_bytes());
                                 }
-                                rec.offer = None;
+                                rec.consume_offer(Some(&key));
                                 guard.acknowledge_session(&id);
                                 guard.persist();
                             } else {
@@ -3248,5 +3272,62 @@ mod tests {
         assert_eq!(rec.model, "Hydrogen");
         assert_eq!(rec.effort, "Medium");
         assert!(rec.model_override.is_none());
+    }
+
+    #[test]
+    fn consume_offer_suppresses_stale_mirror_until_offer_changes() {
+        let stale_offer = OfferInfo {
+            key: "offer-1".into(),
+            text: "run tests".into(),
+            author: "assistant".into(),
+            seen: false,
+        };
+        let mut stale = MirroredSession {
+            id: "s-offer".into(),
+            title: "Offer".into(),
+            category: "General".into(),
+            category_color: "".into(),
+            harness: "codex".into(),
+            program: "codex".into(),
+            cwd: "/tmp".into(),
+            model: "GPT".into(),
+            effort: "high".into(),
+            view_mode: "thread".into(),
+            status: "idle".into(),
+            needs_me: true,
+            unseen: true,
+            judge_reason: "".into(),
+            conversation_path: "".into(),
+            remote_host: "".into(),
+            context_tokens: 0,
+            context_window: 200_000,
+            offer: Some(stale_offer.clone()),
+            attention_requests: vec![],
+            turn_started_at_ms: 0,
+            needed_at_ms: 0,
+            queue_mode: "queue".into(),
+        };
+        let mut rec = SessionRecord::from_mirrored(stale.clone(), false);
+        rec.consume_offer(None);
+        assert!(rec.offer.is_none());
+        assert_eq!(rec.suppressed_offer_key.as_deref(), Some("offer-1"));
+
+        // Mirror still carries stale offer-1 -> stays suppressed.
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        assert!(rec.offer.is_none());
+
+        // Mirror clears offer, then later emits a new offer-2 -> surfaces normally.
+        stale.offer = None;
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        assert!(rec.suppressed_offer_key.is_none());
+
+        stale.offer = Some(OfferInfo {
+            key: "offer-2".into(),
+            text: "push changes".into(),
+            author: "assistant".into(),
+            seen: false,
+        });
+        let _ = rec.update_from_mirrored(stale, None, 0, false);
+        assert_eq!(rec.offer.as_ref().map(|o| o.key.as_str()), Some("offer-2"));
     }
 }
