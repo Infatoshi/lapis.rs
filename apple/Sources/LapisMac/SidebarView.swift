@@ -140,14 +140,14 @@ struct SidebarView: View {
             if isRenaming {
                 TextField("Category", text: $renameDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11, weight: isActive ? .bold : .semibold))
+                    .font(.system(size: max(11, LapisTheme.store.readoutFontSize - 1.5), weight: isActive ? .bold : .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .focused($focusedRename, equals: .category(category))
                     .onSubmit { commitCategoryRename(category) }
                     .onExitCommand { cancelRename() }
             } else {
                 Text(category.uppercased())
-                    .font(.system(size: 11, weight: isActive ? .bold : .semibold))
+                    .font(.system(size: max(11, LapisTheme.store.readoutFontSize - 1.5), weight: isActive ? .bold : .semibold))
                     .tracking(0.7)
                     .foregroundStyle(headerColor)
                     .lineLimit(1)
@@ -157,7 +157,7 @@ struct SidebarView: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(isDropTarget ? LapisTheme.accent.opacity(0.15) : Color.clear)
@@ -227,9 +227,9 @@ struct SidebarView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                     Text("⌘N")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
@@ -251,9 +251,9 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                         Text("Clear")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(LapisTheme.textTertiary)
                     .padding(.horizontal, 8)
@@ -544,20 +544,20 @@ struct SessionSidebarRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 7) {
-                HarnessMark(harness: session.harness, size: 14, tint: iconTint)
+            HStack(spacing: 8) {
+                HarnessMark(harness: session.harness, size: 15, tint: iconTint)
 
                 if isRenaming {
                     TextField("Session title", text: $renameDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: .medium))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .focused(focusedRename, equals: .session(session.id))
                         .onSubmit { onCommitRename() }
                         .onExitCommand { onCancelRename() }
                 } else {
                     Text(displayTitle)
-                        .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(titleTint)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -566,7 +566,7 @@ struct SessionSidebarRow: View {
                 Spacer(minLength: 4)
 
                 if !displayModel.isEmpty {
-                    EffortAuraText(displayModel, effort: session.effort, fontSize: 11, weight: .medium)
+                    EffortAuraText(displayModel, effort: session.effort, fontSize: LapisTheme.store.readoutFontSize, weight: .medium)
                 }
 
                 statusIndicator

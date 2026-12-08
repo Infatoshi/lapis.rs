@@ -189,7 +189,7 @@ struct ComposerView: View {
                 }
 
             Text(footerCaption)
-                .font(.system(size: 11))
+                .font(.system(size: 12.5))
                 .foregroundStyle(LapisTheme.textTertiary)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
@@ -254,7 +254,7 @@ struct ComposerView: View {
                 if draft.isEmpty {
                     if let offer = session.offer {
                         Text(offer.text)
-                            .font(.system(size: 13.5))
+                            .font(.system(size: LapisTheme.store.composerFontSize))
                             .foregroundStyle(placeholderColor)
                             .multilineTextAlignment(.leading)
                             .padding(.horizontal, 5)
@@ -263,7 +263,7 @@ struct ComposerView: View {
                             .allowsHitTesting(false)
                     } else {
                         Text("Message the agent")
-                            .font(.system(size: 13.5))
+                            .font(.system(size: LapisTheme.store.composerFontSize))
                             .foregroundStyle(placeholderColor)
                             .multilineTextAlignment(.leading)
                             .padding(.horizontal, 5)
@@ -278,6 +278,7 @@ struct ComposerView: View {
                     isFocused: $isFocused,
                     measuredHeight: $editorHeight,
                     focusRequestToken: focusRequestToken,
+                    fontSize: LapisTheme.store.composerFontSize,
                     textColor: NSColor(LapisTheme.textPrimary),
                     insertionColor: NSColor(LapisTheme.textPrimary),
                     onSubmit: { sendNow in
@@ -396,7 +397,7 @@ struct ComposerView: View {
                     acceptOrSendOffer(focusEditor: true)
                 } label: {
                     Text("from \(offer.author)")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(isOfferTagHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -898,6 +899,7 @@ struct ComposerTextEditor: NSViewRepresentable {
     @Binding var isFocused: Bool
     @Binding var measuredHeight: CGFloat
     let focusRequestToken: Int
+    let fontSize: CGFloat
     let textColor: NSColor
     let insertionColor: NSColor
     let onSubmit: (Bool) -> Void // sendNow
@@ -931,7 +933,7 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.allowsUndo = true
-        textView.font = NSFont.systemFont(ofSize: 13.5)
+        textView.font = NSFont.systemFont(ofSize: fontSize)
         textView.textColor = textColor
         textView.insertionPointColor = insertionColor
         textView.textContainerInset = NSSize(width: 2, height: 4)
@@ -957,6 +959,10 @@ struct ComposerTextEditor: NSViewRepresentable {
         context.coordinator.syncCallbacks(from: self)
 
         guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
+        if textView.font?.pointSize != fontSize {
+            textView.font = NSFont.systemFont(ofSize: fontSize)
+            context.coordinator.recalculateHeight()
+        }
         if textView.textColor != textColor {
             textView.textColor = textColor
         }

@@ -420,12 +420,33 @@ final class LapisThemeStore {
     var terminalFontFamily: String = "SF Mono"
     var terminalFontSize: CGFloat = 14
 
+    var chromeFontSize: CGFloat {
+        switch density.lowercased() {
+        case "minimal": return 14
+        case "compact": return 15
+        case "spacious": return 16.5
+        default: return 15.5
+        }
+    }
+
+    var readoutFontSize: CGFloat {
+        max(12, chromeFontSize - 1.5)
+    }
+
+    var threadMetaSize: CGFloat {
+        max(12.5, (readingSize * 0.72).rounded())
+    }
+
+    var composerFontSize: CGFloat {
+        max(13.5, (readingSize * 0.77).rounded())
+    }
+
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 25
-        case "compact": return 28
-        case "spacious": return 34
-        default: return 30
+        case "minimal": return 32
+        case "compact": return 36
+        case "spacious": return 44
+        default: return 40
         }
     }
 

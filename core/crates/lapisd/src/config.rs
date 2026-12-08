@@ -144,17 +144,11 @@ pub fn save_config_to(cfg: &LapisConfigDto, next_path: &Path) -> Result<LapisCon
 }
 
 fn normalize_reading_size(raw: u64) -> u16 {
-    let scaled = if raw > 18 {
-        ((raw * 3) + 2) / 4
-    } else {
-        raw
-    };
-    (scaled.clamp(10, 32)) as u16
+    (raw.clamp(10, 32)) as u16
 }
 
 fn normalize_legacy_terminal_size(raw: u16) -> u16 {
-    let scaled = if raw > 22 { (raw + 1) / 2 } else { raw };
-    scaled.clamp(8, 36)
+    raw.clamp(8, 36)
 }
 
 fn get_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
@@ -500,11 +494,11 @@ mod tests {
         assert_eq!(cfg.category_colors.get("infra").map(String::as_str), Some("#71cf8a"));
         assert_eq!(cfg.config_path, next_path.to_string_lossy());
 
-        // Also check base-only Qt->macOS reading_size normalization when > 18.
+        // Also check base-only reading_size passthrough.
         let base_only = load_config_from(Some(&base_path), &dir.join("missing.json"));
-        assert_eq!(base_only.reading_size, 23);
+        assert_eq!(base_only.reading_size, 30);
 
-        // Also check darkWindowTheme fallback when top-level theme is omitted and Qt retina terminalFont.size.
+        // Also check darkWindowTheme fallback when top-level theme is omitted and terminalFont.size passthrough.
         let wt_path = dir.join("wt.json");
         fs::write(
             &wt_path,
@@ -516,8 +510,8 @@ mod tests {
         .unwrap();
         let wt_cfg = load_config_from(Some(&wt_path), &dir.join("missing.json"));
         assert_eq!(wt_cfg.window_theme, "amber");
-        assert_eq!(wt_cfg.terminal_font_size, 15);
-        assert_eq!(wt_cfg.reading_size, 17);
+        assert_eq!(wt_cfg.terminal_font_size, 29);
+        assert_eq!(wt_cfg.reading_size, 22);
         assert_eq!(wt_cfg.reading_width, 70);
         assert_eq!(wt_cfg.reading_font, "system");
 

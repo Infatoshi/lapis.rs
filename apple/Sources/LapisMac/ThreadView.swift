@@ -638,17 +638,17 @@ private struct WorkBlockFoldView: View {
             Button(action: onToggle) {
                 HStack(spacing: 6) {
                     Text(headerTitle)
-                        .font(LapisTheme.readingFont(size: 12.5, weight: .medium))
+                        .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .foregroundStyle(LapisTheme.textTertiary)
 
                     if !group.summary.isEmpty {
                         Text(group.summary)
-                            .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                            .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .regular))
                             .foregroundStyle(LapisTheme.textTertiary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -943,7 +943,7 @@ private struct LiveWorkingSection: View {
                             PulsingActivityDot(color: LapisTheme.activity, active: isWorking)
 
                             Text(workingHeadline(elapsedSec: elapsedSec, steps: stepTotal))
-                                .font(LapisTheme.readingFont(size: 13, weight: .regular))
+                                .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(LapisTheme.textSecondary)
 
@@ -961,7 +961,7 @@ private struct LiveWorkingSection: View {
 
                 if !isWorkExpanded && !trimmedThought.isEmpty {
                     Text(trimmedThought)
-                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                        .font(LapisTheme.readingFont(size: max(12.5, LapisTheme.store.threadMetaSize - 1), weight: .regular))
                         .foregroundStyle(LapisTheme.textSecondary.opacity(0.85))
                         .lineLimit(2)
                         .lineSpacing(3)
