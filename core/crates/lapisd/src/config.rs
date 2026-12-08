@@ -39,6 +39,9 @@ pub fn config_file_path() -> PathBuf {
     {
         return PathBuf::from(custom).join("lapis.json");
     }
+    if cfg!(test) {
+        return env::temp_dir().join("lapis-next-test").join("lapis.json");
+    }
     home_dir().join(".lapis-next").join("lapis.json")
 }
 

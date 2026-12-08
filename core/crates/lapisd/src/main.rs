@@ -943,7 +943,7 @@ fn shell_quote(s: &str) -> String {
 }
 
 fn mirror_enabled() -> bool {
-    env::var("LAPIS_NEXT_DISABLE_MIRROR").ok().as_deref() != Some("1")
+    !cfg!(test) && env::var("LAPIS_NEXT_DISABLE_MIRROR").ok().as_deref() != Some("1")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1877,14 +1877,23 @@ fn handle_request(
         // MARK: - Category & Session Workspace Mutations
         DaemonRequest::CreateCategory { name, color } => {
             let trimmed = name.trim().to_string();
-            let resp = match state.lock() {
+            let (resp, existed) = match state.lock() {
                 Ok(mut guard) => {
+                    let target = if trimmed.is_empty() {
+                        "general"
+                    } else {
+                        trimmed.as_str()
+                    };
+                    let existed = guard.categories.iter().any(|c| c.name == target);
                     let resolved = guard.ensure_category(&name, color.as_deref());
                     guard.config.category_colors.insert(trimmed.clone(), resolved);
                     let _ = config::save_config(&guard.config);
-                    DaemonResponse::Ok {
-                        message: "category created".into(),
-                    }
+                    (
+                        DaemonResponse::Ok {
+                            message: "category created".into(),
+                        },
+                        existed,
+                    )
                 }
                 Err(_) => {
                     return DaemonResponse::Error {
@@ -1892,7 +1901,11 @@ fn handle_request(
                     };
                 }
             };
-            if mirror_enabled() && !trimmed.is_empty() {
+            if mirror_enabled()
+                && !trimmed.is_empty()
+                && !existed
+                && resolve_mirror_category_id(&trimmed).is_none()
+            {
                 let _ = forward_mirrored_control(json!({
                     "request": "createCategory",
                     "name": trimmed,
