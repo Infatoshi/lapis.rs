@@ -550,11 +550,15 @@ final class LapisThemeStore {
     }
 
     func readingFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        Self.resolveFont(spec: readingFont, size: size ?? readingSize, weight: weight, defaultDesign: .default)
+        let resolvedSize = size ?? readingSize
+        let opticalWeight: Font.Weight = (!palette.isLight && weight == .regular && resolvedSize >= 18) ? .light : weight
+        return Self.resolveFont(spec: readingFont, size: resolvedSize, weight: opticalWeight, defaultDesign: .default)
     }
 
     func codeFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        Self.resolveFont(spec: codeFont, size: size ?? max(11, readingSize - 1.5), weight: weight, defaultDesign: .monospaced)
+        let resolvedSize = size ?? max(11, readingSize - 1.5)
+        let opticalWeight: Font.Weight = (!palette.isLight && weight == .regular && resolvedSize >= 18) ? .light : weight
+        return Self.resolveFont(spec: codeFont, size: resolvedSize, weight: opticalWeight, defaultDesign: .monospaced)
     }
 
     // MARK: - Resolution Helpers

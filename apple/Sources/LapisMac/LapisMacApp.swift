@@ -40,6 +40,11 @@ struct LapisMacApp: App {
     @State private var tileZoomed = false
     @State private var keepAwakeActivity: NSObjectProtocol?
 
+    init() {
+        // Match WebKit -webkit-font-smoothing: antialiased on dark backgrounds (no CoreText fake-bolding).
+        UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
+    }
+
     private var shouldHoldKeepAwake: Bool {
         store.config.keepAwake && store.sessions.contains(where: { $0.status.lowercased() == "working" })
     }

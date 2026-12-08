@@ -566,7 +566,7 @@ struct SessionSidebarRow: View {
                 Spacer(minLength: 4)
 
                 if !displayModel.isEmpty {
-                    EffortAuraText(displayModel, effort: session.effort, fontSize: LapisTheme.store.readoutFontSize, weight: .medium)
+                    EffortAuraText(displayModel, effort: session.effort, fontSize: LapisTheme.store.readoutFontSize, weight: .regular)
                 }
 
                 statusIndicator

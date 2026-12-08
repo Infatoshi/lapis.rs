@@ -1513,7 +1513,7 @@ struct MarkdownContentView: View {
         case 3: readingSize + 1
         default: readingSize
         }
-        let weight: Font.Weight = level <= 2 ? .semibold : .medium
+        let weight: Font.Weight = level <= 2 ? .medium : .regular
 
         Text(renderInlineMarkdown(text, baseSize: size))
             .font(LapisTheme.readingFont(size: size, weight: weight))
