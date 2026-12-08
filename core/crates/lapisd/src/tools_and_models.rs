@@ -422,8 +422,7 @@ fn default_models_for_harness(id: &str) -> Vec<HarnessModelEntryDto> {
         "agy" => vec![
             model_entry("gemini-4-neon-xhigh", "Neon", &["low", "medium", "high", "xhigh"], "xhigh"),
             model_entry("gemini-4-hydrogen-medium", "Hydrogen", &["low", "medium", "high", "xhigh"], "medium"),
-            model_entry("gemini-4-carbon-high", "Carbon", &["low", "medium", "high", "xhigh"], "high"),
-            model_entry("gemini-4-helium-medium", "Helium", &["low", "medium", "high", "xhigh"], "medium"),
+            model_entry("gemini-4-carbon-high", "Carbon", &["low", "medium", "high"], "high"),
         ],
         "claude" => vec![
             model_entry("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "max"], "high"),

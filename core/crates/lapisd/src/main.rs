@@ -674,8 +674,6 @@ fn resolve_agy_model_id(raw_model: &str, display_model: &str, effort: &str) -> O
             eff
         };
         Some(("gemini-4-carbon", clamped_eff))
-    } else if disp_lower.contains("helium") || raw.to_ascii_lowercase().contains("helium") {
-        Some(("gemini-4-helium", if eff.is_empty() { "medium" } else { eff }))
     } else if disp_lower.contains("opus 5.5") || raw.to_ascii_lowercase().contains("claude-opus-5-5")
     {
         let clamped_eff = if eff == "xhigh" || eff.is_empty() {

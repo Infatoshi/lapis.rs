@@ -60,7 +60,7 @@ struct ThreadView: View {
 
     private var lastScrollSignature: String {
         let lastItemSig = items.last.map { "\($0.id):\($0.text.count):\($0.status)" } ?? ""
-        return "\(lastItemSig)|\(liveThought.count)|\(activeStepCount)|\(runningTasks.count)|\(queuedPrompts.count)|\(terminalError.count)"
+        return "\(items.count)|\(lastItemSig)|\(liveThought.count)|\(activeStepCount)|\(runningTasks.count)|\(queuedPrompts.count)|\(terminalError.count)"
     }
 
     var body: some View {
@@ -80,7 +80,7 @@ struct ThreadView: View {
                                     .frame(width: colWidth)
                                     .frame(maxWidth: .infinity)
                             } else {
-                                LazyVStack(alignment: .leading, spacing: 18) {
+                                VStack(alignment: .leading, spacing: 18) {
                                     ForEach(transcript.rows) { row in
                                         rowView(row, colWidth: colWidth)
                                             .id(row.id)
@@ -160,22 +160,18 @@ struct ThreadView: View {
                     }
                     .onAppear {
                         isNearBottom = true
-                        scrollToBottom(proxy: proxy, animated: false)
+                        scrollToBottomDeferred(proxy: proxy)
                     }
                     .onChange(of: session.id) { _, _ in
                         isNearBottom = true
+                        bottomAnchorMaxY = 0
                         expandedWorkBlocks.removeAll()
                         expandedSteps.removeAll()
                         expandedPeerTurns.removeAll()
                         expandedTaskIds.removeAll()
                         isLiveWorkExpanded = false
                         isRunningTasksExpanded = false
-                        scrollToBottom(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: items.count) { _, _ in
-                        if isNearBottom {
-                            scrollToBottom(proxy: proxy, animated: true)
-                        }
+                        scrollToBottomDeferred(proxy: proxy)
                     }
                     .onChange(of: lastScrollSignature) { _, _ in
                         if isNearBottom {
@@ -272,10 +268,20 @@ struct ThreadView: View {
     }
 
     private func updateNearBottom() {
-        guard viewportHeight > 0 else { return }
+        guard viewportHeight > 0, bottomAnchorMaxY > 0 else { return }
         let near = bottomAnchorMaxY <= viewportHeight + 72
         if near != isNearBottom {
             isNearBottom = near
+        }
+    }
+
+    private func scrollToBottomDeferred(proxy: ScrollViewProxy) {
+        scrollToBottom(proxy: proxy, animated: false)
+        Task { @MainActor in
+            await Task.yield()
+            if isNearBottom {
+                scrollToBottom(proxy: proxy, animated: false)
+            }
         }
     }
 

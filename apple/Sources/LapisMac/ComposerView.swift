@@ -973,7 +973,9 @@ struct ComposerTextEditor: NSViewRepresentable {
         if context.coordinator.lastFocusToken != focusRequestToken {
             context.coordinator.lastFocusToken = focusRequestToken
             Task { @MainActor in
-                textView.window?.makeFirstResponder(textView)
+                if textView.window?.firstResponder !== textView {
+                    textView.window?.makeFirstResponder(textView)
+                }
             }
         }
     }

@@ -66,8 +66,7 @@ enum HierarchicalModelCatalog {
             models: [
                 ModelOption(id: "gemini-4-neon-xhigh", label: "Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "xhigh"),
                 ModelOption(id: "gemini-4-hydrogen-medium", label: "Hydrogen", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium"),
-                ModelOption(id: "gemini-4-carbon-high", label: "Carbon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high"),
-                ModelOption(id: "gemini-4-helium-medium", label: "Helium", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium"),
+                ModelOption(id: "gemini-4-carbon-high", label: "Carbon", efforts: ["low", "medium", "high"], defaultEffort: "high"),
             ]
         ),
         HarnessGroup(
