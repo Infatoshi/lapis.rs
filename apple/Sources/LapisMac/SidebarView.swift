@@ -545,7 +545,7 @@ struct SessionSidebarRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 8) {
-                HarnessMark(harness: session.harness, size: 15, tint: iconTint)
+                HarnessMark(harness: session.harness, size: 14, tint: iconTint)
 
                 if isRenaming {
                     TextField("Session title", text: $renameDraft)

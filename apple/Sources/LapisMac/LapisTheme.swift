@@ -422,31 +422,39 @@ final class LapisThemeStore {
 
     var chromeFontSize: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 14
-        case "compact": return 15
-        case "spacious": return 16.5
-        default: return 15.5
+        case "minimal": return 13.5
+        case "compact": return 14
+        case "spacious": return 15.5
+        default: return 14.5
         }
     }
 
     var readoutFontSize: CGFloat {
-        max(12, chromeFontSize - 1.5)
+        max(11.5, chromeFontSize - 1.5)
+    }
+
+    /// Maps C++-parity `readingSize` (`22` -> `19` pt) so macOS stays in crisp `SF Pro Text` below the `20` pt `SF Pro Display` threshold.
+    var effectiveReadingSize: CGFloat {
+        if readingSize > 16 {
+            return max(16, (readingSize * 0.86).rounded())
+        }
+        return readingSize
     }
 
     var threadMetaSize: CGFloat {
-        max(12.5, (readingSize * 0.72).rounded())
+        max(12.5, (effectiveReadingSize * 0.76).rounded())
     }
 
     var composerFontSize: CGFloat {
-        max(13.5, (readingSize * 0.77).rounded())
+        max(13.5, (effectiveReadingSize * 0.82).rounded())
     }
 
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 32
-        case "compact": return 36
-        case "spacious": return 44
-        default: return 40
+        case "minimal": return 30
+        case "compact": return 33
+        case "spacious": return 40
+        default: return 36
         }
     }
 
@@ -550,15 +558,11 @@ final class LapisThemeStore {
     }
 
     func readingFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        let resolvedSize = size ?? readingSize
-        let opticalWeight: Font.Weight = (!palette.isLight && weight == .regular && resolvedSize >= 18) ? .light : weight
-        return Self.resolveFont(spec: readingFont, size: resolvedSize, weight: opticalWeight, defaultDesign: .default)
+        Self.resolveFont(spec: readingFont, size: size ?? effectiveReadingSize, weight: weight, defaultDesign: .default)
     }
 
     func codeFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        let resolvedSize = size ?? max(11, readingSize - 1.5)
-        let opticalWeight: Font.Weight = (!palette.isLight && weight == .regular && resolvedSize >= 18) ? .light : weight
-        return Self.resolveFont(spec: codeFont, size: resolvedSize, weight: opticalWeight, defaultDesign: .monospaced)
+        Self.resolveFont(spec: codeFont, size: size ?? max(11, (effectiveReadingSize * 0.86).rounded()), weight: weight, defaultDesign: .monospaced)
     }
 
     // MARK: - Resolution Helpers

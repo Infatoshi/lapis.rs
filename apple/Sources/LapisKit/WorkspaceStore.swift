@@ -12,17 +12,36 @@ public final class WorkspaceStore {
             if selectedSessionId != oldValue {
                 frameRevision = nil
                 renderFrame = nil
-                transcriptItems = []
-                runningTasks = []
-                terminalError = ""
-                liveThought = ""
-                workStartedAtMs = 0
-                activeStepCount = 0
+                transcriptFetchTask?.cancel()
                 if let id = selectedSessionId {
-                    try? client.focusAgent(id: id)
+                    if let cached = transcriptCache[id] {
+                        applyTranscriptResponse(cached, sessionId: id)
+                    } else {
+                        transcriptItems = []
+                        runningTasks = []
+                        terminalError = ""
+                        liveThought = ""
+                        workStartedAtMs = 0
+                        activeStepCount = 0
+                    }
+                    if let idx = sessions.firstIndex(where: { $0.id == id }) {
+                        sessions[idx].needsMe = false
+                        sessions[idx].unseen = false
+                    }
+                    let cli = client
+                    Task.detached(priority: .userInitiated) {
+                        try? cli.focusAgent(id: id)
+                    }
                     refreshSlashCommandsForSelected()
+                    fetchTranscriptAsync(id: id)
+                } else {
+                    transcriptItems = []
+                    runningTasks = []
+                    terminalError = ""
+                    liveThought = ""
+                    workStartedAtMs = 0
+                    activeStepCount = 0
                 }
-                captureSelected(forceTranscript: true)
             }
         }
     }
@@ -64,6 +83,11 @@ public final class WorkspaceStore {
     private var frameRevision: UInt64?
     private var sideFrameRevision: UInt64?
     private var pollTask: Task<Void, Never>?
+    private var transcriptCache: [String: TranscriptResponse] = [:]
+    private var transcriptFetchTask: Task<Void, Never>?
+    private var refreshInFlight: Bool = false
+    private var captureInFlight: Bool = false
+    private var prewarmStarted: Bool = false
 
     public init(client: DaemonClient = DaemonClient()) {
         self.client = client
@@ -159,6 +183,7 @@ public final class WorkspaceStore {
             }
             captureSelected(forceTranscript: true)
             refreshCatalogInBackground()
+            prewarmTranscriptsInBackground()
             startPolling()
         } catch {
             lastError = error.localizedDescription
@@ -661,34 +686,121 @@ public final class WorkspaceStore {
             liveThought = ""
             return
         }
-        do {
-            if session.viewMode == "thread" {
-                if forceTranscript && !session.conversationPath.isEmpty {
-                    let t = try client.transcript(id: session.id, maxItems: 240)
-                    if t.items != transcriptItems {
-                        transcriptItems = t.items
-                    }
-                    runningTasks = t.runningTasks
-                    terminalError = dismissedTerminalErrors.contains("\(session.id):\(t.terminalError)") ? "" : t.terminalError
-                    liveThought = t.liveThought
-                    workStartedAtMs = t.workStartedAtMs
-                    activeStepCount = t.activeStepCount
-                    if !t.queueMode.isEmpty {
-                        queueMode = t.queueMode
-                    }
-                    if session.status != "working" {
-                        pendingQueuedPrompts[session.id]?.removeAll()
-                    }
-                }
-            } else {
-                let rendered = try client.render(id: session.id, sinceRevision: frameRevision)
-                frameRevision = rendered.revision
+        if session.viewMode == "thread" {
+            if forceTranscript && !session.conversationPath.isEmpty {
+                fetchTranscriptAsync(id: session.id)
+            }
+        } else {
+            captureRenderAsync(sessionId: session.id, sinceRevision: frameRevision)
+        }
+    }
+
+    private func applyTranscriptResponse(_ t: TranscriptResponse, sessionId: String) {
+        if t.items != transcriptItems {
+            transcriptItems = t.items
+        }
+        if t.runningTasks != runningTasks {
+            runningTasks = t.runningTasks
+        }
+        let nextErr = dismissedTerminalErrors.contains("\(sessionId):\(t.terminalError)") ? "" : t.terminalError
+        if nextErr != terminalError {
+            terminalError = nextErr
+        }
+        if t.liveThought != liveThought {
+            liveThought = t.liveThought
+        }
+        if t.workStartedAtMs != workStartedAtMs {
+            workStartedAtMs = t.workStartedAtMs
+        }
+        if t.activeStepCount != activeStepCount {
+            activeStepCount = t.activeStepCount
+        }
+        if !t.queueMode.isEmpty && t.queueMode != queueMode {
+            queueMode = t.queueMode
+        }
+        if selectedSession?.status != "working" {
+            pendingQueuedPrompts[sessionId]?.removeAll()
+        }
+    }
+
+    private func fetchTranscriptAsync(id: String) {
+        transcriptFetchTask?.cancel()
+        let cli = client
+        transcriptFetchTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let t = try? cli.transcript(id: id, maxItems: 240) else { return }
+            if Task.isCancelled { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.transcriptCache[id] = t
+                guard self.selectedSessionId == id else { return }
+                self.applyTranscriptResponse(t, sessionId: id)
+                self.lastError = nil
+            }
+        }
+    }
+
+    private func captureRenderAsync(sessionId: String, sinceRevision: UInt64?) {
+        guard !captureInFlight else { return }
+        captureInFlight = true
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let rendered = try? cli.render(id: sessionId, sinceRevision: sinceRevision)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.captureInFlight = false
+                guard self.selectedSessionId == sessionId, let rendered else { return }
+                self.frameRevision = rendered.revision
                 if !rendered.unchanged, let frame = rendered.frame {
-                    renderFrame = frame
+                    self.renderFrame = frame
                 }
             }
-        } catch {
-            lastError = error.localizedDescription
+        }
+    }
+
+    private func refreshAsync() {
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        let cli = client
+        Task.detached(priority: .utility) { [weak self] in
+            let snap = try? cli.listSnapshot()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.refreshInFlight = false
+                guard let snap else { return }
+                if snap.sessions != self.sessions {
+                    self.sessions = snap.sessions
+                }
+                if snap.categories != self.categoryMetas {
+                    self.categoryMetas = snap.categories
+                }
+                if snap.closedCount != self.closedCount {
+                    self.closedCount = snap.closedCount
+                }
+                if let url = snap.browserUrl, !url.isEmpty, url != self.browserURL {
+                    self.browserURL = url
+                }
+                if let sel = self.selectedSessionId, !self.sessions.contains(where: { $0.id == sel }) {
+                    self.selectedSessionId = self.sessions.first(where: { $0.id != self.sideTerminalSessionId })?.id
+                }
+                self.lastError = nil
+            }
+        }
+    }
+
+    private func prewarmTranscriptsInBackground() {
+        guard !prewarmStarted else { return }
+        prewarmStarted = true
+        let candidates = sessions.filter { $0.id != selectedSessionId && $0.viewMode == "thread" && !$0.conversationPath.isEmpty }.map(\.id)
+        let cli = client
+        Task.detached(priority: .utility) { [weak self] in
+            for sid in candidates {
+                if Task.isCancelled { return }
+                if let t = try? cli.transcript(id: sid, maxItems: 240) {
+                    await MainActor.run { [weak self] in
+                        self?.transcriptCache[sid] = t
+                    }
+                }
+            }
         }
     }
 
@@ -722,7 +834,7 @@ public final class WorkspaceStore {
                 tick += 1
                 let shouldRefreshList = (tick % 30 == 0)
                 if shouldRefreshList {
-                    _ = try? self.refresh()
+                    self.refreshAsync()
                 }
                 self.captureSelected(forceTranscript: shouldRefreshList)
                 if self.sideTerminalOpen {

@@ -80,7 +80,7 @@ struct ThreadView: View {
                                     .frame(width: colWidth)
                                     .frame(maxWidth: .infinity)
                             } else {
-                                VStack(alignment: .leading, spacing: 18) {
+                                LazyVStack(alignment: .leading, spacing: 18) {
                                     ForEach(transcript.rows) { row in
                                         rowView(row, colWidth: colWidth)
                                             .id(row.id)
@@ -102,7 +102,7 @@ struct ThreadView: View {
                                         .id("live-working-section")
                                     }
 
-                                    ForEach(Array(queuedPrompts.enumerated()), id: \.offset) { _, queuedText in
+                                    ForEach(Array(queuedPrompts.enumerated()), id: \.offset) { idx, queuedText in
                                         QueuedPromptRow(
                                             text: queuedText,
                                             maxBubbleWidth: colWidth * 0.8,
@@ -111,6 +111,7 @@ struct ThreadView: View {
                                                 onSendPrompt(queuedText, true)
                                             }
                                         )
+                                        .id("queued-\(idx)")
                                     }
 
                                     if !terminalError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -120,24 +121,24 @@ struct ThreadView: View {
                                             onDismiss: onDismissError
                                         )
                                     }
+
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .padding(.top, 12)
+                                        .id(ThreadAnchor.bottom)
+                                        .background(
+                                            GeometryReader { geo in
+                                                Color.clear.preference(
+                                                    key: BottomAnchorMaxYKey.self,
+                                                    value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
+                                                )
+                                            }
+                                        )
                                 }
                                 .padding(.top, 20)
                                 .frame(width: colWidth, alignment: .leading)
                                 .frame(maxWidth: .infinity)
                             }
-
-                            Color.clear
-                                .frame(height: 1)
-                                .padding(.top, 24)
-                                .id(ThreadAnchor.bottom)
-                                .background(
-                                    GeometryReader { geo in
-                                        Color.clear.preference(
-                                            key: BottomAnchorMaxYKey.self,
-                                            value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
-                                        )
-                                    }
-                                )
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -276,11 +277,20 @@ struct ThreadView: View {
     }
 
     private func scrollToBottomDeferred(proxy: ScrollViewProxy) {
-        scrollToBottom(proxy: proxy, animated: false)
+        let targetId: AnyHashable = {
+            if !terminalError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || showLiveStrip {
+                return AnyHashable(ThreadAnchor.bottom)
+            }
+            if let lastRow = parsedTranscript.rows.last {
+                return AnyHashable(lastRow.id)
+            }
+            return AnyHashable(ThreadAnchor.bottom)
+        }()
+        proxy.scrollTo(targetId, anchor: .bottom)
         Task { @MainActor in
             await Task.yield()
             if isNearBottom {
-                scrollToBottom(proxy: proxy, animated: false)
+                proxy.scrollTo(ThreadAnchor.bottom, anchor: .bottom)
             }
         }
     }
@@ -403,7 +413,7 @@ private struct UserPromptBubble: View {
     @State private var resetTask: Task<Void, Never>?
 
     private var fontSize: CGFloat {
-        LapisThemeStore.shared.readingSize
+        LapisThemeStore.shared.effectiveReadingSize
     }
 
     var body: some View {
@@ -490,7 +500,7 @@ private struct QueuedPromptRow: View {
     let onSendNow: () -> Void
 
     private var fontSize: CGFloat {
-        LapisThemeStore.shared.readingSize
+        LapisThemeStore.shared.effectiveReadingSize
     }
 
     var body: some View {

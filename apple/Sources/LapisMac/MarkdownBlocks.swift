@@ -29,7 +29,35 @@ enum MarkdownBlock: Equatable, Sendable {
 /// Zero-dependency GitHub Flavored Markdown block parser.
 /// Handles headings, fenced code blocks, `$$...$$` display math, pipe tables,
 /// blockquotes, ordered/unordered lists, horizontal rules, and paragraphs.
+@MainActor
+private enum MarkdownRenderCache {
+    static var blocks: [String: [MarkdownBlock]] = [:]
+    static var inline: [String: AttributedString] = [:]
+    static var code: [String: AttributedString] = [:]
+
+    static func pruneIfNeeded() {
+        if blocks.count > 512 { blocks.removeAll(keepingCapacity: true) }
+        if inline.count > 2048 { inline.removeAll(keepingCapacity: true) }
+        if code.count > 512 { code.removeAll(keepingCapacity: true) }
+    }
+}
+
 func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
+    if Thread.isMainThread {
+        return MainActor.assumeIsolated {
+            if let hit = MarkdownRenderCache.blocks[text] {
+                return hit
+            }
+            let parsed = parseMarkdownBlocksUncached(text)
+            MarkdownRenderCache.pruneIfNeeded()
+            MarkdownRenderCache.blocks[text] = parsed
+            return parsed
+        }
+    }
+    return parseMarkdownBlocksUncached(text)
+}
+
+private func parseMarkdownBlocksUncached(_ text: String) -> [MarkdownBlock] {
     let normalized = text
         .replacingOccurrences(of: "\r\n", with: "\n")
         .replacingOccurrences(of: "\r", with: "\n")
@@ -683,11 +711,18 @@ private func findClosingMathDollar(in text: String, from start: String.Index) ->
 /// Renders inline Markdown (bold, italic, inline code, `$math$`, markdown links, and bare URLs).
 @MainActor
 func renderInlineMarkdown(_ text: String, baseSize: CGFloat? = nil) -> AttributedString {
-    let readingSize = baseSize ?? LapisThemeStore.shared.readingSize
+    let readingSize = baseSize ?? LapisThemeStore.shared.effectiveReadingSize
+    let cacheKey = "\(readingSize)|\(LapisThemeStore.shared.visualThemeId)|\(LapisTheme.isLight)|\(text)"
+    if let hit = MarkdownRenderCache.inline[cacheKey] {
+        return hit
+    }
     let segments = splitInlineMathSegments(text)
 
     if segments.count == 1, case .markdown(let only) = segments[0] {
-        return renderMarkdownRun(only, readingSize: readingSize)
+        let out = renderMarkdownRun(only, readingSize: readingSize)
+        MarkdownRenderCache.pruneIfNeeded()
+        MarkdownRenderCache.inline[cacheKey] = out
+        return out
     }
 
     var combined = AttributedString()
@@ -697,11 +732,13 @@ func renderInlineMarkdown(_ text: String, baseSize: CGFloat? = nil) -> Attribute
             combined.append(renderMarkdownRun(md, readingSize: readingSize))
         case .math(let formatted):
             var mathRun = AttributedString(formatted)
-            mathRun.font = LapisTheme.codeFont(size: max(11.5, readingSize - 1.0), weight: .regular).italic()
+            mathRun.font = LapisTheme.codeFont(size: max(11, (readingSize * 0.86).rounded()), weight: .regular).italic()
             mathRun.foregroundColor = inlineCodeInkColor()
             combined.append(mathRun)
         }
     }
+    MarkdownRenderCache.pruneIfNeeded()
+    MarkdownRenderCache.inline[cacheKey] = combined
     return combined
 }
 
@@ -720,7 +757,7 @@ private func renderMarkdownRun(_ text: String, readingSize: CGFloat) -> Attribut
     // Autolink bare http(s):// and file:// URLs that aren't already inside code spans or markdown links
     autolinkBareURLs(in: &attributed)
 
-    let codeSize = max(11.5, readingSize - 1.5)
+    let codeSize = max(11, (readingSize * 0.86).rounded())
     let codeInk = inlineCodeInkColor()
     let linkInk = LapisTheme.accent
 
@@ -1014,6 +1051,18 @@ private enum HighlightLanguage: Sendable {
 @MainActor
 func highlightCode(_ code: String, language: String) -> AttributedString {
     guard !code.isEmpty else { return AttributedString("") }
+    let cacheKey = "\(LapisTheme.isLight)|\(language)|\(code)"
+    if let hit = MarkdownRenderCache.code[cacheKey] {
+        return hit
+    }
+    let out = highlightCodeUncached(code, language: language)
+    MarkdownRenderCache.pruneIfNeeded()
+    MarkdownRenderCache.code[cacheKey] = out
+    return out
+}
+
+@MainActor
+private func highlightCodeUncached(_ code: String, language: String) -> AttributedString {
 
     let lang = HighlightLanguage(language)
     let keywords = lang.keywords
@@ -1397,12 +1446,12 @@ struct MarkdownContentView: View {
     }
 
     private var readingSize: CGFloat {
-        themeStore.readingSize
+        themeStore.effectiveReadingSize
     }
 
     var body: some View {
         let blocks = parseMarkdownBlocks(text)
-        VStack(alignment: .leading, spacing: max(15, round(readingSize * 1.0))) {
+        VStack(alignment: .leading, spacing: max(11, (readingSize * 0.65).rounded())) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -1464,7 +1513,7 @@ struct MarkdownContentView: View {
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(7.5)
+                                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1480,7 +1529,7 @@ struct MarkdownContentView: View {
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(7.5)
+                                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1499,7 +1548,7 @@ struct MarkdownContentView: View {
             Text(renderInlineMarkdown(paraText, baseSize: readingSize))
                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                 .foregroundStyle(LapisTheme.textPrimary)
-                .lineSpacing(7.5)
+                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1513,7 +1562,7 @@ struct MarkdownContentView: View {
         case 3: readingSize + 1
         default: readingSize
         }
-        let weight: Font.Weight = level <= 2 ? .medium : .regular
+        let weight: Font.Weight = level <= 2 ? .semibold : .medium
 
         Text(renderInlineMarkdown(text, baseSize: size))
             .font(LapisTheme.readingFont(size: size, weight: weight))
@@ -1534,7 +1583,7 @@ struct CodeBlockCard: View {
     @State private var resetTask: Task<Void, Never>?
 
     private var codeSize: CGFloat {
-        max(11.5, LapisThemeStore.shared.readingSize - 2.0)
+        max(11, (LapisThemeStore.shared.effectiveReadingSize * 0.86).rounded())
     }
 
     var body: some View {
