@@ -513,10 +513,15 @@ impl DaemonState {
     fn apply_mirror_snapshot(&mut self, mirrored: Vec<MirroredSession>, notify_chime: bool) {
         let mut live_ids = HashSet::with_capacity(mirrored.len());
         let mut flipped_needs_me = false;
+        let mut flipped_finished = false;
+        let guess_next_prompt = self.config.guess_next_prompt;
 
         for mut m in mirrored {
             if self.dismissed_mirrors.contains(&m.id) {
                 continue;
+            }
+            if !guess_next_prompt {
+                m.offer = None;
             }
             let cat_color = self.ensure_category(&m.category, Some(&m.category_color));
             let custom_override = self.config.category_colors.get(&m.category).cloned();
@@ -540,6 +545,11 @@ impl DaemonState {
             let is_focused = self.focused_id.as_deref() == Some(m.id.as_str());
             if let Some(existing) = self.sessions.get_mut(&m.id) {
                 if existing.mirrored {
+                    let was_working = existing.status.eq_ignore_ascii_case("working");
+                    let now_working = m.status.eq_ignore_ascii_case("working");
+                    if was_working && !now_working {
+                        flipped_finished = true;
+                    }
                     let (flipped, focus_ack) = existing.update_from_mirrored(
                         m.clone(),
                         custom_override.as_deref(),
@@ -593,6 +603,8 @@ impl DaemonState {
 
         if notify_chime && flipped_needs_me && self.config.alert_sound {
             turn_watcher::notify_if_needs_me_flipped(false, true);
+        } else if notify_chime && flipped_finished && self.config.finish_sound {
+            usage_meter::play_chime_kind("finished");
         }
     }
 
@@ -1001,7 +1013,11 @@ fn spawn_native_session(
     let (norm_model, norm_effort) =
         normalize_model_display(model.as_deref().unwrap_or(""), effort.as_deref().unwrap_or(""));
     let conv_path = conversation_path.unwrap_or_default();
-    let view_mode = if !conv_path.is_empty() || harness != "shell" {
+    let visual_all = state
+        .lock()
+        .map(|g| g.config.visual_all)
+        .unwrap_or(true);
+    let view_mode = if !conv_path.is_empty() || (visual_all && harness != "shell") {
         "thread".to_string()
     } else {
         "terminal".to_string()
@@ -1157,50 +1173,53 @@ fn handle_request(
                 Buffered,
             }
             let action = match state.lock() {
-                Ok(mut guard) => match guard.sessions.get_mut(&id) {
-                    Some(rec) => {
-                        if let Some(pty) = &rec.pty {
-                            return match pty.write_input(text.as_bytes()) {
-                                Ok(()) => DaemonResponse::Ok {
-                                    message: "sent".into(),
-                                },
-                                Err(error) => DaemonResponse::Error { error },
-                            };
-                        }
-                        if !rec.mirrored {
-                            return DaemonResponse::Error {
-                                error: "session has no PTY".into(),
-                            };
-                        }
-                        if text == "\x03" {
-                            rec.mirror_tty_buf.clear();
-                            MirrorSendAction::Stop { ctrl_c: true }
-                        } else if text == "\x1b" {
-                            rec.mirror_tty_buf.clear();
-                            MirrorSendAction::Stop { ctrl_c: false }
-                        } else if text == "\x7f" || text == "\x08" {
-                            rec.mirror_tty_buf.pop();
-                            MirrorSendAction::Buffered
-                        } else if text == "\x15" {
-                            rec.mirror_tty_buf.clear();
-                            MirrorSendAction::Buffered
-                        } else if text.ends_with('\r') || text.ends_with('\n') {
-                            let prefix = std::mem::take(&mut rec.mirror_tty_buf);
-                            let full = format!("{prefix}{}", text.trim_end_matches(['\r', '\n']));
-                            MirrorSendAction::Submit(full)
-                        } else {
-                            if !text.starts_with('\x1b') {
-                                rec.mirror_tty_buf.push_str(&text);
+                Ok(mut guard) => {
+                    let scroll = guard.config.scroll_to_bottom_on_typing;
+                    match guard.sessions.get_mut(&id) {
+                        Some(rec) => {
+                            if let Some(pty) = &rec.pty {
+                                return match pty.write_input_with_scroll(text.as_bytes(), scroll) {
+                                    Ok(()) => DaemonResponse::Ok {
+                                        message: "sent".into(),
+                                    },
+                                    Err(error) => DaemonResponse::Error { error },
+                                };
                             }
-                            MirrorSendAction::Buffered
+                            if !rec.mirrored {
+                                return DaemonResponse::Error {
+                                    error: "session has no PTY".into(),
+                                };
+                            }
+                            if text == "\x03" {
+                                rec.mirror_tty_buf.clear();
+                                MirrorSendAction::Stop { ctrl_c: true }
+                            } else if text == "\x1b" {
+                                rec.mirror_tty_buf.clear();
+                                MirrorSendAction::Stop { ctrl_c: false }
+                            } else if text == "\x7f" || text == "\x08" {
+                                rec.mirror_tty_buf.pop();
+                                MirrorSendAction::Buffered
+                            } else if text == "\x15" {
+                                rec.mirror_tty_buf.clear();
+                                MirrorSendAction::Buffered
+                            } else if text.ends_with('\r') || text.ends_with('\n') {
+                                let prefix = std::mem::take(&mut rec.mirror_tty_buf);
+                                let full = format!("{prefix}{}", text.trim_end_matches(['\r', '\n']));
+                                MirrorSendAction::Submit(full)
+                            } else {
+                                if !text.starts_with('\x1b') {
+                                    rec.mirror_tty_buf.push_str(&text);
+                                }
+                                MirrorSendAction::Buffered
+                            }
+                        }
+                        None => {
+                            return DaemonResponse::Error {
+                                error: format!("unknown session {id}"),
+                            };
                         }
                     }
-                    None => {
-                        return DaemonResponse::Error {
-                            error: format!("unknown session {id}"),
-                        };
-                    }
-                },
+                }
                 Err(_) => {
                     return DaemonResponse::Error {
                         error: "daemon state poisoned".into(),
@@ -2430,6 +2449,11 @@ fn handle_request(
             Ok(saved) => {
                 if let Ok(mut guard) = state.lock() {
                     guard.config = saved.clone();
+                    if !saved.guess_next_prompt {
+                        for rec in guard.sessions.values_mut() {
+                            rec.offer = None;
+                        }
+                    }
                     for (cat_name, hex) in &saved.category_colors {
                         if let Some(meta) = guard.categories.iter_mut().find(|c| &c.name == cat_name) {
                             meta.color = hex.clone();

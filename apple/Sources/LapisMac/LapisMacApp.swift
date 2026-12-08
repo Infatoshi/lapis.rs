@@ -38,6 +38,11 @@ struct LapisMacApp: App {
     @State private var showTerminalFind = false
     @State private var tileRoot: TileNode = .leaf(sessionId: "")
     @State private var tileZoomed = false
+    @State private var keepAwakeActivity: NSObjectProtocol?
+
+    private var shouldHoldKeepAwake: Bool {
+        store.config.keepAwake && store.sessions.contains(where: { $0.status.lowercased() == "working" })
+    }
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -59,12 +64,18 @@ struct LapisMacApp: App {
                 store.bootstrap(daemonBinary: resolveDaemonBinary())
                 LapisThemeStore.shared.apply(config: store.config)
                 showSidebar = store.config.sidebarVisible
+                syncKeepAwake()
                 if let sel = store.selectedSessionId {
                     tileRoot = .leaf(sessionId: sel)
                 }
             }
             .onChange(of: store.config) { _, newConfig in
                 LapisThemeStore.shared.apply(config: newConfig)
+                showSidebar = newConfig.sidebarVisible
+                syncKeepAwake()
+            }
+            .onChange(of: shouldHoldKeepAwake) { _, _ in
+                syncKeepAwake()
             }
             .onChange(of: store.selectedSessionId) { _, newId in
                 guard let newId else { return }
@@ -338,6 +349,20 @@ struct LapisMacApp: App {
         cfg.readingSize = UInt16(nextRead)
         cfg.terminalFontSize = UInt16(nextTerm)
         store.saveConfig(cfg)
+    }
+
+    private func syncKeepAwake() {
+        if shouldHoldKeepAwake {
+            if keepAwakeActivity == nil {
+                keepAwakeActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .idleSystemSleepDisabled,
+                    reason: "LapisNext active agent sessions (keepAwake)"
+                )
+            }
+        } else if let activity = keepAwakeActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            keepAwakeActivity = nil
+        }
     }
 
     private func resolveDaemonBinary() -> String {

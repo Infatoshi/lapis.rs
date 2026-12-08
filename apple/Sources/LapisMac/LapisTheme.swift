@@ -325,24 +325,24 @@ final class LapisThemeStore {
             label: "Amber",
             isLight: false,
             chromeRadius: 0,
-            window: "#090806",
-            panel: "#0d0b09",
-            stage: "#12100d",
-            card: "#181511",
-            elevated: "#201c16",
-            hover: "#252019",
-            selected: "#2b241b",
-            border: "#2d261d",
-            borderBright: "#423729",
-            text: "#f2eadc",
-            muted: "#a69882",
+            window: "#17120a",
+            panel: "#1f1810",
+            stage: "#17120a",
+            card: "#261d12",
+            elevated: "#2e2317",
+            hover: "#2e2317",
+            selected: "#372a1b",
+            border: "#453520",
+            borderBright: "#5a452a",
+            text: "#f6ead2",
+            muted: "#a2916f",
             subtle: "#6e6352",
-            accent: "#e59b4b",
-            activity: "#e5b063",
-            attention: "#e59b4b",
-            fault: "#e0705f",
-            added: "#7fa86a",
-            removed: "#c46a5b"
+            accent: "#e8a33d",
+            activity: "#8fd0dc",
+            attention: "#ff6b3d",
+            fault: "#d09cff",
+            added: "#a3c96b",
+            removed: "#ff5a4a"
         ),
         LapisWindowTheme(
             id: "contrast",
@@ -422,8 +422,9 @@ final class LapisThemeStore {
 
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
+        case "minimal": return 25
         case "compact": return 28
-        case "spacious": return 32
+        case "spacious": return 34
         default: return 30
         }
     }
@@ -501,10 +502,10 @@ final class LapisThemeStore {
         density = config.density.isEmpty ? "comfortable" : config.density
         readingFont = config.readingFont.isEmpty ? "system" : config.readingFont
         codeFont = config.codeFont.isEmpty ? "system" : config.codeFont
-        readingSize = max(11, min(24, CGFloat(config.readingSize)))
+        readingSize = max(10, min(32, CGFloat(config.readingSize)))
         readingWidthPercent = max(45, min(100, CGFloat(config.readingWidth)))
         terminalFontFamily = config.terminalFontFamily.isEmpty ? "SF Mono" : config.terminalFontFamily
-        terminalFontSize = max(10, min(28, CGFloat(config.terminalFontSize)))
+        terminalFontSize = max(8, min(36, CGFloat(config.terminalFontSize)))
 
         activeWindowTheme = resolvedWindow
         activeThreadTheme = resolvedThread
@@ -670,6 +671,18 @@ final class LapisThemeStore {
             return .system(size: size, weight: weight, design: .rounded)
         case "mono", "monospaced", "monospace":
             return .system(size: size, weight: weight, design: .monospaced)
+        case "avenir", "avenir next":
+            return .custom("Avenir Next", size: size).weight(weight)
+        case "helvetica", "helvetica neue":
+            return .custom("Helvetica Neue", size: size).weight(weight)
+        case "menlo":
+            return .custom("Menlo", size: size).weight(weight)
+        case "terminal":
+            let tf = LapisThemeStore.shared.terminalFontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+            if tf.isEmpty || tf.caseInsensitiveCompare("SF Mono") == .orderedSame || tf.caseInsensitiveCompare("system") == .orderedSame {
+                return .system(size: size, weight: weight, design: .monospaced)
+            }
+            return .custom(tf, size: size).weight(weight)
         default:
             return .custom(cleaned, size: size).weight(weight)
         }

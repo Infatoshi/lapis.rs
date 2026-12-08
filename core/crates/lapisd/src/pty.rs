@@ -145,7 +145,11 @@ impl PtySession {
     }
 
     pub fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
-        if let Ok(mut guard) = self.vt.lock() {
+        self.write_input_with_scroll(bytes, true)
+    }
+
+    pub fn write_input_with_scroll(&self, bytes: &[u8], scroll_to_bottom: bool) -> Result<(), String> {
+        if scroll_to_bottom && let Ok(mut guard) = self.vt.lock() {
             guard.scroll_to_bottom();
         }
         let mut written = 0;

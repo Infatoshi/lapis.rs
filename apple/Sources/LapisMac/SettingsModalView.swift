@@ -1460,7 +1460,11 @@ struct SettingsModalView: View {
             case "menlo":
                 return .custom("Menlo", size: clamped)
             case "terminal":
-                return .system(size: clamped, design: .monospaced)
+                let tf = LapisThemeStore.shared.terminalFontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+                if tf.isEmpty || tf.caseInsensitiveCompare("SF Mono") == .orderedSame || tf.caseInsensitiveCompare("system") == .orderedSame {
+                    return .system(size: clamped, design: .monospaced)
+                }
+                return .custom(tf, size: clamped)
             default:
                 return .system(size: clamped, design: .monospaced)
             }

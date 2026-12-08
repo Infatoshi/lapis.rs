@@ -149,7 +149,12 @@ fn normalize_reading_size(raw: u64) -> u16 {
     } else {
         raw
     };
-    (scaled.clamp(12, 28)) as u16
+    (scaled.clamp(10, 32)) as u16
+}
+
+fn normalize_legacy_terminal_size(raw: u16) -> u16 {
+    let scaled = if raw > 22 { (raw + 1) / 2 } else { raw };
+    scaled.clamp(8, 36)
 }
 
 fn get_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
@@ -212,7 +217,7 @@ fn apply_legacy_lapis_json(cfg: &mut LapisConfigDto, root: &Value) {
             cfg.terminal_font_family = v.to_string();
         }
         if let Some(v) = get_u16(tf, "size") {
-            cfg.terminal_font_size = v.clamp(8, 48);
+            cfg.terminal_font_size = normalize_legacy_terminal_size(v);
         }
     }
 
@@ -252,6 +257,15 @@ fn apply_legacy_lapis_json(cfg: &mut LapisConfigDto, root: &Value) {
         }
         if let Some(v) = get_str(vis, "appearance") {
             cfg.appearance = v.to_string();
+        }
+        if get_str(root, "theme").is_none() {
+            if cfg.appearance == "light" {
+                if let Some(v) = get_str(vis, "lightWindowTheme") {
+                    cfg.window_theme = v.to_string();
+                }
+            } else if let Some(v) = get_str(vis, "darkWindowTheme") {
+                cfg.window_theme = v.to_string();
+            }
         }
         if let Some(v) = get_str(vis, "font") {
             cfg.reading_font = v.to_string();
@@ -437,7 +451,9 @@ mod tests {
                     "codeFont": "fira",
                     "size": 30,
                     "width": 82,
-                    "all": false
+                    "all": false,
+                    "darkWindowTheme": "amber",
+                    "lightWindowTheme": "daylight"
                 },
                 "categoryColors": { "apps": "#6fa6ff" }
             }"##,
@@ -487,6 +503,23 @@ mod tests {
         // Also check base-only Qt->macOS reading_size normalization when > 18.
         let base_only = load_config_from(Some(&base_path), &dir.join("missing.json"));
         assert_eq!(base_only.reading_size, 23);
+
+        // Also check darkWindowTheme fallback when top-level theme is omitted and Qt retina terminalFont.size.
+        let wt_path = dir.join("wt.json");
+        fs::write(
+            &wt_path,
+            r##"{
+                "terminalFont": { "size": 29 },
+                "visual": { "appearance": "system", "darkWindowTheme": "amber", "size": 22, "width": 70, "font": "system" }
+            }"##,
+        )
+        .unwrap();
+        let wt_cfg = load_config_from(Some(&wt_path), &dir.join("missing.json"));
+        assert_eq!(wt_cfg.window_theme, "amber");
+        assert_eq!(wt_cfg.terminal_font_size, 15);
+        assert_eq!(wt_cfg.reading_size, 17);
+        assert_eq!(wt_cfg.reading_width, 70);
+        assert_eq!(wt_cfg.reading_font, "system");
 
         let _ = fs::remove_dir_all(&dir);
     }
