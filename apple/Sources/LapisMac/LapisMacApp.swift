@@ -30,8 +30,35 @@ enum ActiveModal: Identifiable, Equatable {
     }
 }
 
+@MainActor
+final class LapisAppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindow: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        sender.activate(ignoringOtherApps: true)
+        if let mini = sender.windows.first(where: { $0.isMiniaturized && $0.canBecomeMain }) {
+            mini.deminiaturize(nil)
+            mini.makeKeyAndOrderFront(nil)
+            return false
+        }
+        if !flag {
+            openMainWindow?()
+            if let win = sender.windows.first(where: { $0.canBecomeMain }) {
+                win.makeKeyAndOrderFront(nil)
+            }
+            return false
+        }
+        if let visible = sender.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+            visible.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+}
+
 @main
 struct LapisMacApp: App {
+    @NSApplicationDelegateAdaptor(LapisAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var store = WorkspaceStore()
     @State private var activeModal: ActiveModal? = nil
     @State private var showSidebar = true
@@ -183,11 +210,13 @@ struct LapisMacApp: App {
                     .padding(EdgeInsets(top: 14, leading: 0, bottom: 8, trailing: 8))
 
                     PhononListeningPill(
-                        phase: .listening(trigger: .middleMouse),
-                        partialText: "jump to brrr and check what failed",
+                        phase: .listening(trigger: .fnKey),
+                        partialText: "",
+                        liveLevel: 0.65,
+                        activeTrigger: .fnKey,
                         onDismiss: {}
                     )
-                    .padding(.bottom, 22)
+                    .padding(.bottom, 14)
                 }
                 .background(LapisTheme.sidebarBg)
             }
@@ -231,7 +260,7 @@ struct LapisMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("lapis") {
+        Window("lapis", id: "main") {
             ContentView(
                 store: store,
                 activeModal: $activeModal,
@@ -243,6 +272,9 @@ struct LapisMacApp: App {
             .preferredColorScheme(LapisTheme.isLight ? .light : .dark)
             .background(WindowChromeConfigurator(isLight: LapisTheme.isLight, panelColor: LapisTheme.sidebarBg))
             .onAppear {
+                appDelegate.openMainWindow = { [openWindow] in
+                    openWindow(id: "main")
+                }
                 store.bootstrap(daemonBinary: resolveDaemonBinary())
                 LapisThemeStore.shared.apply(config: store.config)
                 showSidebar = store.config.sidebarVisible
@@ -270,6 +302,13 @@ struct LapisMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 920)
         .commands {
+            CommandGroup(after: .windowList) {
+                Button("Show lapis") {
+                    openWindow(id: "main")
+                }
+                .keyboardShortcut("0", modifiers: [.command, .shift])
+            }
+
             CommandGroup(replacing: .appSettings) {
                 Button("Settings...") {
                     activeModal = .settings
@@ -826,10 +865,12 @@ struct ContentView: View {
                     PhononListeningPill(
                         phase: phononVoice.phase,
                         partialText: phononVoice.partialText,
+                        liveLevel: phononVoice.liveLevel,
+                        activeTrigger: phononVoice.activeTrigger,
                         onDismiss: { phononVoice.dismiss() }
                     )
                     .padding(.leading, showSidebar ? sidebarWidth : 0)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 14)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(true)
