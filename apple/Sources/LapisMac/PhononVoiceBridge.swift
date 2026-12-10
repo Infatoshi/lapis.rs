@@ -18,6 +18,22 @@ enum PhononPillPhase: Equatable, Sendable {
     case reply(String)
 }
 
+/// Exact capsule center and glow tints ported from `phonon/bar/Sources/PhononBar.swift` (`PillTint`):
+/// molten ember for dictation (`Fn`), warm amber for `capture.sock` `command` captures (Middle Mouse).
+enum PhononPillTint {
+    static func core(command: Bool) -> Color {
+        command
+            ? Color(red: 0.46, green: 0.30, blue: 0.05)
+            : Color(red: 0.42, green: 0.12, blue: 0.035)
+    }
+
+    static func glow(command: Bool) -> Color {
+        command
+            ? Color(red: 0.62, green: 0.43, blue: 0.08)
+            : Color(red: 0.55, green: 0.16, blue: 0.04)
+    }
+}
+
 // MARK: - Native Unix Domain Socket Client (`~/Library/Application Support/Phonon/capture.sock`)
 
 final class PhononCaptureSocket: @unchecked Sendable {
@@ -29,6 +45,7 @@ final class PhononCaptureSocket: @unchecked Sendable {
     private var seq: UInt64 = 0
 
     var onPartial: (@Sendable (String, String) -> Void)?
+    var onLevel: (@Sendable (Double) -> Void)?
     var onFinal: (@Sendable (String, String) -> Void)?
     var onCancelled: (@Sendable (String) -> Void)?
     var onError: (@Sendable (String) -> Void)?
@@ -118,7 +135,7 @@ final class PhononCaptureSocket: @unchecked Sendable {
         fd = sock
         lineBuffer.removeAll(keepingCapacity: true)
 
-        guard sendJSONSync(["op": "hello", "v": 1, "client": "lapis-mac"]) else {
+        guard sendJSONSync(["op": "hello", "v": 1, "client": "lapis.rs"]) else {
             disconnectSync()
             return false
         }
@@ -206,6 +223,10 @@ final class PhononCaptureSocket: @unchecked Sendable {
             case "partial":
                 let text = obj["text"] as? String ?? ""
                 onPartial?(id, text)
+            case "level":
+                if let level = obj["level"] as? Double {
+                    onLevel?(level)
+                }
             case "final":
                 let text = obj["text"] as? String ?? ""
                 onFinal?(id, text)
@@ -229,6 +250,7 @@ final class PhononCaptureSocket: @unchecked Sendable {
 final class PhononVoiceController {
     var phase: PhononPillPhase = .idle
     var partialText: String = ""
+    var liveLevel: Double = 0.0
     var activeTrigger: PhononTriggerKind? = nil
 
     private let socket = PhononCaptureSocket()
@@ -240,19 +262,26 @@ final class PhononVoiceController {
     private var dismissTask: Task<Void, Never>? = nil
     private var routeTask: Task<Void, Never>? = nil
 
-    private static let fnKeyCode: UInt16 = 63
-
     init() {
         socket.onPartial = { [weak self] id, text in
             Task { @MainActor [weak self] in
                 guard let self, self.activeCaptureId == id else { return }
                 self.partialText = text
+                // Gently pulse energy when fresh speech tokens arrive if RMS levels aren't streamed.
+                self.liveLevel = max(self.liveLevel, 0.52)
+            }
+        }
+        socket.onLevel = { [weak self] level in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.liveLevel = min(1.0, max(0.0, level))
             }
         }
         socket.onFinal = { [weak self] id, text in
             Task { @MainActor [weak self] in
                 guard let self, self.activeCaptureId == id else { return }
                 self.activeCaptureId = nil
+                self.liveLevel = 0.0
                 self.handleDeliveredUtterance(text)
             }
         }
@@ -276,8 +305,6 @@ final class PhononVoiceController {
         self.store = store
         guard monitors.isEmpty else { return }
 
-        // Local + global monitors for Fn key (synchronized with Phonon's native `fn` shortcut)
-        // and Middle Mouse button (buttonNumber == 2, driving Phonon `capture.sock` deliver mode).
         if let m = NSEvent.addLocalMonitorForEvents(
             matching: [.flagsChanged, .otherMouseDown, .otherMouseUp, .keyDown],
             handler: { [weak self] event in
@@ -325,14 +352,13 @@ final class PhononVoiceController {
                 && !flags.contains(.control)
                 && !flags.contains(.shift)
             if onlyFn && !isFnDown && !isMiddleDown {
-                // Only illuminate Lapis's Fn pill when Lapis is frontmost (or local event).
                 if !isGlobal || NSApp.isActive {
                     isFnDown = true
-                    beginFnVisualFeedback()
+                    beginFnCaptureVisual()
                 }
             } else if !onlyFn && isFnDown {
                 isFnDown = false
-                endFnVisualFeedback()
+                endFnCaptureVisual()
             }
 
         case .otherMouseDown:
@@ -357,35 +383,40 @@ final class PhononVoiceController {
         }
     }
 
-    // Fn is natively bound by Phonon (`shortcut_mode: "fn"`), so Lapis mirrors the live listening
-    // pill cleanly without racing Phonon over `capture.sock`.
-    private func beginFnVisualFeedback() {
+    // Fn is natively bound by Phonon (`shortcut_mode: "fn"`), so lapis.rs shows the authentic
+    // Phonon ember capsule directly inside the active IDE stage while Phonon records.
+    private func beginFnCaptureVisual() {
         dismissTask?.cancel()
         activeTrigger = .fnKey
         partialText = ""
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+        liveLevel = 0.28
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .listening(trigger: .fnKey)
         }
     }
 
-    private func endFnVisualFeedback() {
+    private func endFnCaptureVisual() {
         guard case .listening(.fnKey) = phase else { return }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+            phase = .routing
+        }
         dismissTask?.cancel()
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(320))
+            try? await Task.sleep(for: .milliseconds(420))
             guard !Task.isCancelled, let self, !self.isFnDown, !self.isMiddleDown else { return }
             self.resetToIdle()
         }
     }
 
-    // Middle Mouse button drives Phonon's `capture.sock` (`sink: "deliver"`) for zero-keyboard
-    // voice navigation, retrieval, and Codex DeepSeek Computer Use across Lapis & macOS.
+    // Middle Mouse button drives Phonon's `capture.sock` (`sink: "deliver"`, `pill: "command"`)
+    // for zero-keyboard voice navigation, `rg` retrieval, and Codex DeepSeek Computer Use.
     private func beginMiddleMouseCapture() {
         dismissTask?.cancel()
         routeTask?.cancel()
         activeTrigger = .middleMouse
         partialText = ""
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+        liveLevel = 0.28
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .listening(trigger: .middleMouse)
         }
         if let id = socket.beginCapture(pill: "command") {
@@ -401,7 +432,7 @@ final class PhononVoiceController {
             return
         }
         socket.endCapture(id: id)
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .routing
         }
     }
@@ -413,13 +444,11 @@ final class PhononVoiceController {
             return
         }
 
-        // Fast < 5 ms local reflexes (session jump, thread/terminal toggle, Tab offer accept).
         if tryHandleLocalReflex(utterance) {
             resetToIdle()
             return
         }
 
-        // Zero-prefill DeepSeek command & Computer Use via `codex -p ds41flash`.
         runZeroPrefillDeepSeek(utterance: utterance)
     }
 
@@ -476,7 +505,6 @@ final class PhononVoiceController {
             return
         }
 
-        // Build a compact < 400-token live manifest (ZERO conversation transcript prefill).
         let focusedId = store.selectedSessionId ?? ""
         let sessionLines = store.sessions.prefix(24).map { s -> String in
             let marker = s.id == focusedId ? "*" : " "
@@ -485,7 +513,7 @@ final class PhononVoiceController {
         }.joined(separator: "\n")
 
         let prompt = """
-        You are Elliot's fast voice-triggered DeepSeek assistant inside Lapis (latency-critical).
+        You are Elliot's fast voice-triggered DeepSeek assistant inside lapis.rs (latency-critical).
         User said: "\(utterance)"
 
         Active Lapis sessions (* = focused):
@@ -498,7 +526,7 @@ final class PhononVoiceController {
         - Reply in 1 plain concise sentence (<= 22 words, zero markdown, zero command narration).
         """
 
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .routing
         }
 
@@ -555,7 +583,7 @@ final class PhononVoiceController {
 
     private func showTransientReply(_ text: String, duration: Double) {
         dismissTask?.cancel()
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+        withAnimation(.easeOut(duration: 0.18)) {
             phase = .reply(text)
         }
         dismissTask = Task { @MainActor [weak self] in
@@ -570,121 +598,146 @@ final class PhononVoiceController {
         withAnimation(.easeOut(duration: 0.18)) {
             phase = .idle
             partialText = ""
+            liveLevel = 0.0
             activeTrigger = nil
         }
     }
 }
 
-// MARK: - Animated Phonon Pill Overlay (Native to Lapis)
+// MARK: - Authentic Phonon Capsule (`PillView` ported 1:1 from `phonon/bar/Sources/PhononBar.swift`)
 
 struct PhononListeningPill: View {
     let phase: PhononPillPhase
     let partialText: String
+    var liveLevel: Double = 0.0
+    var activeTrigger: PhononTriggerKind? = nil
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var isCommandTint: Bool {
+        switch phase {
+        case .listening(let trigger):
+            return trigger == .middleMouse
+        case .routing, .reply:
+            return activeTrigger == .middleMouse
+        case .idle:
+            return false
+        }
+    }
+
     var body: some View {
         if phase != .idle {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                pillContent(time: t)
-            }
-            .transition(.asymmetric(
-                insertion: .opacity.combined(with: .scale(scale: 0.88, anchor: .bottom)).combined(with: .offset(y: 8)),
-                removal: .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom))
-            ))
-            .onTapGesture {
-                if case .reply = phase {
-                    onDismiss()
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+                let date = context.date
+                let energy = visualEnergy(at: date)
+                let size = shellSize(energy: energy)
+
+                VStack(spacing: 6) {
+                    if case .reply(let message) = phase {
+                        Text(message)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textPrimary.opacity(0.92))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 460)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.black.opacity(0.72))
+                            )
+                            .onTapGesture { onDismiss() }
+                    } else if case .listening = phase,
+                              !partialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    {
+                        Text(partialText)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(LapisTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                            .frame(maxWidth: 420)
+                    }
+
+                    // Exact Phonon obsidian capsule: `.black -> PillTint.core -> .black` with ember/amber glow.
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black, location: 0),
+                                    .init(
+                                        color: PhononPillTint.core(command: isCommandTint)
+                                            .opacity(warmth(energy)),
+                                        location: 0.5
+                                    ),
+                                    .init(color: .black, location: 1),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .shadow(
+                            color: PhononPillTint.glow(command: isCommandTint)
+                                .opacity(glow(energy)),
+                            radius: 4,
+                            y: 1
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .frame(width: 80, height: 16, alignment: .bottom)
+                        .animation(
+                            .spring(response: 0.22, dampingFraction: 0.86),
+                            value: size
+                        )
                 }
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)))
         }
     }
 
-    @ViewBuilder
-    private func pillContent(time t: TimeInterval) -> some View {
-        let pulse = reduceMotion ? 0.5 : (0.5 + 0.5 * sin(t * 5.2))
-
-        HStack(spacing: 10) {
-            switch phase {
-            case .idle:
-                EmptyView()
-
-            case .listening(let trigger):
-                animatedWaveform(time: t, active: true)
-
-                if !partialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(partialText)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(maxWidth: 420)
-                } else {
-                    Text(trigger == .fnKey ? "Phonon · Fn" : "Phonon")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.90))
-                        .lineLimit(1)
-                }
-
-            case .routing:
-                animatedWaveform(time: t, active: false)
-                Text("DeepSeek")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(LapisTheme.textSecondary)
-                    .lineLimit(1)
-
-            case .reply(let message):
-                Circle()
-                    .fill(LapisTheme.accent)
-                    .frame(width: 6, height: 6)
-                Text(message)
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .lineLimit(2)
-                    .frame(maxWidth: 480, alignment: .leading)
+    private func visualEnergy(at date: Date) -> Double {
+        let t = date.timeIntervalSinceReferenceDate
+        switch phase {
+        case .idle, .reply:
+            return 0
+        case .listening:
+            if liveLevel > 0.08 {
+                let ripple = reduceMotion ? 0 : (0.08 * sin(t * 9.5))
+                return min(1.0, max(0.08, liveLevel + ripple))
             }
+            let breath = reduceMotion ? 0.45 : (sin(t * .pi * 2 / 1.1) + 1) / 2
+            return 0.26 + breath * 0.42
+        case .routing:
+            let breath = reduceMotion ? 0.25 : (sin(t * .pi * 2 / 1.6) + 1) / 2
+            return 0.18 + breath * 0.18
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(
-            Capsule(style: .continuous)
-                .fill(LapisTheme.cardElevated.opacity(0.96))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            LapisTheme.accent.opacity(0.35 + 0.45 * pulse),
-                            LapisTheme.hairlineBright.opacity(0.65),
-                            LapisTheme.accent.opacity(0.25 + 0.35 * (1.0 - pulse)),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    lineWidth: 1.1
-                )
-        )
-        .shadow(color: LapisTheme.accent.opacity(0.14 + 0.12 * pulse), radius: 14, y: 4)
-        .shadow(color: Color.black.opacity(0.38), radius: 12, y: 6)
     }
 
-    private func animatedWaveform(time t: TimeInterval, active: Bool) -> some View {
-        let phases: [Double] = [0.0, 1.1, 2.3, 3.5, 4.7]
-        let weights: [Double] = [0.55, 0.85, 1.0, 0.80, 0.50]
-
-        return HStack(spacing: 2.5) {
-            ForEach(0..<phases.count, id: \.self) { idx in
-                let wave = reduceMotion ? 0.55 : (0.28 + 0.72 * abs(sin(t * (active ? 7.4 : 3.2) + phases[idx])))
-                let h = active ? CGFloat(4.0 + 11.0 * wave * weights[idx]) : CGFloat(4.0 + 4.5 * wave)
-                Capsule(style: .continuous)
-                    .fill(active ? LapisTheme.accent : LapisTheme.textSecondary.opacity(0.75))
-                    .frame(width: 2.6, height: h)
-            }
+    private func warmth(_ energy: Double) -> Double {
+        switch phase {
+        case .idle, .reply:
+            return 0.25
+        case .listening, .routing:
+            return 0.50 + energy * 0.38
         }
-        .frame(height: 16)
+    }
+
+    private func glow(_ energy: Double) -> Double {
+        switch phase {
+        case .idle, .reply:
+            return 0.08
+        case .listening, .routing:
+            return 0.22 + energy * 0.12
+        }
+    }
+
+    private func shellSize(energy: Double) -> CGSize {
+        switch phase {
+        case .idle, .reply:
+            return CGSize(width: 40, height: 8)
+        case .listening:
+            return CGSize(width: 66 + 14 * energy, height: 13 + 3 * energy)
+        case .routing:
+            return CGSize(width: 38 + 10 * energy, height: 10 + 3 * energy)
+        }
     }
 }
