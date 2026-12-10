@@ -251,6 +251,7 @@ final class PhononVoiceController {
     var phase: PhononPillPhase = .idle
     var partialText: String = ""
     var liveLevel: Double = 0.0
+    var hasLiveLevel: Bool = false
     var activeTrigger: PhononTriggerKind? = nil
 
     private let socket = PhononCaptureSocket()
@@ -274,6 +275,7 @@ final class PhononVoiceController {
         socket.onLevel = { [weak self] level in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.hasLiveLevel = true
                 self.liveLevel = min(1.0, max(0.0, level))
             }
         }
@@ -599,6 +601,7 @@ final class PhononVoiceController {
             phase = .idle
             partialText = ""
             liveLevel = 0.0
+            hasLiveLevel = false
             activeTrigger = nil
         }
     }
@@ -610,6 +613,7 @@ struct PhononListeningPill: View {
     let phase: PhononPillPhase
     let partialText: String
     var liveLevel: Double = 0.0
+    var hasLiveLevel: Bool = false
     var activeTrigger: PhononTriggerKind? = nil
     let onDismiss: () -> Void
 
@@ -700,9 +704,8 @@ struct PhononListeningPill: View {
         case .idle, .reply:
             return 0
         case .listening:
-            if liveLevel > 0.08 {
-                let ripple = reduceMotion ? 0 : (0.08 * sin(t * 9.5))
-                return min(1.0, max(0.08, liveLevel + ripple))
+            if hasLiveLevel {
+                return min(1.0, max(0.08, liveLevel))
             }
             let breath = reduceMotion ? 0.45 : (sin(t * .pi * 2 / 1.1) + 1) / 2
             return 0.26 + breath * 0.42

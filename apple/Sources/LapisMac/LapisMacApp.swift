@@ -866,6 +866,7 @@ struct ContentView: View {
                         phase: phononVoice.phase,
                         partialText: phononVoice.partialText,
                         liveLevel: phononVoice.liveLevel,
+                        hasLiveLevel: phononVoice.hasLiveLevel,
                         activeTrigger: phononVoice.activeTrigger,
                         onDismiss: { phononVoice.dismiss() }
                     )
