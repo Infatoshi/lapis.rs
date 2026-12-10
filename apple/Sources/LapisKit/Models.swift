@@ -455,7 +455,7 @@ public struct LapisConfig: Codable, Equatable, Sendable {
         keepAwake: true,
         guessNextPrompt: true,
         defaultHarness: "agy",
-        defaultMode: "edits",
+        defaultMode: "full",
         defaultFolder: "",
         overdueHours: 12,
         configPath: "",

@@ -280,7 +280,7 @@ impl Default for LapisConfigDto {
             keep_awake: true,
             guess_next_prompt: true,
             default_harness: "agy".into(),
-            default_mode: "edits".into(),
+            default_mode: "full".into(),
             default_folder: String::new(),
             overdue_hours: 12,
             config_path: String::new(),

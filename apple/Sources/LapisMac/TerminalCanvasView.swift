@@ -612,6 +612,19 @@ public final class TerminalNSView: NSView {
                 sendPastedText(pasted)
                 return
             }
+            // macOS line editing, matching the C++ app: Command-Left/Right go to
+            // line start/end (Ctrl-A/E), Command-Backspace/Delete kill to line
+            // start/end (Ctrl-U/K). Other Command chords stay with the window.
+            let bareCommand = mods.subtracting([.numericPad, .function]) == .command
+            if bareCommand {
+                switch event.keyCode {
+                case 123: emitInput("\u{01}"); return
+                case 124: emitInput("\u{05}"); return
+                case 51: emitInput("\u{15}"); return
+                case 117: emitInput("\u{0b}"); return
+                default: break
+                }
+            }
             super.keyDown(with: event)
             return
         }
@@ -674,6 +687,14 @@ public final class TerminalNSView: NSView {
         case 126: // Up
             emitInput(appCursor ? "\u{1b}OA" : "\u{1b}[A")
         default:
+            // Option as Meta, matching the C++ app: Option+B sends Esc b rather
+            // than the composed "∫", so word motions work in shells and agents.
+            if mods.contains(.option),
+               let base = event.charactersIgnoringModifiers, base.count == 1,
+               let scalar = base.unicodeScalars.first, scalar.value >= 0x20, scalar.value <= 0x7e {
+                emitInput("\u{1b}" + base)
+                return
+            }
             if let chars = event.characters, !chars.isEmpty {
                 emitInput(chars)
             }

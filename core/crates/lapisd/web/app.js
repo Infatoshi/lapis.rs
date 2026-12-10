@@ -24,6 +24,7 @@
     { id: 'amber', label: 'Amber', isLight: false, chromeRadius: 0, window: '#090806', panel: '#0d0b09', stage: '#12100d', card: '#181511', elevated: '#201c16', hover: '#252019', selected: '#2b241b', border: '#2d261d', borderBright: '#423729', text: '#f2eadc', muted: '#a69882', subtle: '#6e6352', accent: '#e59b4b', activity: '#e5b063', attention: '#e59b4b', fault: '#e0705f', added: '#7fa86a', removed: '#c46a5b' },
     { id: 'contrast', label: 'Contrast', isLight: false, chromeRadius: 0, window: '#000000', panel: '#050505', stage: '#0a0a0a', card: '#121212', elevated: '#1a1a1a', hover: '#1f1f1f', selected: '#262626', border: '#3a3a3a', borderBright: '#5a5a5a', text: '#ffffff', muted: '#b8b8b8', subtle: '#7a7a7a', accent: '#7aa2f7', activity: '#5ec2e8', attention: '#f0b949', fault: '#ff6b6b', added: '#4fb57a', removed: '#f85149' },
     { id: 'oled', label: 'OLED', isLight: false, chromeRadius: 2, window: '#000000', panel: '#000000', stage: '#000000', card: '#0b0b0b', elevated: '#141414', hover: '#171717', selected: '#1d1d1d', border: '#1d1d1d', borderBright: '#2e2e2e', text: '#e6e6e6', muted: '#8a8a8a', subtle: '#555555', accent: '#7aa2f7', activity: '#60a5fa', attention: '#e59b4b', fault: '#ef6b73', added: '#4fb57a', removed: '#d0605e' },
+    { id: 'rust', label: 'Rust', isLight: false, chromeRadius: 2, window: '#120b0c', panel: '#150d0f', stage: '#110a0b', card: '#1b1214', elevated: '#231618', hover: '#291a1d', selected: '#331f23', border: '#382226', borderBright: '#543137', text: '#f3e8ea', muted: '#b08f94', subtle: '#785b60', accent: '#e05a47', activity: '#f07b67', attention: '#e59b4b', fault: '#ff6b6b', added: '#6ec48c', removed: '#f06060' },
   ];
 
   const CATEGORY_SWATCHES = [
@@ -145,7 +146,7 @@
       keepAwake: true,
       guessNextPrompt: true,
       defaultHarness: 'agy',
-      defaultMode: 'edits',
+      defaultMode: 'full',
       defaultFolder: '',
       overdueHours: 12,
       configPath: '',
@@ -2856,7 +2857,7 @@
     let harnessId = state.config.defaultHarness || 'agy';
     let modelId = '';
     let effort = 'high';
-    let mode = state.config.defaultMode || 'edits';
+    let mode = state.config.defaultMode || 'full';
     let directory = state.config.defaultFolder || (currentSession() ? currentSession().cwd : '~');
     let title = '';
     let category = defaultCategory || (currentSession() ? currentSession().category : (state.categories[0] ? state.categories[0].name : 'general'));
@@ -3053,7 +3054,7 @@
             ${['system', 'dark', 'light'].map(v => `<button class="seg-btn${cfg.appearance === v ? ' is-active' : ''}" type="button" data-cfg-app="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}
           </div>
         </div></div>` : '',
-        showRow('appearance', 'window theme lapis graphite daylight solarized amber contrast oled') ? `<div class="setting-card">
+        showRow('appearance', 'window theme lapis graphite daylight solarized amber contrast oled rust') ? `<div class="setting-card">
           <div class="setting-label">Window theme</div><div class="setting-detail">Sidebar, chrome surfaces, borders, and focus accents.</div>
           <div class="theme-swatch-grid">
             ${WINDOW_THEMES.map(w => `<button class="theme-swatch-btn${cfg.windowTheme === w.id ? ' is-active' : ''}" type="button" data-cfg-win="${w.id}">
@@ -3122,7 +3123,7 @@
           <div class="setting-row" style="margin-bottom:10px">
             <div><div class="setting-label">Default mode</div></div>
             <select class="select-input" style="width:180px" data-cfg-select="defaultMode">
-              ${['edits', 'auto', 'plan', 'full-access'].map(m => `<option value="${m}" ${cfg.defaultMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${['edits', 'auto', 'plan', 'full'].map(m => `<option value="${m}" ${cfg.defaultMode === m ? 'selected' : ''}>${m}</option>`).join('')}
             </select>
           </div>
           <div class="setting-row">

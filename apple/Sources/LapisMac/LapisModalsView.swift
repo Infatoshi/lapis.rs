@@ -202,7 +202,7 @@ struct NewAgentWizardView: View {
     @State private var selectedHarness: String = "agy"
     @State private var selectedModel: String = ""
     @State private var selectedEffort: String = "high"
-    @State private var selectedMode: String = "edits"
+    @State private var selectedMode: String = "full"
     @State private var directory: String = ""
     @State private var title: String = ""
     @State private var category: String = "general"
@@ -353,7 +353,7 @@ struct NewAgentWizardView: View {
             if let idx = Self.canonicalHarnesses.firstIndex(where: { $0.id == defHarness }) {
                 selectedHarnessIndex = idx
             }
-            selectedMode = store.config.defaultMode.isEmpty ? "edits" : store.config.defaultMode
+            selectedMode = store.config.defaultMode.isEmpty ? "full" : store.config.defaultMode
             directory = store.selectedSession?.cwd.isEmpty == false
                 ? (store.selectedSession?.cwd ?? "")
                 : store.config.defaultFolder

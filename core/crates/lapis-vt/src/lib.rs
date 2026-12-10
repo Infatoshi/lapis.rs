@@ -40,6 +40,14 @@ unsafe extern "C" {
     fn lapis_vt_resize(vt: *mut c_void, cols: u16, rows: u16) -> i32;
     fn lapis_vt_scroll_viewport(vt: *mut c_void, delta: i32);
     fn lapis_vt_scroll_to_bottom(vt: *mut c_void);
+    fn lapis_vt_encode_wheel(
+        vt: *mut c_void,
+        steps: i32,
+        col: u16,
+        row: u16,
+        out: *mut u8,
+        cap: usize,
+    ) -> std::os::raw::c_long;
     fn lapis_vt_format_plain(vt: *mut c_void, out_ptr: *mut *mut u8, out_len: *mut usize) -> i32;
     fn lapis_vt_free_buf(ptr: *mut u8, len: usize);
     fn lapis_vt_extract_frame(
@@ -153,6 +161,22 @@ impl VtTerminal {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Bytes a wheel turn sends to a full-screen program (`steps > 0` back/up,
+    /// `steps < 0` forward/down): mouse wheel events when the program tracks
+    /// the mouse, arrow keys on the alternate screen, and empty on the primary
+    /// screen, whose history the viewport scrolls instead.
+    pub fn encode_wheel(&self, steps: i32, col: u16, row: u16) -> Vec<u8> {
+        let mut buf = vec![0u8; 64 * 32];
+        let n = unsafe {
+            lapis_vt_encode_wheel(self.raw, steps, col, row, buf.as_mut_ptr(), buf.len())
+        };
+        if n <= 0 {
+            return Vec::new();
+        }
+        buf.truncate(n as usize);
+        buf
+    }
+
     pub fn plain_text(&self) -> Result<String, String> {
         let mut ptr: *mut u8 = ptr::null_mut();
         let mut len: usize = 0;
@@ -262,6 +286,24 @@ impl Drop for VtTerminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Mirrors the C++ session service's wheel_input test.
+    #[test]
+    fn wheel_reaches_full_screen_programs() {
+        let mut vt = VtTerminal::new(12, 4).expect("create vt");
+        assert!(vt.encode_wheel(1, 0, 0).is_empty(), "primary screen took the wheel");
+        vt.write_bytes(b"\x1b[?1049h");
+        assert_eq!(vt.encode_wheel(1, 0, 0), b"\x1b[A\x1b[A\x1b[A");
+        assert_eq!(vt.encode_wheel(-1, 0, 0), b"\x1b[B\x1b[B\x1b[B");
+        vt.write_bytes(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(vt.encode_wheel(2, 4, 2), b"\x1b[<64;5;3M\x1b[<64;5;3M");
+        assert_eq!(vt.encode_wheel(-1, 99, 99), b"\x1b[<65;12;4M");
+        assert_eq!(vt.encode_wheel(i32::MIN, 4, 2), vt.encode_wheel(-64, 4, 2));
+        vt.write_bytes(b"\x1b[?1006l");
+        assert_eq!(vt.encode_wheel(1, 0, 0), [b'\x1b', b'[', b'M', 32 + 64, b'!', b'!']);
+        vt.write_bytes(b"\x1b[?1000l\x1b[?1049l");
+        assert!(vt.encode_wheel(1, 0, 0).is_empty(), "wheel reached a program that left");
+    }
 
     #[test]
     fn feeds_ansi_and_formats_plain_text() {

@@ -392,6 +392,30 @@ final class LapisThemeStore {
             added: "#4fb57a",
             removed: "#d0605e"
         ),
+        LapisWindowTheme(
+            id: "rust",
+            label: "Rust",
+            isLight: false,
+            chromeRadius: 2,
+            window: "#120b0c",
+            panel: "#150d0f",
+            stage: "#110a0b",
+            card: "#1b1214",
+            elevated: "#231618",
+            hover: "#291a1d",
+            selected: "#331f23",
+            border: "#382226",
+            borderBright: "#543137",
+            text: "#f3e8ea",
+            muted: "#b08f94",
+            subtle: "#785b60",
+            accent: "#e05a47",
+            activity: "#f07b67",
+            attention: "#e59b4b",
+            fault: "#ff6b6b",
+            added: "#6ec48c",
+            removed: "#f06060"
+        ),
     ]
 
     static let categorySwatches: [LapisCategorySwatch] = [

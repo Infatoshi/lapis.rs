@@ -132,6 +132,12 @@ struct SettingsModalView: View {
             focusedBorder: "#62d6c2", text: "#e6e6e6", mutedText: "#8e8e8e",
             activity: "#6aa6ff", attention: "#ffb454", fault: "#ff6f86"
         ),
+        WindowThemeSpec(
+            id: "rust", label: "Rust", isLight: false,
+            background: "#110a0b", surface: "#150d0f", card: "#1b1214", border: "#382226",
+            focusedBorder: "#e05a47", text: "#f3e8ea", mutedText: "#b08f94",
+            activity: "#f07b67", attention: "#e59b4b", fault: "#ff6b6b"
+        ),
     ]
 
     private static let threadThemes: [ThreadThemeSpec] = [

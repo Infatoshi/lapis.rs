@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DAEMON_BIN="$ROOT/build/LapisNext.app/Contents/MacOS/lapisd"
+DAEMON_BIN="$ROOT/build/lapis-rust.app/Contents/MacOS/lapisd"
 LABEL="com.infatoshi.lapis-next.daemon"
 RUNTIME_DIR="$HOME/.lapis-next/runtime"
 SOCK_PATH="$RUNTIME_DIR/lapisd.sock"

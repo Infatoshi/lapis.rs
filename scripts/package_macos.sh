@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_DIR="$ROOT/build/LapisNext.app"
+APP_DIR="$ROOT/build/lapis-rust.app"
 SIGN_ID="${LAPIS_SIGN_IDENTITY:-}"
 
 if command -v sccache >/dev/null 2>&1; then
@@ -22,7 +22,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$ROOT/apple/.build/release/LapisMac" "$APP_DIR/Contents/MacOS/LapisMac"
 cp "$ROOT/core/target/release/lapisd" "$APP_DIR/Contents/MacOS/lapisd"
-cp "$ROOT/assets/lapis.icns" "$APP_DIR/Contents/Resources/lapis.icns"
+cp "$ROOT/assets/lapis-rust.icns" "$APP_DIR/Contents/Resources/lapis.icns"
 chmod +x "$APP_DIR/Contents/MacOS/LapisMac" "$APP_DIR/Contents/MacOS/lapisd"
 
 cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
@@ -32,16 +32,18 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>lapis</string>
     <key>CFBundleExecutable</key>
     <string>LapisMac</string>
     <key>CFBundleIconFile</key>
     <string>lapis</string>
     <key>CFBundleIdentifier</key>
-    <string>com.infatoshi.lapis-next</string>
+    <string>dev.lapis.rust</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>LapisNext</string>
+    <string>lapis</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

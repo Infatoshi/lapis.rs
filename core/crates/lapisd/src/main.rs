@@ -463,6 +463,41 @@ impl DaemonState {
         }
     }
 
+    /// Derive working/idle for sessions this daemon launched from their PTY
+    /// output, like the C++ app does for terminal agents. Without this, a
+    /// prompt sets "working" and nothing ever clears it. Returns true when a
+    /// turn finished on this pass.
+    fn refresh_local_status(&mut self, now: u64) -> bool {
+        let mut finished_any = false;
+        let focused = self.focused_id.clone();
+        for (id, rec) in self.sessions.iter_mut() {
+            if rec.mirrored {
+                continue;
+            }
+            let Some(pty) = &rec.pty else { continue };
+            if !pty.is_alive() {
+                continue;
+            }
+            let (burst, last_output_ms) = pty.output_activity(now);
+            let was_working = rec.status.eq_ignore_ascii_case("working");
+            // A just-sent prompt counts as working until output has been quiet
+            // for QUIET_MS after it.
+            let since_signal = now.saturating_sub(last_output_ms.max(rec.turn_started_at_ms));
+            let now_working = burst || (was_working && since_signal < pty::QUIET_MS);
+            if now_working && !was_working {
+                rec.status = "working".into();
+                rec.turn_started_at_ms = now;
+            } else if was_working && !now_working {
+                rec.status = "idle".into();
+                finished_any = true;
+                if focused.as_deref() != Some(id.as_str()) {
+                    rec.unseen = true;
+                }
+            }
+        }
+        finished_any
+    }
+
     fn acknowledge_all(&mut self) {
         let ids: Vec<String> = self.sessions.keys().cloned().collect();
         for id in ids {
@@ -792,7 +827,7 @@ fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
             flags: 0,
         }],
         vec![StyledRunDto {
-            text: "  or press ⌘T / ⌘⇧N to launch a native libghostty-vt PTY session inside LapisNext.".into(),
+            text: "  or press ⌘T / ⌘⇧N to launch a native libghostty-vt PTY session inside lapis.".into(),
             fg: 0xD97757,
             bg,
             flags: 0,
@@ -825,6 +860,12 @@ fn build_harness_launch(
     mode: Option<&str>,
     resume_id: Option<&str>,
 ) -> (String, Vec<String>) {
+    // Default to full access (bypass permissions), like the C++ app; the web
+    // settings page historically wrote "full-access" for the same mode.
+    let mode = Some(match mode.filter(|m| !m.is_empty()).unwrap_or("full") {
+        "full-access" => "full",
+        m => m,
+    });
     if let Some(prog) = program_override {
         if let Some(args) = args_override {
             return (prog, args);
@@ -856,6 +897,13 @@ fn build_harness_launch(
             if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
                 args.extend(["--conversation".into(), r.to_string()]);
             }
+            // Same flags as the C++ app's mode table.
+            match mode.unwrap_or("full") {
+                "full" => args.push("--dangerously-skip-permissions".into()),
+                "auto" => args.extend(["--mode".into(), "auto".into()]),
+                "plan" => args.extend(["--mode".into(), "plan".into()]),
+                _ => args.extend(["--mode".into(), "accept-edits".into()]),
+            }
             resolve_bin("agy")
         }
         "claude" => {
@@ -866,8 +914,9 @@ fn build_harness_launch(
                 let eff = if e == "xhigh" { "high" } else { e };
                 args.extend(["--effort".into(), eff.to_string()]);
             }
-            match mode.unwrap_or("edits") {
+            match mode.unwrap_or("full") {
                 "auto" => args.extend(["--permission-mode".into(), "auto".into()]),
+                "plan" => args.extend(["--permission-mode".into(), "plan".into()]),
                 "full" => args.extend(["--permission-mode".into(), "bypassPermissions".into()]),
                 _ => args.extend(["--permission-mode".into(), "acceptEdits".into()]),
             }
@@ -891,7 +940,7 @@ fn build_harness_launch(
             if let Some(e) = effort.filter(|s| !s.is_empty()) {
                 args.extend(["-c".into(), format!("model_reasoning_effort={e}")]);
             }
-            match mode.unwrap_or("edits") {
+            match mode.unwrap_or("full") {
                 "full" => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
                 "auto" => args.extend(["-a".into(), "never".into(), "-s".into(), "workspace-write".into()]),
                 _ => args.extend(["-a".into(), "on-request".into(), "-s".into(), "workspace-write".into()]),
@@ -981,6 +1030,14 @@ fn spawn_native_session(
     let category = category.unwrap_or_else(|| "general".into());
     let remote_host = remote_host.unwrap_or_default();
     let cwd = cwd.unwrap_or_else(|| env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()));
+    // No explicit mode: use the configured default approval mode.
+    let mode = mode.filter(|m| !m.is_empty()).or_else(|| {
+        state
+            .lock()
+            .ok()
+            .map(|g| g.config.default_mode.clone())
+            .filter(|m| !m.is_empty())
+    });
     let (raw_program, raw_args) = build_harness_launch(
         &harness,
         program,
@@ -2601,6 +2658,23 @@ fn run_daemon(
                 let snapshot = load_live_lapis_mirror();
                 if let Ok(mut guard) = st.lock() {
                     guard.apply_mirror_snapshot(snapshot, true);
+                }
+            }
+        });
+    }
+
+    {
+        // Working/idle for locally launched sessions, from PTY output.
+        let st = Arc::clone(&state);
+        let sd = Arc::clone(&shutdown);
+        thread::spawn(move || {
+            while !sd.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(500));
+                if let Ok(mut guard) = st.lock()
+                    && guard.refresh_local_status(now_ms())
+                    && guard.config.finish_sound
+                {
+                    usage_meter::play_chime_kind("finished");
                 }
             }
         });

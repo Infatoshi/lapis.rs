@@ -346,3 +346,98 @@ int lapis_vt_extract_frame(LapisVt* vt, LapisVtFrameMeta* meta, LapisVtCell** ou
 void lapis_vt_free_cells(LapisVtCell* cells) {
     free(cells);
 }
+
+static int append_bytes(char* out, size_t cap, size_t* len, const char* src, size_t n) {
+    if (*len + n > cap) {
+        return -1;
+    }
+    memcpy(out + *len, src, n);
+    *len += n;
+    return 0;
+}
+
+/* Encode a wheel turn for a full-screen program, matching the C++ session
+ * service: mouse wheel events in the program's requested format when mouse
+ * tracking is on, arrow keys (3 per notch) on the alternate screen otherwise,
+ * and nothing on the primary screen (the view scrolls history instead).
+ * steps > 0 scrolls back (up), steps < 0 forward (down). Returns bytes written,
+ * 0 when the program takes no wheel input, or -1 on error. */
+long lapis_vt_encode_wheel(LapisVt* vt, int32_t steps, uint16_t col, uint16_t row,
+                           char* out, size_t cap) {
+    if (!vt || !vt->terminal || !out || steps == 0) {
+        return 0;
+    }
+    const int32_t max_notches = 64;
+    int32_t bounded = steps > max_notches ? max_notches : (steps < -max_notches ? -max_notches : steps);
+    int32_t notches = bounded < 0 ? -bounded : bounded;
+    size_t len = 0;
+
+    bool reporting = false;
+    ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &reporting);
+    if (reporting) {
+        uint16_t cols = 0, rows = 0;
+        ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols);
+        ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows);
+        GhosttyMouseEncoder enc = NULL;
+        GhosttyMouseEvent ev = NULL;
+        if (ghostty_mouse_encoder_new(NULL, &enc) != GHOSTTY_SUCCESS) {
+            return -1;
+        }
+        if (ghostty_mouse_event_new(NULL, &ev) != GHOSTTY_SUCCESS) {
+            ghostty_mouse_encoder_free(enc);
+            return -1;
+        }
+        /* Positions are given in cells, so one cell is one pixel. */
+        GhosttyMouseEncoderSize size;
+        memset(&size, 0, sizeof(size));
+        size.size = sizeof(size);
+        size.screen_width = cols;
+        size.screen_height = rows;
+        size.cell_width = 1;
+        size.cell_height = 1;
+        ghostty_mouse_encoder_setopt_from_terminal(enc, vt->terminal);
+        ghostty_mouse_encoder_setopt(enc, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+        ghostty_mouse_event_set_action(ev, GHOSTTY_MOUSE_ACTION_PRESS);
+        ghostty_mouse_event_set_button(ev, steps > 0 ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE);
+        ghostty_mouse_event_set_mods(ev, 0);
+        uint16_t max_col = cols > 0 ? cols - 1 : 0;
+        uint16_t max_row = rows > 0 ? rows - 1 : 0;
+        GhosttyMousePosition pos;
+        pos.x = (float)(col < max_col ? col : max_col) + 0.5f;
+        pos.y = (float)(row < max_row ? row : max_row) + 0.5f;
+        ghostty_mouse_event_set_position(ev, pos);
+        long rc = 0;
+        for (int32_t i = 0; i < notches; ++i) {
+            char buf[64];
+            size_t written = 0;
+            if (ghostty_mouse_encoder_encode(enc, ev, buf, sizeof(buf), &written) != GHOSTTY_SUCCESS ||
+                written > sizeof(buf) || append_bytes(out, cap, &len, buf, written) != 0) {
+                rc = -1;
+                break;
+            }
+        }
+        ghostty_mouse_event_free(ev);
+        ghostty_mouse_encoder_free(enc);
+        return rc < 0 ? -1 : (long)len;
+    }
+
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    if (screen != GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+        return 0;
+    }
+    GhosttyTerminalModeConfig mode_cfg;
+    memset(&mode_cfg, 0, sizeof(mode_cfg));
+    mode_cfg.mode = GHOSTTY_MODE_DECCKM;
+    bool app_cursor = false;
+    if (ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_MODE, &mode_cfg) == GHOSTTY_SUCCESS) {
+        app_cursor = mode_cfg.value;
+    }
+    const char* arrow = steps > 0 ? (app_cursor ? "\x1bOA" : "\x1b[A") : (app_cursor ? "\x1bOB" : "\x1b[B");
+    for (int32_t i = 0; i < notches * 3; ++i) {
+        if (append_bytes(out, cap, &len, arrow, 3) != 0) {
+            return -1;
+        }
+    }
+    return (long)len;
+}
