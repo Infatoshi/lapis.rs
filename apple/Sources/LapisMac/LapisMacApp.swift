@@ -43,6 +43,183 @@ struct LapisMacApp: App {
     init() {
         // Match WebKit -webkit-font-smoothing: antialiased on dark backgrounds (no CoreText fake-bolding).
         UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
+        Self.handleHeadlessSnapIfRequested()
+    }
+
+    private static func handleHeadlessSnapIfRequested() {
+        let args = CommandLine.arguments
+        guard let idx = args.firstIndex(of: "--snap-ui"), idx + 1 < args.count else { return }
+        let outPath = args[idx + 1]
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            let theme = LapisThemeStore.shared
+            let cfgPath = "\(NSHomeDirectory())/.lapis-next/lapis.json"
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
+               let cfg = try? JSONDecoder().decode(LapisConfig.self, from: data)
+            {
+                theme.apply(config: cfg)
+            }
+
+            let sampleSession = SessionInfo(
+                id: "snap-1",
+                title: "lapis",
+                category: "apps",
+                categoryColor: "#b69cff",
+                harness: "agy",
+                program: "/Users/infatoshi/.local/bin/agy",
+                cwd: "/Users/infatoshi/dev/lapis-swift",
+                cols: 100,
+                rows: 32,
+                alive: true,
+                pid: 0,
+                model: "Neon",
+                effort: "high",
+                viewMode: "thread",
+                status: "idle",
+                needsMe: false,
+                unseen: false,
+                judgeReason: "",
+                conversationPath: "",
+                remoteHost: "",
+                contextTokens: 263_517,
+                contextWindow: 1_048_576,
+                mirrored: true,
+                offer: OfferInfo(
+                    key: "snap-offer",
+                    text: "Run the offscreen check and verify the hover context ring and flowing Tab chip.",
+                    author: "GPT-6.2 Astra · high",
+                    seen: false
+                ),
+                attentionRequests: [],
+                turnStartedAtMs: 0,
+                queueMode: "immediate"
+            )
+            let sidebarSessions: [(String, String, String, Bool, Bool)] = [
+                ("apps", "lapis", "idle", true, false),
+                ("apps", "phonon", "working", false, false),
+                ("apps", "lapis-studio", "idle", false, true),
+                ("infinity", "brrr", "idle", false, true),
+                ("infinity", "main", "idle", false, false),
+                ("minecraft", "cs", "idle", false, true),
+                ("minecraft", "mkw/nsmbw", "idle", false, false),
+                ("quick Qs", "SI", "idle", false, true),
+                ("quick Qs", "taxes", "idle", false, true),
+            ]
+            let preview = HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(["apps", "infinity", "minecraft", "quick Qs"], id: \.self) { cat in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cat)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(LapisTheme.textTertiary)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 2)
+                            ForEach(sidebarSessions.filter { $0.0 == cat }, id: \.1) { row in
+                                HStack(spacing: 8) {
+                                    HarnessMark(harness: "agy", size: 14, tint: row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                    Text(row.1)
+                                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: row.3 ? .medium : .regular))
+                                        .foregroundStyle(row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                    Spacer()
+                                    if row.2 == "working" {
+                                        Circle().fill(LapisTheme.activity).frame(width: 5.5, height: 5.5)
+                                    } else if row.4 {
+                                        Circle().fill(LapisTheme.accent).frame(width: 5.5, height: 5.5)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: LapisTheme.store.sidebarRowHeight)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(row.3 ? LapisTheme.selectedBg : .clear))
+                                .padding(.horizontal, 8)
+                            }
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.top, 42)
+                .frame(width: 260, alignment: .topLeading)
+                .background(LapisTheme.sidebarBg)
+
+                ZStack(alignment: .bottom) {
+                    VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("How clean is the updated Lapis layout with hover-only context and flowing Tab?")
+                                .font(.system(size: 19))
+                                .foregroundStyle(LapisTheme.textPrimary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(LapisTheme.cardBg))
+                            Text("Sidebar rows now omit model names completely so models stay strictly in the active chat bar beside the Thread switch. Context usage collapses to the 15 pt ring until hovered, bottom hint text is gone, and Phonon responds to Fn or Middle Mouse with a native animated listening pill.")
+                                .font(.system(size: 20))
+                                .lineSpacing(5)
+                                .foregroundStyle(LapisTheme.textPrimary)
+                        }
+                        .frame(maxWidth: 740, alignment: .leading)
+                        .padding(.top, 56)
+
+                        Spacer()
+
+                        ComposerView(
+                            session: sampleSession,
+                            promptHistory: [],
+                            slashCommands: [],
+                            harnessCatalog: [],
+                            onSendPrompt: { _, _ in },
+                            onAcceptOffer: { _ in },
+                            onJumpNextAttention: {},
+                            onToggleView: {},
+                            onSelectModel: { _, _ in },
+                            onSwitchHarness: { _, _, _ in },
+                            onStop: {}
+                        )
+                        .frame(maxWidth: 740)
+                        .padding(.bottom, 74)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LapisTheme.stageBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(LapisTheme.hairline, lineWidth: 1))
+                    .padding(EdgeInsets(top: 14, leading: 0, bottom: 8, trailing: 8))
+
+                    PhononListeningPill(
+                        phase: .listening(trigger: .middleMouse),
+                        partialText: "jump to brrr and check what failed",
+                        onDismiss: {}
+                    )
+                    .padding(.bottom, 22)
+                }
+                .background(LapisTheme.sidebarBg)
+            }
+            .frame(width: 1440, height: 900)
+            .preferredColorScheme(.dark)
+
+            let host = NSHostingView(rootView: preview)
+            host.appearance = NSAppearance(named: .darkAqua)
+            host.frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+            host.layoutSubtreeIfNeeded()
+            if let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 2880,
+                pixelsHigh: 1800,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) {
+                rep.size = NSSize(width: 1440, height: 900)
+                host.cacheDisplay(in: host.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: outPath))
+                    print("snap-ui \(outPath) \(rep.pixelsWide)x\(rep.pixelsHigh) \(png.count) bytes")
+                    exit(0)
+                }
+            }
+            exit(1)
+        }
     }
 
     private var shouldHoldKeepAwake: Bool {
@@ -54,7 +231,7 @@ struct LapisMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Lapis Next") {
+        WindowGroup("lapis") {
             ContentView(
                 store: store,
                 activeModal: $activeModal,
@@ -361,7 +538,7 @@ struct LapisMacApp: App {
             if keepAwakeActivity == nil {
                 keepAwakeActivity = ProcessInfo.processInfo.beginActivity(
                     options: .idleSystemSleepDisabled,
-                    reason: "LapisNext active agent sessions (keepAwake)"
+                    reason: "lapis active agent sessions (keepAwake)"
                 )
             }
         } else if let activity = keepAwakeActivity {
@@ -458,6 +635,7 @@ struct ContentView: View {
     @State private var browserWidth: CGFloat = 440
     @State private var browserDragStartWidth: CGFloat? = nil
     @State private var showTerminalModelPicker: Bool = false
+    @State private var phononVoice = PhononVoiceController()
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -641,6 +819,22 @@ struct ContentView: View {
                 }
                 .zIndex(75)
             }
+
+            if phononVoice.phase != .idle {
+                VStack {
+                    Spacer()
+                    PhononListeningPill(
+                        phase: phononVoice.phase,
+                        partialText: phononVoice.partialText,
+                        onDismiss: { phononVoice.dismiss() }
+                    )
+                    .padding(.leading, showSidebar ? sidebarWidth : 0)
+                    .padding(.bottom, 18)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(true)
+                .zIndex(90)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .lapisToggleModelPicker)) { _ in
             if store.selectedSession?.viewMode != "thread" {
@@ -656,6 +850,10 @@ struct ContentView: View {
             if store.config.sidebarWidth >= 180 && store.config.sidebarWidth <= 460 {
                 sidebarWidth = CGFloat(store.config.sidebarWidth)
             }
+            phononVoice.attach(store: store)
+        }
+        .onDisappear {
+            phononVoice.detach()
         }
         .onChange(of: store.config.sidebarWidth) { _, newW in
             if dragStartWidth == nil && newW >= 180 && newW <= 460 {

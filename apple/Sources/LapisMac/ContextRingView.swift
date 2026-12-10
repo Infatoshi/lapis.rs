@@ -1,10 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Compact context window meter matching Lapis's `15×15pt` radial ring and monospaced readout.
+/// Compact `15×15pt` radial context ring. Stays quiet at rest and reveals the exact
+/// token count + percentage only on hover.
 struct ContextRingView: View {
     let tokens: UInt64
     let window: UInt64
+
+    @State private var isHovered: Bool = false
 
     private var ratio: Double {
         guard window > 0 else { return 0 }
@@ -28,58 +31,83 @@ struct ContextRingView: View {
             }
             return LapisTheme.fault.opacity(0.85)
         }
-        return LapisTheme.textSecondary
+        return isHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary
+    }
+
+    private var hoverReadout: String {
+        "\(Self.formatCompact(tokens)) / \(Self.formatCompact(window)) · \(percentage)%"
     }
 
     var body: some View {
         if tokens > 0, window > 0 {
-            HStack(spacing: 6) {
-                Canvas { context, size in
-                    let lineWidth: CGFloat = 2.2
-                    let diameter = min(size.width, size.height) - lineWidth
-                    let rect = CGRect(
-                        x: (size.width - diameter) * 0.5,
-                        y: (size.height - diameter) * 0.5,
-                        width: diameter,
-                        height: diameter
-                    )
-                    let center = CGPoint(x: rect.midX, y: rect.midY)
-                    let radius = diameter * 0.5
+            Canvas { context, size in
+                let lineWidth: CGFloat = 2.2
+                let diameter = min(size.width, size.height) - lineWidth
+                let rect = CGRect(
+                    x: (size.width - diameter) * 0.5,
+                    y: (size.height - diameter) * 0.5,
+                    width: diameter,
+                    height: diameter
+                )
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                let radius = diameter * 0.5
 
-                    var trackPath = Path()
-                    trackPath.addEllipse(in: rect)
+                var trackPath = Path()
+                trackPath.addEllipse(in: rect)
+                context.stroke(
+                    trackPath,
+                    with: .color(LapisTheme.textPrimary.opacity(isHovered ? 0.24 : 0.15)),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+
+                if ratio > 0 {
+                    var progressPath = Path()
+                    progressPath.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(-90),
+                        endAngle: .degrees(-90 + 360 * ratio),
+                        clockwise: false
+                    )
                     context.stroke(
-                        trackPath,
-                        with: .color(LapisTheme.textPrimary.opacity(0.15)),
+                        progressPath,
+                        with: .color(fillColor),
                         style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                     )
-
-                    if ratio > 0 {
-                        var progressPath = Path()
-                        progressPath.addArc(
-                            center: center,
-                            radius: radius,
-                            startAngle: .degrees(-90),
-                            endAngle: .degrees(-90 + 360 * ratio),
-                            clockwise: false
-                        )
-                        context.stroke(
-                            progressPath,
-                            with: .color(fillColor),
-                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                        )
-                    }
                 }
-                .frame(width: 15, height: 15)
-
-                Text("\(percentage)% · \(Self.formatCompact(tokens)) / \(Self.formatCompact(window))")
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(LapisTheme.textSecondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
             }
-            .help("Context window: \(tokens) / \(window) tokens (\(percentage)%)")
+            .frame(width: 15, height: 15)
+            .padding(4)
+            .contentShape(Circle())
+            .overlay(alignment: .top) {
+                if isHovered {
+                    Text(hoverReadout)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(LapisTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(LapisTheme.cardElevated)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(LapisTheme.hairlineBright, lineWidth: 1)
+                        )
+                        .shadow(color: Color.black.opacity(0.32), radius: 8, y: 3)
+                        .offset(y: -30)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                }
+            }
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Context usage \(percentage) percent, \(Self.formatCompact(tokens)) of \(Self.formatCompact(window))")
         }

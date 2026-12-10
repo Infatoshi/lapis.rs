@@ -514,10 +514,6 @@ struct SessionSidebarRow: View {
 
     @State private var isHovered: Bool = false
 
-    private var displayModel: String {
-        LapisTheme.displayModelName(session.model)
-    }
-
     private var rowBackground: Color {
         if isSelected || isMultiSelected {
             return LapisTheme.selectedBg
@@ -564,10 +560,6 @@ struct SessionSidebarRow: View {
                 }
 
                 Spacer(minLength: 4)
-
-                if !displayModel.isEmpty {
-                    EffortAuraText(displayModel, effort: session.effort, fontSize: LapisTheme.store.readoutFontSize, weight: .regular)
-                }
 
                 statusIndicator
             }

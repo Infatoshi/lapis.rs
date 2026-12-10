@@ -163,38 +163,16 @@ struct ComposerView: View {
         LapisTheme.isLight ? LapisTheme.cardBg : LapisTheme.stageBg
     }
 
-    private var footerCaption: String {
-        if isAgentBusy {
-            let isSteer = session.queueMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "steer"
-            if isSteer {
-                return "Return to steer · ⌘-Return to interrupt and send · Esc to stop"
-            }
-            return "Return to queue · ⌘-Return to send now · Esc to stop"
-        }
-        if session.offer != nil {
-            return "Tab to accept · Tab again to send · Esc for the terminal"
-        }
-        return "Return to send · Shift-Return for newline · Esc for the terminal"
-    }
-
     var body: some View {
-        VStack(alignment: .center, spacing: 6) {
-            composerCard
-                .overlay(alignment: .topLeading) {
-                    if let completion = activeCompletion {
-                        completionPopover(completion)
-                            .alignmentGuide(.top) { d in d[.bottom] + 8 }
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
+        composerCard
+            .overlay(alignment: .topLeading) {
+                if let completion = activeCompletion {
+                    completionPopover(completion)
+                        .alignmentGuide(.top) { d in d[.bottom] + 8 }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-
-            Text(footerCaption)
-                .font(.system(size: 12.5))
-                .foregroundStyle(LapisTheme.textTertiary)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-        }
-        .onAppear {
+            }
+            .onAppear {
             if isActiveSession {
                 focusRequestToken &+= 1
             }
@@ -253,14 +231,15 @@ struct ComposerView: View {
             ZStack(alignment: .topLeading) {
                 if draft.isEmpty {
                     if let offer = session.offer {
-                        Text(offer.text)
-                            .font(.system(size: LapisTheme.store.composerFontSize))
-                            .foregroundStyle(placeholderColor)
-                            .multilineTextAlignment(.leading)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                            .allowsHitTesting(false)
+                        FlowingTabOfferPreview(
+                            text: offer.text,
+                            fontSize: LapisTheme.store.composerFontSize,
+                            baseColor: placeholderColor
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .allowsHitTesting(false)
                     } else {
                         Text("Message the agent")
                             .font(.system(size: LapisTheme.store.composerFontSize))
@@ -396,23 +375,15 @@ struct ComposerView: View {
                 Button {
                     acceptOrSendOffer(focusEditor: true)
                 } label: {
-                    Text("from \(offer.author)")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(isOfferTagHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(isOfferTagHovered ? LapisTheme.textPrimary.opacity(0.06) : .clear)
-                        )
+                    TabOfferAttributionBadge(
+                        author: offer.author,
+                        isHovered: isOfferTagHovered
+                    )
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
                     isOfferTagHovered = hovering
                 }
-                .help("Click or press Tab to accept suggested prompt")
             }
 
             Spacer(minLength: 6)
@@ -1244,5 +1215,145 @@ final class ComposerNSTextView: NSTextView {
             return []
         }
         return urls.filter(\.isFileURL).map(\.path)
+    }
+}
+
+// MARK: - Animated Flowing Tab Prediction & Model Attribution
+
+/// Renders a Tab-predicted next prompt with a subtle flowing `Tab` capsule and a smooth
+/// luminous gradient wave sweeping through the predicted text.
+struct FlowingTabOfferPreview: View {
+    let text: String
+    let fontSize: CGFloat
+    let baseColor: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let cycle = 2.8
+            let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
+            let sweep = reduceMotion ? 0.45 : (-0.35 + t * 1.7)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                flowingTabChip(sweep: sweep)
+
+                Text(text)
+                    .font(.system(size: fontSize))
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(baseColor)
+                    .overlay {
+                        GeometryReader { geo in
+                            let w = max(geo.size.width, 1)
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: max(0, min(1, sweep - 0.18))),
+                                    .init(color: LapisTheme.textPrimary.opacity(0.62), location: max(0, min(1, sweep))),
+                                    .init(color: LapisTheme.accent.opacity(0.45), location: max(0, min(1, sweep + 0.06))),
+                                    .init(color: .clear, location: max(0, min(1, sweep + 0.22))),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: w, height: geo.size.height)
+                            .mask(
+                                Text(text)
+                                    .font(.system(size: fontSize))
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    private func flowingTabChip(sweep: Double) -> some View {
+        let localPhase = max(0, min(1, (sweep + 0.20) * 2.2))
+        let glow = sin(localPhase * .pi)
+        return HStack(spacing: 3) {
+            Text("Tab")
+                .font(.system(size: max(10, fontSize - 5.5), weight: .semibold, design: .rounded))
+            Image(systemName: "arrow.right")
+                .font(.system(size: max(8.5, fontSize - 7), weight: .semibold))
+                .offset(x: CGFloat(glow) * 1.6)
+        }
+        .foregroundStyle(
+            LapisTheme.textPrimary.opacity(0.58 + 0.34 * glow)
+        )
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            Capsule(style: .continuous)
+                .fill(LapisTheme.accent.opacity(0.11 + 0.14 * glow))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            LapisTheme.accent.opacity(0.28 + 0.42 * glow),
+                            LapisTheme.textPrimary.opacity(0.22 + 0.25 * glow),
+                            LapisTheme.accent.opacity(0.20),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 0.9
+                )
+        )
+        .fixedSize()
+    }
+}
+
+/// Shows only `<Model> · <thinking>` (never `"from ..."` and no `"Tab to accept"` clutter).
+struct TabOfferAttributionBadge: View {
+    let author: String
+    let isHovered: Bool
+
+    private var parsed: (model: String, thinking: String) {
+        var cleaned = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.lowercased().hasPrefix("from ") {
+            cleaned = String(cleaned.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let separators = [" · ", " • ", " - "]
+        for sep in separators {
+            if let range = cleaned.range(of: sep) {
+                let modelPart = String(cleaned[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let effortPart = String(cleaned[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (modelPart, effortPart)
+            }
+        }
+        return (cleaned, "")
+    }
+
+    var body: some View {
+        let info = parsed
+        HStack(spacing: 5) {
+            Circle()
+                .fill(LapisTheme.accent.opacity(isHovered ? 0.95 : 0.68))
+                .frame(width: 5, height: 5)
+
+            if !info.thinking.isEmpty {
+                EffortAuraText(
+                    "\(info.model) · \(info.thinking)",
+                    effort: info.thinking,
+                    fontSize: 12,
+                    weight: .medium
+                )
+            } else {
+                Text(info.model)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isHovered ? LapisTheme.textPrimary.opacity(0.08) : LapisTheme.textPrimary.opacity(0.03))
+        )
     }
 }
