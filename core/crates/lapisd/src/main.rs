@@ -3040,7 +3040,7 @@ mod tests {
             "test-1".into(),
             "echo-test".into(),
             "/bin/sh".into(),
-            vec!["-c".into(), "printf 'lapis-swift-pty-ok\\n'; sleep 0.2".into()],
+            vec!["-c".into(), "printf 'lapis-rs-pty-ok\\n'; sleep 0.2".into()],
             "/tmp".into(),
             80,
             24,
@@ -3051,12 +3051,12 @@ mod tests {
         for _ in 0..30 {
             thread::sleep(Duration::from_millis(25));
             captured = session.capture_plain().expect("capture");
-            if captured.contains("lapis-swift-pty-ok") {
+            if captured.contains("lapis-rs-pty-ok") {
                 break;
             }
         }
         assert!(
-            captured.contains("lapis-swift-pty-ok"),
+            captured.contains("lapis-rs-pty-ok"),
             "expected PTY output via libghostty-vt, got: {captured:?}"
         );
     }

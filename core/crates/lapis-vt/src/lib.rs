@@ -308,9 +308,9 @@ mod tests {
     #[test]
     fn feeds_ansi_and_formats_plain_text() {
         let mut vt = VtTerminal::new(80, 24).expect("create vt");
-        vt.write_bytes(b"\x1b[32mhello lapis-swift\x1b[0m\r\nsecond line");
+        vt.write_bytes(b"\x1b[32mhello lapis.rs\x1b[0m\r\nsecond line");
         let text = vt.plain_text().expect("format plain");
-        assert!(text.contains("hello lapis-swift"), "got: {text:?}");
+        assert!(text.contains("hello lapis.rs"), "got: {text:?}");
         assert!(text.contains("second line"), "got: {text:?}");
     }
 

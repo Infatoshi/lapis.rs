@@ -1,7 +1,7 @@
-# Lapis-Swift Architecture Spec
+# lapis.rs Architecture Spec
 
 ## Identity & Isolation
-- Owner: `github.com/Infatoshi/lapis-swift` (independent of `RESMP-DEV/lapis`).
+- Owner: `github.com/Infatoshi/lapis.rs` (independent of `RESMP-DEV/lapis`).
 - Runtime directory: `~/.lapis-next/` (override via `LAPIS_NEXT_HOME`), so development and benchmarks coexist safely beside live `/Applications/lapis.app`.
 
 ## Architecture

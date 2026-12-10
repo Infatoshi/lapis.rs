@@ -1,13 +1,13 @@
-# lapis-swift
+# lapis.rs
 
-Clean-sheet Swift + Rust rewrite of Lapis (`github.com/Infatoshi/lapis-swift`):
+Clean-sheet Rust + Swift rewrite of Lapis (`github.com/Infatoshi/lapis.rs`):
 
 - `core/lapis-vt`: Safe Rust wrapper over pinned `libghostty-vt` (C ABI via static archive).
 - `core/lapis-core`: Shared session, protocol, transcript, attention, and prediction domain types.
 - `core/lapisd`: Single per-user session daemon + CLI (`lapisd daemon|ls|spawn|send|capture|kill|stop`) using isolated runtime directory `~/.lapis-next/` by default.
 - `apple/LapisKit`: Shared Swift 6 package for macOS and iOS (`lapisd.sock` client, `@Observable` workspace store, model/effort aura tokens).
 - `apple/LapisMac`: Native AppKit + SwiftUI macOS desktop app.
-- `scripts/package_macos.sh`: Builds `lapisd` + `LapisMac` into a signed `build/LapisNext.app` bundle.
+- `scripts/package_macos.sh`: Builds `lapisd` + `LapisMac` into a signed `build/lapis-rust.app` bundle.
 
 ## Quick start
 

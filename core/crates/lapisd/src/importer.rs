@@ -21,7 +21,7 @@ pub struct ImportedAgent {
 }
 
 /// Reads `~/.lapis/runtime/workspace.json` (read-only) and resolves each agent's
-/// metadata and transcript file so `lapis-swift` can import live sessions cleanly.
+/// metadata and transcript file so `lapis.rs` can import live sessions cleanly.
 pub fn read_lapis_workspace(path: &Path) -> Result<Vec<ImportedAgent>, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let root: Value = serde_json::from_str(&raw).map_err(|e| format!("parse workspace.json: {e}"))?;

@@ -68,7 +68,7 @@ struct LapisMacApp: App {
                 categoryColor: "#b69cff",
                 harness: "agy",
                 program: "/Users/infatoshi/.local/bin/agy",
-                cwd: "/Users/infatoshi/dev/lapis-swift",
+                cwd: "/Users/infatoshi/dev/lapis.rs",
                 cols: 100,
                 rows: 32,
                 alive: true,
@@ -561,7 +561,7 @@ struct LapisMacApp: App {
             return override
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        for rel in ["dev/lapis-swift/core/target/release/lapisd", "dev/lapis-swift/core/target/debug/lapisd"] {
+        for rel in ["dev/lapis.rs/core/target/release/lapisd", "dev/lapis.rs/core/target/debug/lapisd"] {
             let candidate = (home as NSString).appendingPathComponent(rel)
             if FileManager.default.isExecutableFile(atPath: candidate) {
                 return candidate

@@ -12,7 +12,7 @@ pub use transcript::{
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Isolated runtime root (`~/.lapis-next` by default, override via `LAPIS_NEXT_HOME`)
-/// so `lapis-swift` never collides with live `~/.lapis` sessions during bring-up.
+/// so `lapis.rs` never collides with live `~/.lapis` sessions during bring-up.
 pub fn runtime_dir() -> PathBuf {
     if let Some(custom) = env::var_os("LAPIS_NEXT_HOME") {
         return PathBuf::from(custom).join("runtime");
