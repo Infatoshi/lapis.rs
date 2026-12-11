@@ -610,23 +610,9 @@ fn resolve_transcript_path(
             let arg_conv = extract_flag_value(args, &["--conversation", "--resume", "-r"])
                 .unwrap_or_default();
             let id = first_non_empty(&[conv_id.as_str(), managed_id, arg_conv.as_str()]);
-            if id.is_empty() {
-                return String::new();
-            }
-            let base = home_dir
-                .join(".gemini")
-                .join("antigravity-cli")
-                .join("brain")
-                .join(id)
-                .join(".system_generated")
-                .join("logs");
-            for name in ["transcript.jsonl", "transcript_full.jsonl"] {
-                let candidate = base.join(name);
-                if candidate.exists() {
-                    return candidate.to_string_lossy().into_owned();
-                }
-            }
-            String::new()
+            crate::transcript_locator::resolve_agy_transcript(home_dir, id)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
         }
         "claude" => {
             let arg_sess = extract_flag_value(args, &["--resume", "-r", "--session-id"])
@@ -640,7 +626,7 @@ fn resolve_transcript_path(
             if session_id.is_empty() {
                 return String::new();
             }
-            resolve_claude_transcript(home_dir, cwd, session_id)
+            crate::transcript_locator::resolve_claude_transcript(home_dir, cwd, session_id)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
         }
@@ -655,7 +641,7 @@ fn resolve_transcript_path(
             if thread_id.is_empty() {
                 return String::new();
             }
-            resolve_codex_transcript(home_dir, thread_id)
+            crate::transcript_locator::resolve_codex_transcript(home_dir, thread_id)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
         }
@@ -681,77 +667,6 @@ fn extract_codex_resume_arg(args: &[String]) -> Option<String> {
         }
     }
     extract_flag_value(args, &["--resume", "-r"])
-}
-
-fn encode_claude_project_dir(cwd: &str) -> String {
-    cwd.chars()
-        .map(|c| match c {
-            '/' | '.' | '_' | ' ' => '-',
-            other => other,
-        })
-        .collect()
-}
-
-fn resolve_claude_transcript(home_dir: &Path, cwd: &str, session_id: &str) -> Option<PathBuf> {
-    let projects_dir = home_dir.join(".claude").join("projects");
-    if !projects_dir.is_dir() {
-        return None;
-    }
-    let filename = format!("{session_id}.jsonl");
-    if !cwd.is_empty() {
-        let direct = projects_dir
-            .join(encode_claude_project_dir(cwd))
-            .join(&filename);
-        if direct.exists() {
-            return Some(direct);
-        }
-    }
-    let Ok(entries) = fs::read_dir(&projects_dir) else {
-        return None;
-    };
-    for entry in entries.flatten() {
-        let candidate = entry.path().join(&filename);
-        if candidate.exists() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-fn resolve_codex_transcript(home_dir: &Path, thread_id: &str) -> Option<PathBuf> {
-    let sessions_dir = home_dir.join(".codex").join("sessions");
-    if !sessions_dir.is_dir() {
-        return None;
-    }
-    let suffix = format!("{thread_id}.jsonl");
-    find_matching_file_desc(&sessions_dir, &suffix, 4)
-}
-
-fn find_matching_file_desc(dir: &Path, suffix: &str, max_depth: usize) -> Option<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return None;
-    };
-    let mut dirs = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && name.ends_with(suffix)
-            {
-                return Some(path);
-            }
-        } else if max_depth > 0 && path.is_dir() {
-            dirs.push(path);
-        }
-    }
-    // Search newest year/month/day folders first.
-    dirs.sort_by(|a, b| b.cmp(a));
-    for sub in dirs {
-        if let Some(found) = find_matching_file_desc(&sub, suffix, max_depth - 1) {
-            return Some(found);
-        }
-    }
-    None
 }
 
 /// Sends a v1 JSON request (`focusAgent`, `draftPrompt`, `sendPrompt`) over

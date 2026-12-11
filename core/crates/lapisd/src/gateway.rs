@@ -10,14 +10,10 @@ use std::thread;
 
 pub type Dispatcher = Arc<dyn Fn(DaemonRequest) -> DaemonResponse + Send + Sync>;
 
-const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_CSS: &str = include_str!("../web/app.css");
-const APP_JS: &str = include_str!("../web/app.js");
-
 const MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Lightweight embedded HTTP+JSON gateway + embedded Web Desktop UI for `lapisd`.
+/// Lightweight embedded HTTP+JSON API gateway for `lapisd`.
 pub fn spawn_gateway(
     listen_addr: String,
     token: Option<String>,
@@ -83,40 +79,6 @@ fn handle_http(mut stream: TcpStream, token: Option<&str>, dispatch: Dispatcher)
     if method == "OPTIONS" {
         write_bytes(&mut stream, 204, "text/plain; charset=utf-8", b"");
         return;
-    }
-
-    // Serve static embedded web UI without token gate.
-    if method == "GET" {
-        match path {
-            "/" | "/index.html" => {
-                write_bytes(
-                    &mut stream,
-                    200,
-                    "text/html; charset=utf-8",
-                    INDEX_HTML.as_bytes(),
-                );
-                return;
-            }
-            "/app.css" => {
-                write_bytes(
-                    &mut stream,
-                    200,
-                    "text/css; charset=utf-8",
-                    APP_CSS.as_bytes(),
-                );
-                return;
-            }
-            "/app.js" => {
-                write_bytes(
-                    &mut stream,
-                    200,
-                    "application/javascript; charset=utf-8",
-                    APP_JS.as_bytes(),
-                );
-                return;
-            }
-            _ => {}
-        }
     }
 
     if let Some(expected) = token
@@ -556,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn serves_embedded_ui_without_auth_and_protects_api() {
+    fn protects_json_api_with_token_and_dispatches_routes() {
         let last_req: Arc<Mutex<Option<DaemonRequest>>> = Arc::new(Mutex::new(None));
         let cap = Arc::clone(&last_req);
         let dispatch: Dispatcher = Arc::new(move |req| {
@@ -590,20 +552,6 @@ mod tests {
 
         let addr = spawn_gateway("127.0.0.1:0".into(), Some("tok123".into()), dispatch)
             .expect("spawn gateway");
-
-        // Static UI routes bypass token gate
-        let html = http_raw(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assert!(html.starts_with("HTTP/1.1 200 OK"));
-        assert!(html.contains("text/html; charset=utf-8"));
-        assert!(html.contains("<title>Lapis</title>"));
-
-        let css = http_raw(addr, "GET /app.css HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assert!(css.starts_with("HTTP/1.1 200 OK"));
-        assert!(css.contains("text/css; charset=utf-8"));
-
-        let js = http_raw(addr, "GET /app.js HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assert!(js.starts_with("HTTP/1.1 200 OK"));
-        assert!(js.contains("application/javascript; charset=utf-8"));
 
         // API route rejects unauthenticated requests
         let unauth = http_raw(addr, "GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n");

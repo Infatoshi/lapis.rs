@@ -113,6 +113,10 @@ public struct DaemonClient: Sendable {
         return (obj["sha256"] as? String) ?? ""
     }
 
+    public func interrupt(id: String) throws {
+        _ = try call(["op": "interrupt", "id": id])
+    }
+
     public func focusAgent(id: String) throws {
         _ = try call(["op": "focusAgent", "id": id])
     }

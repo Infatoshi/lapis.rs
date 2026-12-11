@@ -663,8 +663,10 @@ public final class WorkspaceStore {
 
     public func stopSelected() {
         guard let id = selectedSessionId else { return }
-        try? client.send(id: id, text: "\u{1b}")
-        try? client.send(id: id, text: "\u{03}")
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            try? cli.interrupt(id: id)
+        }
     }
 
     public func captureSideTerminal() {

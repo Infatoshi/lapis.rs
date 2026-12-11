@@ -7,6 +7,7 @@ mod importer;
 mod next_prompt;
 mod pty;
 mod tools_and_models;
+mod transcript_locator;
 mod turn_watcher;
 mod usage_meter;
 mod workspace_mirror;
@@ -107,6 +108,7 @@ struct SessionRecord {
     offer: Option<OfferInfo>,
     attention_requests: Vec<AttentionRequestDto>,
     turn_started_at_ms: u64,
+    spawned_at_ms: u64,
     mirror_signal_ms: u64,
     queue_mode: String,
     draft_text: String,
@@ -160,6 +162,7 @@ impl SessionRecord {
             offer: None,
             attention_requests: Vec::new(),
             turn_started_at_ms: 0,
+            spawned_at_ms: now_ms(),
             mirror_signal_ms: 0,
             queue_mode,
             draft_text: String::new(),
@@ -220,6 +223,7 @@ impl SessionRecord {
             offer: m.offer,
             attention_requests: m.attention_requests,
             turn_started_at_ms: m.turn_started_at_ms,
+            spawned_at_ms: 0,
             mirror_signal_ms: signal_ms,
             queue_mode,
             draft_text: String::new(),
@@ -379,6 +383,10 @@ impl SessionRecord {
             attention_requests: self.attention_requests.clone(),
             turn_started_at_ms: self.turn_started_at_ms,
             queue_mode: self.queue_mode.clone(),
+            preview: transcript_locator::cached_transcript_preview(
+                &self.conversation_path,
+                &self.harness,
+            ),
         }
     }
 
@@ -470,9 +478,39 @@ impl DaemonState {
     fn refresh_local_status(&mut self, now: u64) -> bool {
         let mut finished_any = false;
         let focused = self.focused_id.clone();
+        let home_dir = env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let mut claimed: HashSet<String> = self
+            .sessions
+            .values()
+            .filter(|r| !r.conversation_path.is_empty())
+            .map(|r| r.conversation_path.clone())
+            .collect();
         for (id, rec) in self.sessions.iter_mut() {
             if rec.mirrored {
                 continue;
+            }
+            if rec.conversation_path.is_empty() && rec.remote_host.is_empty() {
+                let discovered = match rec.harness.as_str() {
+                    "codex" => transcript_locator::discover_codex_transcript_since(
+                        &home_dir,
+                        &rec.cwd,
+                        rec.spawned_at_ms,
+                        &claimed,
+                    ),
+                    "agy" => transcript_locator::discover_agy_transcript_since(
+                        &home_dir,
+                        rec.spawned_at_ms,
+                        &claimed,
+                    ),
+                    _ => None,
+                };
+                if let Some(path) = discovered {
+                    let s = path.to_string_lossy().into_owned();
+                    claimed.insert(s.clone());
+                    rec.conversation_path = s;
+                }
             }
             let Some(pty) = &rec.pty else { continue };
             if !pty.is_alive() {
@@ -859,6 +897,7 @@ fn build_harness_launch(
     effort: Option<&str>,
     mode: Option<&str>,
     resume_id: Option<&str>,
+    session_id: Option<&str>,
 ) -> (String, Vec<String>) {
     // Default to full access (bypass permissions), like the C++ app; the web
     // settings page historically wrote "full-access" for the same mode.
@@ -922,6 +961,8 @@ fn build_harness_launch(
             }
             if let Some(r) = resume_id.filter(|s| !s.is_empty()) {
                 args.extend(["--resume".into(), r.to_string()]);
+            } else if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+                args.extend(["--session-id".into(), sid.to_string()]);
             }
             resolve_bin("claude")
         }
@@ -1038,6 +1079,15 @@ fn spawn_native_session(
             .map(|g| g.config.default_mode.clone())
             .filter(|m| !m.is_empty())
     });
+    let fresh_claude_session_id = if harness == "claude"
+        && resume_id.as_deref().unwrap_or("").is_empty()
+        && conversation_path.as_deref().unwrap_or("").is_empty()
+        && remote_host.is_empty()
+    {
+        Some(Uuid::new_v4().to_string())
+    } else {
+        None
+    };
     let (raw_program, raw_args) = build_harness_launch(
         &harness,
         program,
@@ -1046,6 +1096,7 @@ fn spawn_native_session(
         effort.as_deref(),
         mode.as_deref(),
         resume_id.as_deref(),
+        fresh_claude_session_id.as_deref(),
     );
     let title = title.unwrap_or_else(|| {
         Path::new(&raw_program)
@@ -1069,7 +1120,18 @@ fn spawn_native_session(
 
     let (norm_model, norm_effort) =
         normalize_model_display(model.as_deref().unwrap_or(""), effort.as_deref().unwrap_or(""));
-    let conv_path = conversation_path.unwrap_or_default();
+    let conv_path = if let Some(explicit) = conversation_path.filter(|s| !s.is_empty()) {
+        explicit
+    } else if let Some(ref sid) = fresh_claude_session_id {
+        let home_dir = env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        transcript_locator::expected_claude_transcript_path(&home_dir, &cwd, sid)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        String::new()
+    };
     let visual_all = state
         .lock()
         .map(|g| g.config.visual_all)
@@ -1464,6 +1526,48 @@ fn handle_request(
                 sent: true,
             }
         }
+        DaemonRequest::Interrupt { id } => {
+            let is_mirrored = match state.lock() {
+                Ok(mut guard) => match guard.sessions.get_mut(&id) {
+                    Some(rec) => {
+                        if rec.mirrored {
+                            true
+                        } else if let Some(pty) = &rec.pty {
+                            let bytes: &[u8] = match rec.harness.as_str() {
+                                "claude" | "codex" | "agy" | "omp" => b"\x1b",
+                                _ => b"\x03",
+                            };
+                            if let Err(error) = pty.write_input(bytes) {
+                                return DaemonResponse::Error { error };
+                            }
+                            false
+                        } else {
+                            return DaemonResponse::Error {
+                                error: "session has no PTY".into(),
+                            };
+                        }
+                    }
+                    None => {
+                        return DaemonResponse::Error {
+                            error: format!("unknown session {id}"),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DaemonResponse::Error {
+                        error: "daemon state poisoned".into(),
+                    };
+                }
+            };
+            if is_mirrored {
+                if let Err(error) = forward_mirrored_stop(&id, true) {
+                    return DaemonResponse::Error { error };
+                }
+            }
+            DaemonResponse::Ok {
+                message: "interrupted".into(),
+            }
+        }
         DaemonRequest::FocusAgent { id } => match state.lock() {
             Ok(mut guard) => {
                 if guard.sessions.contains_key(&id) {
@@ -1633,7 +1737,7 @@ fn handle_request(
             },
         },
         DaemonRequest::Transcript { id, max_items } => {
-            let (conv_path, harness, model, effort, plain_screen, queue_mode) = match state.lock() {
+            let (conv_path, harness, model, effort, plain_screen, queue_mode, mirrored, spawned_at_ms) = match state.lock() {
                 Ok(guard) => match guard.sessions.get(&id) {
                     Some(rec) => (
                         rec.conversation_path.clone(),
@@ -1645,6 +1749,8 @@ fn handle_request(
                             .and_then(|p| p.capture_plain().ok())
                             .unwrap_or_default(),
                         rec.queue_mode.clone(),
+                        rec.mirrored,
+                        rec.spawned_at_ms,
                     ),
                     None => {
                         return DaemonResponse::Error {
@@ -1659,13 +1765,21 @@ fn handle_request(
                 }
             };
 
-            let terminal_error = if !plain_screen.is_empty() {
+            let mut terminal_error = if !plain_screen.is_empty() {
                 detect_terminal_error(&plain_screen)
             } else {
                 String::new()
             };
 
             if conv_path.is_empty() {
+                if terminal_error.is_empty()
+                    && !mirrored
+                    && spawned_at_ms > 0
+                    && now_ms().saturating_sub(spawned_at_ms) >= 15_000
+                    && harness != "shell"
+                {
+                    terminal_error = "No transcript file detected yet; the agent may be waiting on a login or workspace trust prompt.".into();
+                }
                 return DaemonResponse::Transcript {
                     id,
                     model,

@@ -91,6 +91,8 @@ pub struct SessionInfo {
     pub turn_started_at_ms: u64,
     #[serde(default)]
     pub queue_mode: String,
+    #[serde(default)]
+    pub preview: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -325,6 +327,9 @@ pub enum DaemonRequest {
     SendNow {
         id: String,
         text: String,
+    },
+    Interrupt {
+        id: String,
     },
     FocusAgent {
         id: String,
