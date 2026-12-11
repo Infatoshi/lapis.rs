@@ -1,16 +1,18 @@
 mod attention_judge;
+mod chime;
 mod config;
 mod context_meter;
 mod conversation_index;
 mod gateway;
 mod importer;
+mod mirror;
 mod next_prompt;
+mod palette;
 mod pty;
 mod tools_and_models;
 mod transcript_locator;
 mod turn_watcher;
 mod usage_meter;
-mod workspace_mirror;
 
 use attention_judge::sha256_hex;
 use context_meter::{measure_transcript_context, window_for_model};
@@ -35,12 +37,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-use workspace_mirror::{
-    MirroredSession, category_color_by_order, category_color_for, fetch_mirrored_render_frame,
-    forward_mirrored_control, forward_mirrored_stop, forward_mirrored_submit,
-    forward_to_lapis_control_sock, load_live_lapis_mirror, named_category_color,
+use mirror::{
+    MirroredSession, fetch_mirrored_render_frame, forward_mirrored_control, forward_mirrored_stop,
+    forward_mirrored_submit, forward_to_lapis_control_sock, load_live_lapis_mirror,
     resolve_mirror_category_id,
 };
+use palette::{category_color_by_order, category_color_for, resolve_color_hex};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -677,7 +679,7 @@ impl DaemonState {
         if notify_chime && flipped_needs_me && self.config.alert_sound {
             turn_watcher::notify_if_needs_me_flipped(false, true);
         } else if notify_chime && flipped_finished && self.config.finish_sound {
-            usage_meter::play_chime_kind("finished");
+            chime::play_chime_kind("finished");
         }
     }
 
@@ -722,14 +724,6 @@ impl DaemonState {
             let _ = fs::rename(&tmp, path);
         }
     }
-}
-
-fn resolve_color_hex(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.starts_with('#') && trimmed.len() >= 4 {
-        return Some(trimmed.to_string());
-    }
-    named_category_color(trimmed).map(str::to_string)
 }
 
 fn resolve_agy_model_id(raw_model: &str, display_model: &str, effort: &str) -> Option<String> {
@@ -2641,7 +2635,7 @@ fn handle_request(
             Err(error) => DaemonResponse::Error { error },
         },
         DaemonRequest::PlayChime { kind } => {
-            usage_meter::play_chime_kind(&kind);
+            chime::play_chime_kind(&kind);
             DaemonResponse::Ok {
                 message: format!("played {kind} chime"),
             }
@@ -2788,7 +2782,7 @@ fn run_daemon(
                     && guard.refresh_local_status(now_ms())
                     && guard.config.finish_sound
                 {
-                    usage_meter::play_chime_kind("finished");
+                    chime::play_chime_kind("finished");
                 }
             }
         });
