@@ -1,0 +1,353 @@
+use super::diff::extract_diff_from_tool;
+use super::media::emit_discovered_reply_media;
+use super::model::update_model_from_raw;
+use super::tasks::{
+    complete_task_by_stop_tool, finish_tool_call, is_background_command_tool,
+    register_running_task_if_applicable, task_matches_id,
+};
+use super::text::{
+    detect_peer_message, parse_args_value, summarize_tool_call, truncate_chars,
+};
+use super::time::{extract_explicit_duration_ms, extract_record_timestamp};
+use super::{
+    ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item,
+    push_item,
+};
+use serde_json::Value;
+
+
+fn is_codex_boilerplate_user_text(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("# AGENTS.md instructions")
+        || t.starts_with("<environment_context>")
+        || t.starts_with("<permissions instructions>")
+        || t.starts_with("<collaboration_mode>")
+}
+
+fn handle_codex_collab_event(
+    payload: &Value,
+    out: &mut ParsedTranscript,
+    state: &mut ParseState,
+    id: &str,
+    ts: &Option<String>,
+    ts_ms: u64,
+) {
+    let tool = payload
+        .get("tool")
+        .and_then(Value::as_str)
+        .unwrap_or("spawn_agent");
+    let status = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("in_progress");
+    let call_id = payload
+        .get("call_id")
+        .or_else(|| payload.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or(id);
+
+    let mut targets: Vec<String> = Vec::new();
+    if let Some(arr) = payload.get("receiver_thread_ids").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str()
+                && !s.is_empty()
+            {
+                targets.push(s.to_string());
+            }
+        }
+    }
+    if let Some(s) = payload.get("receiver_thread_id").and_then(Value::as_str)
+        && !s.is_empty()
+    {
+        targets.push(s.to_string());
+    }
+
+    let is_terminal = matches!(
+        status.to_ascii_lowercase().as_str(),
+        "completed" | "failed" | "errored" | "closed" | "shutdown"
+    );
+
+    if tool == "spawn_agent" {
+        if !is_terminal {
+            let mut item = new_item(
+                format!("{id}:collab"),
+                TranscriptKind::Tool,
+                "CollabAgentToolCall".into(),
+                payload
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .map(|p| truncate_chars(p.trim(), 120))
+                    .unwrap_or_else(|| "spawn_agent".into()),
+                ts.clone(),
+            );
+            item.tool_name = "CollabAgentToolCall".into();
+            item.status = "running".into();
+            let item_idx = push_item(out, state, item, ts_ms);
+            state
+                .pending_tools
+                .insert(call_id.to_string(), (item_idx, ts_ms, true));
+            register_running_task_if_applicable(
+                state,
+                call_id,
+                "CollabAgentToolCall",
+                Some(payload),
+                "spawn_agent",
+                ts_ms,
+            );
+            if let Some(last) = state.pending_tasks.last_mut() {
+                for tid in &targets {
+                    if !last.aliases.contains(tid) {
+                        last.aliases.push(tid.clone());
+                    }
+                }
+            }
+        } else {
+            let is_err = matches!(status.to_ascii_lowercase().as_str(), "failed" | "errored");
+            finish_tool_call(out, state, call_id, ts_ms, 0, is_err, "");
+            if let Some(last) = state.pending_tasks.iter_mut().find(|t| task_matches_id(t, call_id))
+            {
+                for tid in &targets {
+                    if !last.aliases.contains(tid) {
+                        last.aliases.push(tid.clone());
+                    }
+                }
+            }
+        }
+    } else if (tool == "wait" || tool == "close_agent") && is_terminal {
+        for tid in &targets {
+            state.pending_tasks.retain(|t| !task_matches_id(t, tid));
+        }
+        if let Some(states_obj) = payload.get("agents_states").and_then(Value::as_object) {
+            for (agent_id, st_val) in states_obj {
+                let st = st_val
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(st.as_str(), "completed" | "failed" | "errored" | "shutdown" | "closed") {
+                    state.pending_tasks.retain(|t| !task_matches_id(t, agent_id));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn parse_codex_record(val: &Value, idx: usize, out: &mut ParsedTranscript, state: &mut ParseState) {
+    let rec_type = val.get("type").and_then(Value::as_str).unwrap_or("");
+    let id = val
+        .get("id")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .unwrap_or_else(|| format!("line:{idx}"));
+    let payload = val.get("payload").unwrap_or(val);
+    let (ts, ts_ms) = extract_record_timestamp(val.get("timestamp"), payload.get("started_at"));
+
+    if rec_type == "turn_context" {
+        let raw_model = payload.get("model").and_then(Value::as_str).unwrap_or("");
+        let raw_effort = payload
+            .get("effort")
+            .or_else(|| payload.get("reasoning_effort"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        update_model_from_raw(out, raw_model, raw_effort);
+        return;
+    }
+
+    if rec_type == "CollabAgentToolCall" {
+        handle_codex_collab_event(payload, out, state, &id, &ts, ts_ms);
+        return;
+    }
+
+    if rec_type == "event_msg" {
+        let ev_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+        if ev_type == "task_started" {
+            state.turn_in_progress = true;
+            state.turn_started_at_ms = ts_ms;
+        } else if ev_type == "task_complete" || ev_type == "turn_aborted" {
+            state.turn_in_progress = false;
+            state.pending_tasks.retain(|t| t.background);
+        } else if ev_type == "CollabAgentToolCall" {
+            handle_codex_collab_event(payload, out, state, &id, &ts, ts_ms);
+        } else if ev_type == "collab_waiting_end"
+            && let Some(arr) = payload.get("receiver_thread_ids").and_then(Value::as_array)
+        {
+            for v in arr {
+                if let Some(tid) = v.as_str() {
+                    state.pending_tasks.retain(|t| !task_matches_id(t, tid));
+                }
+            }
+        }
+        return;
+    }
+
+    if rec_type == "response_item" {
+        let item_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+
+        if item_type == "CollabAgentToolCall" {
+            handle_codex_collab_event(payload, out, state, &id, &ts, ts_ms);
+            return;
+        }
+
+        if item_type == "reasoning" {
+            let mut summary_parts = Vec::new();
+            if let Some(arr) = payload.get("summary").and_then(Value::as_array) {
+                for s in arr {
+                    if let Some(txt) = s.get("text").and_then(Value::as_str)
+                        && !txt.trim().is_empty()
+                    {
+                        summary_parts.push(txt.trim().to_string());
+                    }
+                }
+            }
+            if summary_parts.is_empty()
+                && let Some(arr) = payload.get("content").and_then(Value::as_array)
+            {
+                for s in arr {
+                    if let Some(txt) = s.get("text").and_then(Value::as_str)
+                        && !txt.trim().is_empty()
+                    {
+                        summary_parts.push(txt.trim().to_string());
+                    }
+                }
+            }
+            if !summary_parts.is_empty() {
+                let item = new_item(
+                    format!("{id}:reason"),
+                    TranscriptKind::Thinking,
+                    "Thought".into(),
+                    summary_parts.join("\n").chars().take(4000).collect(),
+                    ts,
+                );
+                push_item(out, state, item, ts_ms);
+            }
+            return;
+        }
+
+        if item_type == "function_call" || item_type == "custom_tool_call" {
+            let name = payload
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .trim();
+            let call_id = payload
+                .get("call_id")
+                .or_else(|| payload.get("id"))
+                .and_then(Value::as_str)
+                .map(String::from)
+                .unwrap_or_else(|| format!("{id}:call"));
+            let raw_args = payload
+                .get("arguments")
+                .or_else(|| payload.get("input"))
+                .or_else(|| payload.get("args"));
+            let parsed_args = parse_args_value(raw_args);
+            let summary = summarize_tool_call(name, parsed_args.as_ref(), raw_args);
+            let diff = extract_diff_from_tool(name, parsed_args.as_ref(), raw_args);
+
+            let mut item = new_item(
+                format!("{id}:tool"),
+                TranscriptKind::Tool,
+                name.to_string(),
+                summary.clone(),
+                ts,
+            );
+            item.tool_name = name.to_string();
+            item.added_lines = diff.added_lines;
+            item.removed_lines = diff.removed_lines;
+            item.diff_preview = diff.diff_preview;
+
+            let item_idx = push_item(out, state, item, ts_ms);
+            let is_bg = is_background_command_tool(name, parsed_args.as_ref()).is_some();
+            state
+                .pending_tools
+                .insert(call_id.clone(), (item_idx, ts_ms, is_bg));
+            complete_task_by_stop_tool(state, name, parsed_args.as_ref());
+            register_running_task_if_applicable(
+                state,
+                &call_id,
+                name,
+                parsed_args.as_ref(),
+                &summary,
+                ts_ms,
+            );
+            return;
+        }
+
+        if item_type == "function_call_output" || item_type == "custom_tool_call_output" {
+            let call_id = payload
+                .get("call_id")
+                .or_else(|| payload.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let output = payload
+                .get("output")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let is_error = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .map(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed"))
+                .unwrap_or(false);
+            let explicit_dur = extract_explicit_duration_ms(payload);
+            finish_tool_call(out, state, call_id, ts_ms, explicit_dur, is_error, output);
+
+            // If this was `wait` or `close_agent` output returning closed agent IDs, prune matching tasks.
+            if let Ok(val) = serde_json::from_str::<Value>(output.trim())
+                && let Some(status_map) = val.get("status").and_then(Value::as_object)
+            {
+                for (aid, st) in status_map {
+                    let st_str = st.as_str().unwrap_or("").to_ascii_lowercase();
+                    if st_str.contains("completed")
+                        || st_str.contains("shutdown")
+                        || st_str.contains("errored")
+                        || st_str.contains("failed")
+                    {
+                        state.pending_tasks.retain(|t| !task_matches_id(t, aid));
+                    }
+                }
+            }
+            return;
+        }
+
+        let role = payload.get("role").and_then(Value::as_str).unwrap_or("");
+        if role == "developer" {
+            return;
+        }
+        if let Some(arr) = payload.get("content").and_then(Value::as_array) {
+            for (c_idx, chunk) in arr.iter().enumerate() {
+                if let Some(text) = chunk.get("text").and_then(Value::as_str)
+                    && !text.trim().is_empty()
+                {
+                    if role == "user" {
+                        if is_codex_boilerplate_user_text(text) {
+                            continue;
+                        }
+                        let (is_peer, peer_from, cleaned) = detect_peer_message(text);
+                        emit_prompt_item(
+                            out,
+                            state,
+                            format!("{id}:{c_idx}"),
+                            cleaned,
+                            is_peer,
+                            peer_from,
+                            false,
+                            ts.clone(),
+                            ts_ms,
+                        );
+                    } else {
+                        let reply_id = format!("{id}:{c_idx}");
+                        let reply_text = text.trim().to_string();
+                        let item = new_item(
+                            reply_id.clone(),
+                            TranscriptKind::Reply,
+                            "Assistant".into(),
+                            reply_text.clone(),
+                            ts.clone(),
+                        );
+                        push_item(out, state, item, ts_ms);
+                        emit_discovered_reply_media(out, state, &reply_id, &reply_text, &ts, ts_ms);
+                    }
+                }
+            }
+        }
+    }
+}
