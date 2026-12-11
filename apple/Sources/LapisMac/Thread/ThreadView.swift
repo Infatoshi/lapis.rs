@@ -161,6 +161,8 @@ struct ThreadView: View {
                         }
                         .quietScrollbars()
                     }
+                    .applyDefaultBottomScrollAnchor()
+                    .id(session.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(.named(ThreadSpace.scroll))
                     .background(
@@ -181,18 +183,14 @@ struct ThreadView: View {
                     }
                     .onAppear {
                         isNearBottom = true
+                        bottomAnchorMaxY = 0
                         scrollToBottomDeferred(proxy: proxy)
                     }
-                    .onChange(of: session.id) { _, _ in
-                        isNearBottom = true
-                        bottomAnchorMaxY = 0
-                        expandedWorkBlocks.removeAll()
-                        expandedSteps.removeAll()
-                        expandedPeerTurns.removeAll()
-                        expandedTaskIds.removeAll()
-                        isLiveWorkExpanded = false
-                        isRunningTasksExpanded = false
-                        scrollToBottomDeferred(proxy: proxy)
+                    .onChange(of: items.isEmpty) { wasEmpty, isNowEmpty in
+                        if wasEmpty && !isNowEmpty {
+                            isNearBottom = true
+                            scrollToBottomDeferred(proxy: proxy)
+                        }
                     }
                     .onChange(of: lastScrollSignature) { _, _ in
                         if isNearBottom {
@@ -217,6 +215,16 @@ struct ThreadView: View {
 
                     composerDock(proxy: proxy, colWidth: colWidth)
                         .zIndex(5)
+                }
+                .onChange(of: session.id) { _, _ in
+                    isNearBottom = true
+                    bottomAnchorMaxY = 0
+                    expandedWorkBlocks.removeAll()
+                    expandedSteps.removeAll()
+                    expandedPeerTurns.removeAll()
+                    expandedTaskIds.removeAll()
+                    isLiveWorkExpanded = false
+                    isRunningTasksExpanded = false
                 }
                 .background(LapisTheme.stageBg)
                 .overlay {
@@ -523,5 +531,16 @@ private struct BottomAnchorMaxYKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func applyDefaultBottomScrollAnchor() -> some View {
+        if #available(macOS 15.0, *) {
+            self.defaultScrollAnchor(.bottom)
+        } else {
+            self
+        }
     }
 }

@@ -13,6 +13,7 @@ public final class WorkspaceStore {
                 frameRevision = nil
                 renderFrame = nil
                 transcriptFetchTask?.cancel()
+                transcriptFetchTarget = nil
                 if let id = selectedSessionId {
                     if let cached = transcriptCache[id] {
                         applyCachedTranscript(cached, sessionId: id)
@@ -115,6 +116,7 @@ public final class WorkspaceStore {
     private var transcriptPageLimit: [String: Int] = [:]
     private var pendingOptimisticPrompts: [String: [OptimisticPrompt]] = [:]
     private var transcriptFetchTask: Task<Void, Never>?
+    private var transcriptFetchTarget: (id: String, limit: Int)? = nil
     private var refreshInFlight: Bool = false
     private var captureInFlight: Bool = false
     private var prewarmStarted: Bool = false
@@ -666,10 +668,10 @@ public final class WorkspaceStore {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(160))
             guard let self, self.selectedSessionId == sessionId else { return }
-            self.fetchTranscriptAsync(id: sessionId)
+            self.fetchTranscriptAsync(id: sessionId, forceRestart: true)
             try? await Task.sleep(for: .milliseconds(500))
             guard self.selectedSessionId == sessionId else { return }
-            self.fetchTranscriptAsync(id: sessionId)
+            self.fetchTranscriptAsync(id: sessionId, forceRestart: true)
         }
     }
 
@@ -966,30 +968,73 @@ public final class WorkspaceStore {
         }
     }
 
-    private func fetchTranscriptAsync(id: String) {
-        transcriptFetchTask?.cancel()
-        let cli = client
+    private func fetchTranscriptAsync(id: String, forceRestart: Bool = false) {
         let limit = transcriptPageLimit[id] ?? Self.defaultTranscriptLimit
+        // Never cancel an already-in-flight fetch for the same (session, limit) on routine polling;
+        // otherwise a slow cold parse gets starved forever and leaves the chat blank.
+        if !forceRestart,
+           let target = transcriptFetchTarget,
+           target.id == id,
+           target.limit == limit,
+           transcriptFetchTask != nil
+        {
+            return
+        }
+        transcriptFetchTask?.cancel()
+        transcriptFetchTarget = (id, limit)
+        let cli = client
         let sessionStatus = sessions.first(where: { $0.id == id })?.status ?? ""
         let workingHint = Self.isWorkingStatus(sessionStatus)
         transcriptFetchTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard let t = try? cli.transcript(id: id, maxItems: limit) else { return }
+            let result: Result<TranscriptResponse, Error>
+            do {
+                result = .success(try cli.transcript(id: id, maxItems: limit))
+            } catch {
+                result = .failure(error)
+            }
             if Task.isCancelled { return }
-            let parsed = buildThreadRows(items: t.items, isSessionWorking: workingHint)
-            if Task.isCancelled { return }
-            let entry = CachedTranscriptState(response: t, parsed: parsed, isWorking: workingHint)
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                let prev = self.transcriptCache[id]
-                self.transcriptCache[id] = entry
-                guard self.selectedSessionId == id else { return }
-                let hasPending = !(self.pendingOptimisticPrompts[id]?.isEmpty ?? true)
-                    || !(self.pendingQueuedPrompts[id]?.isEmpty ?? true)
-                if !hasPending, let prev, prev.response == t, prev.isWorking == workingHint {
-                    return
+            switch result {
+            case .failure(let error):
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.transcriptFetchTarget?.id == id {
+                        self.transcriptFetchTarget = nil
+                        self.transcriptFetchTask = nil
+                    }
+                    if self.selectedSessionId == id {
+                        self.lastError = error.localizedDescription
+                    }
                 }
-                self.applyCachedTranscript(entry, sessionId: id)
-                self.lastError = nil
+            case .success(let t):
+                let parsed = buildThreadRows(items: t.items, isSessionWorking: workingHint)
+                if Task.isCancelled { return }
+                let entry = CachedTranscriptState(response: t, parsed: parsed, isWorking: workingHint)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.transcriptFetchTarget?.id == id {
+                        self.transcriptFetchTarget = nil
+                        self.transcriptFetchTask = nil
+                    }
+                    let prev = self.transcriptCache[id]
+                    self.transcriptCache[id] = entry
+                    guard self.selectedSessionId == id else { return }
+                    let hasPending = !(self.pendingOptimisticPrompts[id]?.isEmpty ?? true)
+                        || !(self.pendingQueuedPrompts[id]?.isEmpty ?? true)
+                    // Only skip applying when BOTH the cache AND the currently displayed state match!
+                    // Otherwise a background prewarm populating transcriptCache right before this returns
+                    // would leave transcriptItems empty forever.
+                    if !hasPending,
+                       let prev,
+                       prev.response == t,
+                       prev.isWorking == workingHint,
+                       self.transcriptItems == t.items,
+                       self.parsedTranscript == entry.parsed
+                    {
+                        return
+                    }
+                    self.applyCachedTranscript(entry, sessionId: id)
+                    self.lastError = nil
+                }
             }
         }
     }
@@ -1057,7 +1102,11 @@ public final class WorkspaceStore {
                     let parsed = buildThreadRows(items: t.items, isSessionWorking: isWorking)
                     let entry = CachedTranscriptState(response: t, parsed: parsed, isWorking: isWorking)
                     await MainActor.run { [weak self] in
-                        self?.transcriptCache[sid] = entry
+                        guard let self else { return }
+                        self.transcriptCache[sid] = entry
+                        if self.selectedSessionId == sid && self.transcriptItems.isEmpty && !t.items.isEmpty {
+                            self.applyCachedTranscript(entry, sessionId: sid)
+                        }
                     }
                 }
             }
