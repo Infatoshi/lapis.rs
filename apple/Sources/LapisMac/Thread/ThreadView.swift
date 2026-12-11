@@ -88,78 +88,77 @@ struct ThreadView: View {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
                     ScrollView {
-                        VStack(spacing: 0) {
-                            if items.isEmpty && !showLiveStrip && queuedPrompts.isEmpty && terminalError.isEmpty {
-                                emptyState
-                                    .frame(width: colWidth)
-                                    .frame(maxWidth: .infinity)
-                            } else {
-                                LazyVStack(alignment: .leading, spacing: 28) {
-                                    if earlierItemCount > 0, let onLoadEarlier {
-                                        earlierHistoryBanner(hiddenCount: earlierItemCount, onLoadEarlier: onLoadEarlier)
-                                            .id("earlier-history-banner")
-                                    }
-
-                                    ForEach(transcript.rows) { row in
-                                        rowView(row, colWidth: colWidth)
-                                            .id(row.id)
-                                    }
-
-                                    if showLiveStrip {
-                                        LiveWorkingSection(
-                                            isWorking: isWorking,
-                                            workStartedAtMs: workStartedAtMs > 0 ? workStartedAtMs : session.turnStartedAtMs,
-                                            activeStepCount: activeStepCount,
-                                            liveThought: liveThought,
-                                            trailingSteps: transcript.trailingActiveSteps,
-                                            runningTasks: runningTasks,
-                                            isWorkExpanded: $isLiveWorkExpanded,
-                                            isTasksExpanded: $isRunningTasksExpanded,
-                                            expandedSteps: $expandedSteps,
-                                            expandedTaskIds: $expandedTaskIds
-                                        )
-                                        .id("live-working-section")
-                                    }
-
-                                    ForEach(Array(queuedPrompts.enumerated()), id: \.offset) { idx, queuedText in
-                                        QueuedPromptRow(
-                                            text: queuedText,
-                                            maxBubbleWidth: colWidth * 0.8,
-                                            onSendNow: {
-                                                isNearBottom = true
-                                                onSendPrompt(queuedText, true)
-                                            }
-                                        )
-                                        .id("queued-\(idx)")
-                                    }
-
-                                    if !terminalError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        FaultCalloutBar(
-                                            title: nil,
-                                            message: terminalError,
-                                            onDismiss: onDismissError
-                                        )
-                                    }
-
-                                    Color.clear
-                                        .frame(height: 1)
-                                        .padding(.top, 24)
-                                        .id(ThreadAnchor.bottom)
-                                        .background(
-                                            GeometryReader { geo in
-                                                Color.clear.preference(
-                                                    key: BottomAnchorMaxYKey.self,
-                                                    value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
-                                                )
-                                            }
-                                        )
-                                }
-                                .padding(.top, 28)
-                                .frame(width: colWidth, alignment: .leading)
+                        if items.isEmpty && !showLiveStrip && queuedPrompts.isEmpty && terminalError.isEmpty {
+                            emptyState
+                                .frame(width: colWidth)
                                 .frame(maxWidth: .infinity)
+                                .quietScrollbars()
+                        } else {
+                            VStack(alignment: .leading, spacing: 28) {
+                                if earlierItemCount > 0, let onLoadEarlier {
+                                    earlierHistoryBanner(hiddenCount: earlierItemCount, onLoadEarlier: onLoadEarlier)
+                                        .id("earlier-history-banner")
+                                }
+
+                                ForEach(transcript.rows) { row in
+                                    rowView(row, colWidth: colWidth)
+                                        .id(row.id)
+                                }
+
+                                if showLiveStrip {
+                                    LiveWorkingSection(
+                                        isWorking: isWorking,
+                                        workStartedAtMs: workStartedAtMs > 0 ? workStartedAtMs : session.turnStartedAtMs,
+                                        activeStepCount: activeStepCount,
+                                        liveThought: liveThought,
+                                        trailingSteps: transcript.trailingActiveSteps,
+                                        runningTasks: runningTasks,
+                                        isWorkExpanded: $isLiveWorkExpanded,
+                                        isTasksExpanded: $isRunningTasksExpanded,
+                                        expandedSteps: $expandedSteps,
+                                        expandedTaskIds: $expandedTaskIds
+                                    )
+                                    .id("live-working-section")
+                                }
+
+                                ForEach(Array(queuedPrompts.enumerated()), id: \.offset) { idx, queuedText in
+                                    QueuedPromptRow(
+                                        text: queuedText,
+                                        maxBubbleWidth: colWidth * 0.8,
+                                        onSendNow: {
+                                            isNearBottom = true
+                                            onSendPrompt(queuedText, true)
+                                        }
+                                    )
+                                    .id("queued-\(idx)")
+                                }
+
+                                if !terminalError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    FaultCalloutBar(
+                                        title: nil,
+                                        message: terminalError,
+                                        onDismiss: onDismissError
+                                    )
+                                }
+
+                                Color.clear
+                                    .frame(height: 1)
+                                    .padding(.top, 24)
+                                    .id(ThreadAnchor.bottom)
+                                    .background(
+                                        GeometryReader { geo in
+                                            Color.clear.preference(
+                                                key: BottomAnchorMaxYKey.self,
+                                                value: geo.frame(in: .named(ThreadSpace.scroll)).maxY
+                                            )
+                                        }
+                                    )
                             }
+                            .padding(.top, 28)
+                            .frame(width: colWidth, alignment: .leading)
+                            .frame(maxWidth: .infinity)
+                            .quietScrollbars()
                         }
-                        .quietScrollbars()
                     }
                     .applyDefaultBottomScrollAnchor()
                     .id(session.id)

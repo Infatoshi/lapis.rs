@@ -5,6 +5,105 @@ import SwiftUI
 extension LapisMacApp {
     static func handleHeadlessSnapIfRequested() {
         let args = CommandLine.arguments
+        if let sIdx = args.firstIndex(of: "--snap-session"), sIdx + 2 < args.count {
+            let targetTitle = args[sIdx + 1]
+            let outPath = args[sIdx + 2]
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.prohibited)
+                let theme = LapisThemeStore.shared
+                let cfgPath = "\(NSHomeDirectory())/.lapis-next/lapis.json"
+                if let data = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
+                   let cfg = try? JSONDecoder().decode(LapisConfig.self, from: data)
+                {
+                    theme.apply(config: cfg)
+                }
+                let client = DaemonClient()
+                guard let snap = try? client.listSnapshot(),
+                      let sess = snap.sessions.first(where: { $0.title == targetTitle }),
+                      let tr = try? client.transcript(id: sess.id, maxItems: 500)
+                else {
+                    print("snap-session: failed to load \(targetTitle)")
+                    exit(2)
+                }
+                let parsed = buildThreadRows(items: tr.items, isSessionWorking: sess.status == "working")
+                print("snap-session loaded \(sess.title): items=\(tr.items.count) total=\(tr.totalItems) rows=\(parsed.rows.count) trailing=\(parsed.trailingActiveSteps.count)")
+
+                let view = ThreadView(
+                    session: sess,
+                    items: tr.items,
+                    parsedTranscriptOverride: parsed,
+                    totalItems: tr.totalItems,
+                    scrollToBottomToken: 0,
+                    onLoadEarlier: { _ in },
+                    runningTasks: tr.runningTasks,
+                    terminalError: tr.terminalError,
+                    liveThought: tr.liveThought,
+                    workStartedAtMs: tr.workStartedAtMs,
+                    activeStepCount: tr.activeStepCount,
+                    queuedPrompts: [],
+                    promptHistory: [],
+                    slashCommands: [],
+                    harnessCatalog: [],
+                    onSendPrompt: { _, _ in },
+                    onAcceptOffer: { _ in },
+                    onJumpNextAttention: {},
+                    onToggleView: {},
+                    onSelectModel: { _, _ in },
+                    onSwitchHarness: { _, _, _ in },
+                    onStop: {},
+                    onDismissError: {}
+                )
+                .frame(width: 1180, height: 900)
+                .preferredColorScheme(.dark)
+
+                let host = NSHostingView(rootView: view)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.frame = NSRect(x: 0, y: 0, width: 1180, height: 900)
+                let offscreenWindow = NSWindow(
+                    contentRect: NSRect(x: -10000, y: -10000, width: 1180, height: 900),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                offscreenWindow.appearance = NSAppearance(named: .darkAqua)
+                offscreenWindow.contentView = host
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+                host.layoutSubtreeIfNeeded()
+
+                @MainActor
+                func dumpScrolls(_ v: NSView, depth: Int = 0) {
+                    if let sv = v as? NSScrollView {
+                        print("  scrollView depth=\(depth) frame=\(sv.frame) clipBounds=\(sv.contentView.bounds) docFrame=\(sv.documentView?.frame ?? .zero) docSubviews=\(sv.documentView?.subviews.count ?? 0)")
+                    }
+                    for sub in v.subviews { dumpScrolls(sub, depth: depth + 1) }
+                }
+                dumpScrolls(host)
+
+                if let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: 2360,
+                    pixelsHigh: 1800,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                ) {
+                    rep.size = NSSize(width: 1180, height: 900)
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: outPath))
+                        print("snap-session wrote \(outPath) \(png.count) bytes")
+                        exit(0)
+                    }
+                }
+                exit(1)
+            }
+        }
         guard let idx = args.firstIndex(of: "--snap-ui"), idx + 1 < args.count else { return }
         let outPath = args[idx + 1]
         MainActor.assumeIsolated {
