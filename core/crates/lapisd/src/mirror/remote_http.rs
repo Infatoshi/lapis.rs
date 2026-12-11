@@ -315,11 +315,16 @@ fn forward_mirrored_stop_at(addr: &str, id: &str, ctrl_c: bool) -> Result<(), St
     http_post_json(addr, addr, &path, &json!({ "key": key }))
 }
 
-/// Submits prompt text to a mirrored session via `lapis_remote.py` `/submit`,
-/// falling back to `workspace-control.sock` `sendPrompt`.
+/// Submits prompt text to a mirrored session via local `workspace-control.sock`
+/// (`sendPrompt`, <1 ms) first, falling back to `lapis_remote.py` HTTP `/submit`.
 pub fn forward_mirrored_submit(id: &str, text: &str) -> Result<(), String> {
-    let addr = find_remote_addr();
     let sock_path = workspace_control_sock_path();
+    if sock_path.exists()
+        && forward_to_control_sock_at(&sock_path, "sendPrompt", id, Some(text)).is_ok()
+    {
+        return Ok(());
+    }
+    let addr = find_remote_addr();
     let res = forward_mirrored_submit_at(addr.as_deref(), &sock_path, id, text);
     if res.is_err() {
         invalidate_remote_addr_cache();

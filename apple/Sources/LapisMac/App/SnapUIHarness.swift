@@ -44,7 +44,7 @@ extension LapisMacApp {
                 mirrored: true,
                 offer: OfferInfo(
                     key: "snap-offer",
-                    text: "Run the offscreen check and verify the hover context ring and flowing Tab chip.",
+                    text: "Run the offscreen Retina check, verify the full multi-line Tab autocomplete wraps cleanly with the muted italic model credit inline, and deploy the signed app to /Applications/lapis-rust.app.",
                     author: "GPT-6.2 Astra · high",
                     seen: false
                 ),
@@ -114,14 +114,36 @@ extension LapisMacApp {
                             .padding(.vertical, 12)
                             .background(RoundedRectangle(cornerRadius: 12).fill(LapisTheme.cardBg))
                         VStack(alignment: .leading, spacing: 20) {
-                            Text("Sidebar text is larger, viewer spacing gives paragraphs and turns room to breathe, and the sculpted macOS tab keycap pulses with the luminous wave.")
+                            WorkBlockFoldView(
+                                group: WorkBlockGroup(
+                                    id: "snap-wb-1",
+                                    steps: [
+                                        TranscriptItem(id: "s1", kind: .tool, title: "cargo test", text: "ok", durationMs: 14_200, toolName: "run_command"),
+                                        TranscriptItem(id: "s2", kind: .tool, title: "WorkspaceStore.swift", text: "edit", durationMs: 8_400, addedLines: 42, removedLines: 11, toolName: "edit_file"),
+                                    ],
+                                    summary: "ran 1 command, edited 1 file",
+                                    totalDurationMs: 22_600
+                                ),
+                                isExpanded: false,
+                                expandedSteps: .constant([]),
+                                onToggle: {}
+                            )
+                            Text("Sidebar text is larger, viewer spacing gives paragraphs and turns room to breathe, and the hollow tab keycap flows across the full predicted prompt with inline italic model credit.")
                                 .font(.system(size: 19))
                                 .lineSpacing(7.5)
                                 .foregroundStyle(LapisTheme.textPrimary)
-                            Text("When you hold Fn or Middle Mouse to voice type, the obsidian ember Phonon aura and live 30 Hz audio wave animate directly inside the prompt bar.")
-                                .font(.system(size: 19))
-                                .lineSpacing(7.5)
-                                .foregroundStyle(LapisTheme.textPrimary)
+                            LiveWorkingSection(
+                                isWorking: true,
+                                workStartedAtMs: UInt64(max(0, (Date().timeIntervalSince1970 - 18) * 1000)),
+                                activeStepCount: 4,
+                                liveThought: "Benchmarking 60 rapid tab switches against the cached transcript endpoint and verifying zero duplicate prompt echoes.",
+                                trailingSteps: [],
+                                runningTasks: [],
+                                isWorkExpanded: .constant(false),
+                                isTasksExpanded: .constant(false),
+                                expandedSteps: .constant([]),
+                                expandedTaskIds: .constant([])
+                            )
                         }
                     }
                     .frame(maxWidth: 740, alignment: .leading)

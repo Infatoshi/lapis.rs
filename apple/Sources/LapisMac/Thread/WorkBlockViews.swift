@@ -20,20 +20,20 @@ struct WorkBlockFoldView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onToggle) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(headerTitle)
-                        .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .medium))
-                        .foregroundStyle(LapisTheme.textSecondary)
+                        .font(LapisTheme.readingFont(size: max(16.5, LapisTheme.store.effectiveReadingSize - 1.5), weight: .medium))
+                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.84))
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .foregroundStyle(LapisTheme.textTertiary)
+                        .foregroundStyle(LapisTheme.textSecondary)
 
                     if !group.summary.isEmpty {
                         Text(group.summary)
-                            .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .regular))
-                            .foregroundStyle(LapisTheme.textTertiary)
+                            .font(LapisTheme.readingFont(size: max(15.5, LapisTheme.store.effectiveReadingSize - 2.0), weight: .regular))
+                            .foregroundStyle(LapisTheme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -118,30 +118,30 @@ struct StepRowView: View {
             } label: {
                 HStack(spacing: 8) {
                     StepKindMark(category: category)
-                        .frame(width: 10, height: 10)
+                        .frame(width: 11, height: 11)
 
                     Text(verb)
-                        .font(LapisTheme.readingFont(size: 14, weight: .regular))
+                        .font(LapisTheme.readingFont(size: max(15, LapisTheme.store.effectiveReadingSize - 2.5), weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     if !targetText.isEmpty && targetText.lowercased() != verb.lowercased() {
                         Text(targetText)
-                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
-                            .foregroundStyle(LapisTheme.textPrimary.opacity(0.84))
+                            .font(LapisTheme.codeFont(size: max(14, LapisTheme.store.effectiveReadingSize - 3.5), weight: .regular))
+                            .foregroundStyle(LapisTheme.textPrimary.opacity(0.88))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
 
                     if item.addedLines > 0 {
                         Text("+\(item.addedLines)")
-                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.added)
                     }
 
                     if item.removedLines > 0 {
                         Text("−\(item.removedLines)")
-                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.removed)
                     }
@@ -150,19 +150,19 @@ struct StepRowView: View {
 
                     if item.durationMs > 0 {
                         Text(formatDurationMs(item.durationMs))
-                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                             .monospacedDigit()
-                            .foregroundStyle(LapisTheme.textTertiary)
+                            .foregroundStyle(LapisTheme.textSecondary)
                     }
 
                     if hasDetail {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .foregroundStyle(LapisTheme.textTertiary)
                     }
                 }
-                .frame(minHeight: 21)
+                .frame(minHeight: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

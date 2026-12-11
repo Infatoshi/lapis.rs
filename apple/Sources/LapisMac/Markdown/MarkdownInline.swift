@@ -336,12 +336,15 @@ private func renderMarkdownRun(_ text: String, readingSize: CGFloat) -> Attribut
     return attributed
 }
 
+private let bareURLAutolinkRegex: NSRegularExpression? = try? NSRegularExpression(
+    pattern: #"(?:https?|file)://[^\s<>\)\]\}\"']+"#
+)
+
 private func autolinkBareURLs(in attributed: inout AttributedString) {
     let plain = String(attributed.characters)
     guard plain.contains("://") else { return }
 
-    let pattern = #"(?:https?|file)://[^\s<>\)\]\}\"']+"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+    guard let regex = bareURLAutolinkRegex else { return }
 
     let nsPlain = plain as NSString
     let matches = regex.matches(in: plain, range: NSRange(location: 0, length: nsPlain.length))

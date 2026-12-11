@@ -36,9 +36,15 @@ enum MarkdownRenderCache {
     static var code: [String: AttributedString] = [:]
 
     static func pruneIfNeeded() {
-        if blocks.count > 512 { blocks.removeAll(keepingCapacity: true) }
-        if inline.count > 2048 { inline.removeAll(keepingCapacity: true) }
-        if code.count > 512 { code.removeAll(keepingCapacity: true) }
+        if blocks.count > 2048 {
+            for key in blocks.keys.prefix(1024) { blocks.removeValue(forKey: key) }
+        }
+        if inline.count > 8192 {
+            for key in inline.keys.prefix(4096) { inline.removeValue(forKey: key) }
+        }
+        if code.count > 2048 {
+            for key in code.keys.prefix(1024) { code.removeValue(forKey: key) }
+        }
     }
 }
 

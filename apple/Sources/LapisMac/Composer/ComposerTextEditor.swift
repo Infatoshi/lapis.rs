@@ -55,7 +55,16 @@ struct ComposerTextEditor: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.registerForDraggedTypes([.fileURL])
+        var draggedTypes: [NSPasteboard.PasteboardType] = [
+            .fileURL,
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("public.heic"),
+            NSPasteboard.PasteboardType("public.image"),
+        ]
+        draggedTypes.append(contentsOf: NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+        textView.registerForDraggedTypes(draggedTypes)
 
         scrollView.documentView = textView
         context.coordinator.bind(textView: textView, scrollView: scrollView)
@@ -213,21 +222,93 @@ final class ComposerNSTextView: NSTextView {
         return resigned
     }
 
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        var types = super.readablePasteboardTypes
+        let extras: [NSPasteboard.PasteboardType] = [
+            .fileURL,
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("public.heic"),
+            NSPasteboard.PasteboardType("public.image"),
+        ]
+        for t in extras where !types.contains(t) {
+            types.append(t)
+        }
+        return types
+    }
+
     override func paste(_ sender: Any?) {
-        let pb = NSPasteboard.general
+        if handleAttachmentPaste(from: .general) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        if handleAttachmentPaste(from: .general) {
+            return
+        }
+        super.pasteAsPlainText(sender)
+    }
+
+    private func handleAttachmentPaste(from pb: NSPasteboard) -> Bool {
         let fileOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: fileOptions) as? [URL] {
             let paths = urls.filter(\.isFileURL).map(\.path)
             if !paths.isEmpty {
                 onDropFilePaths?(paths)
-                return
+                return true
             }
         }
+        if let saved = Self.savePasteboardImage(from: pb) {
+            onDropFilePaths?([saved])
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func uploadsDirectoryURL() -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let dir = home.appendingPathComponent(".lapis-next/runtime/uploads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func savePasteboardImage(from pb: NSPasteboard) -> String? {
+        let jpegType = NSPasteboard.PasteboardType("public.jpeg")
+        let heicType = NSPasteboard.PasteboardType("public.heic")
+
         if let pngData = pb.data(forType: .png) {
-            let outPath = "/tmp/lapis-paste-\(UUID().uuidString).png"
-            if (try? pngData.write(to: URL(fileURLWithPath: outPath))) != nil {
-                onDropFilePaths?([outPath])
-                return
+            let outURL = uploadsDirectoryURL().appendingPathComponent("paste-\(UUID().uuidString).png")
+            if (try? pngData.write(to: outURL, options: .atomic)) != nil {
+                return outURL.path
+            }
+        }
+        if let jpegData = pb.data(forType: jpegType) {
+            let outURL = uploadsDirectoryURL().appendingPathComponent("paste-\(UUID().uuidString).jpg")
+            if (try? jpegData.write(to: outURL, options: .atomic)) != nil {
+                return outURL.path
+            }
+        }
+        if let heicData = pb.data(forType: heicType),
+           let image = NSImage(data: heicData),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:])
+        {
+            let outURL = uploadsDirectoryURL().appendingPathComponent("paste-\(UUID().uuidString).png")
+            if (try? pngData.write(to: outURL, options: .atomic)) != nil {
+                return outURL.path
+            }
+        }
+        if let tiffData = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiffData),
+           let pngData = rep.representation(using: .png, properties: [:])
+        {
+            let outURL = uploadsDirectoryURL().appendingPathComponent("paste-\(UUID().uuidString).png")
+            if (try? pngData.write(to: outURL, options: .atomic)) != nil {
+                return outURL.path
             }
         }
         if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
@@ -236,13 +317,12 @@ final class ComposerNSTextView: NSTextView {
            let rep = NSBitmapImageRep(data: tiff),
            let pngData = rep.representation(using: .png, properties: [:])
         {
-            let outPath = "/tmp/lapis-paste-\(UUID().uuidString).png"
-            if (try? pngData.write(to: URL(fileURLWithPath: outPath))) != nil {
-                onDropFilePaths?([outPath])
-                return
+            let outURL = uploadsDirectoryURL().appendingPathComponent("paste-\(UUID().uuidString).png")
+            if (try? pngData.write(to: outURL, options: .atomic)) != nil {
+                return outURL.path
             }
         }
-        super.paste(sender)
+        return nil
     }
 
     override func keyDown(with event: NSEvent) {
@@ -290,14 +370,14 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if !extractDroppedFilePaths(from: sender).isEmpty {
+        if canAcceptDraggedAttachments(from: sender) {
             return .copy
         }
         return super.draggingEntered(sender)
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if !extractDroppedFilePaths(from: sender).isEmpty {
+        if canAcceptDraggedAttachments(from: sender) {
             return true
         }
         return super.prepareForDragOperation(sender)
@@ -309,7 +389,47 @@ final class ComposerNSTextView: NSTextView {
             onDropFilePaths?(paths)
             return true
         }
+        let pb = sender.draggingPasteboard
+        if let promiseReceivers = pb.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver],
+           !promiseReceivers.isEmpty
+        {
+            let destDir = Self.uploadsDirectoryURL()
+            let queue = OperationQueue()
+            queue.qualityOfService = .userInitiated
+            for receiver in promiseReceivers {
+                receiver.receivePromisedFiles(atDestination: destDir, options: [:], operationQueue: queue) { [weak self] url, error in
+                    guard error == nil else { return }
+                    let path = url.path
+                    Task { @MainActor [weak self] in
+                        self?.onDropFilePaths?([path])
+                    }
+                }
+            }
+            return true
+        }
+        if let saved = Self.savePasteboardImage(from: pb) {
+            onDropFilePaths?([saved])
+            return true
+        }
         return super.performDragOperation(sender)
+    }
+
+    private func canAcceptDraggedAttachments(from sender: any NSDraggingInfo) -> Bool {
+        if !extractDroppedFilePaths(from: sender).isEmpty {
+            return true
+        }
+        let pb = sender.draggingPasteboard
+        if pb.canReadObject(forClasses: [NSFilePromiseReceiver.self, NSImage.self], options: nil) {
+            return true
+        }
+        let imageTypes: [NSPasteboard.PasteboardType] = [
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("public.heic"),
+            NSPasteboard.PasteboardType("public.image"),
+        ]
+        return pb.availableType(from: imageTypes) != nil
     }
 
     private func isCursorOnFirstVisualLine() -> Bool {

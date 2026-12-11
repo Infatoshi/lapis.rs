@@ -5,14 +5,37 @@ import UniformTypeIdentifiers
 
 // MARK: - Animated Flowing Tab Prediction & Model Attribution
 
-/// Renders a Tab-predicted next prompt with a subtle flowing `Tab` capsule and a smooth
-/// luminous gradient wave sweeping through the predicted text.
+/// Renders a full Tab-predicted next prompt with a hollow `tab` keycap, a luminous gradient
+/// wave sweeping ONLY through the predicted prompt text, and an unhighlighted muted italic
+/// model attribution inline inside the prompt box.
 struct FlowingTabOfferPreview: View {
     let text: String
+    let author: String
     let fontSize: CGFloat
     let baseColor: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var cleanedAuthor: String {
+        var s = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("from ") {
+            s = String(s.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s
+    }
+
+    private func inlineText(promptColor: Color, creditColor: Color) -> Text {
+        let promptPart = Text(text)
+            .font(.system(size: fontSize))
+            .foregroundStyle(promptColor)
+        let credit = cleanedAuthor
+        guard !credit.isEmpty else { return promptPart }
+        let creditPart = Text("   \(credit)")
+            .font(.system(size: max(12.5, fontSize - 2.5), weight: .regular))
+            .italic()
+            .foregroundStyle(creditColor)
+        return promptPart + creditPart
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
@@ -23,32 +46,34 @@ struct FlowingTabOfferPreview: View {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 sculptedTabKeycap(t: reduceMotion ? 0.25 : t, sweep: sweep)
 
-                Text(text)
-                    .font(.system(size: fontSize))
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(baseColor)
-                    .overlay {
-                        GeometryReader { geo in
-                            let w = max(geo.size.width, 1)
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: max(0, min(1, sweep - 0.20))),
-                                    .init(color: LapisTheme.textPrimary.opacity(0.76), location: max(0, min(1, sweep))),
-                                    .init(color: LapisTheme.accent.opacity(0.62), location: max(0, min(1, sweep + 0.06))),
-                                    .init(color: .clear, location: max(0, min(1, sweep + 0.24))),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: w, height: geo.size.height)
-                            .mask(
-                                Text(text)
-                                    .font(.system(size: fontSize))
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            )
-                        }
+                inlineText(
+                    promptColor: baseColor,
+                    creditColor: LapisTheme.textTertiary.opacity(0.72)
+                )
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .overlay {
+                    GeometryReader { geo in
+                        let w = max(geo.size.width, 1)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: max(0, min(1, sweep - 0.20))),
+                                .init(color: LapisTheme.textPrimary.opacity(0.76), location: max(0, min(1, sweep))),
+                                .init(color: LapisTheme.accent.opacity(0.62), location: max(0, min(1, sweep + 0.06))),
+                                .init(color: .clear, location: max(0, min(1, sweep + 0.24))),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: w, height: geo.size.height)
+                        .mask(
+                            inlineText(promptColor: .white, creditColor: .clear)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        )
                     }
+                }
             }
         }
     }

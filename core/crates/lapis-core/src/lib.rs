@@ -508,6 +508,8 @@ pub enum DaemonResponse {
         effort: String,
         items: Vec<TranscriptItem>,
         #[serde(default)]
+        total_items: usize,
+        #[serde(default)]
         running_tasks: Vec<RunningTaskDto>,
         #[serde(default)]
         terminal_error: String,

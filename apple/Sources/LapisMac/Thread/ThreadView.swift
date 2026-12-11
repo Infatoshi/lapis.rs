@@ -1,10 +1,15 @@
 import AppKit
 import LapisKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ThreadView: View {
     let session: SessionInfo
     let items: [TranscriptItem]
+    var parsedTranscriptOverride: ParsedThreadTranscript? = nil
+    var totalItems: Int = 0
+    var scrollToBottomToken: Int = 0
+    var onLoadEarlier: ((Bool) -> Void)? = nil
     let runningTasks: [RunningTaskInfo]
     let terminalError: String
     let liveThought: String
@@ -33,6 +38,8 @@ struct ThreadView: View {
     @State private var isNearBottom: Bool = true
     @State private var viewportHeight: CGFloat = 0
     @State private var bottomAnchorMaxY: CGFloat = 0
+    @State private var isStageDropTargeted: Bool = false
+    @State private var stageDroppedPaths: [String] = []
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -48,7 +55,14 @@ struct ThreadView: View {
     }
 
     private var parsedTranscript: ParsedThreadTranscript {
-        buildThreadRows(items: items, isSessionWorking: isWorking)
+        if let override = parsedTranscriptOverride {
+            return override
+        }
+        return buildThreadRows(items: items, isSessionWorking: isWorking)
+    }
+
+    private var earlierItemCount: Int {
+        max(0, totalItems - items.count)
     }
 
     private var showLiveStrip: Bool {
@@ -81,6 +95,11 @@ struct ThreadView: View {
                                     .frame(maxWidth: .infinity)
                             } else {
                                 LazyVStack(alignment: .leading, spacing: 28) {
+                                    if earlierItemCount > 0, let onLoadEarlier {
+                                        earlierHistoryBanner(hiddenCount: earlierItemCount, onLoadEarlier: onLoadEarlier)
+                                            .id("earlier-history-banner")
+                                    }
+
                                     ForEach(transcript.rows) { row in
                                         rowView(row, colWidth: colWidth)
                                             .id(row.id)
@@ -180,6 +199,18 @@ struct ThreadView: View {
                             scrollToBottom(proxy: proxy, animated: false)
                         }
                     }
+                    .onChange(of: scrollToBottomToken) { _, _ in
+                        isNearBottom = true
+                        scrollToBottom(proxy: proxy, animated: false)
+                        Task { @MainActor in
+                            await Task.yield()
+                            proxy.scrollTo(ThreadAnchor.bottom, anchor: .bottom)
+                            try? await Task.sleep(for: .milliseconds(50))
+                            if isNearBottom {
+                                proxy.scrollTo(ThreadAnchor.bottom, anchor: .bottom)
+                            }
+                        }
+                    }
                     .overlay(alignment: .bottom) {
                         scrollBottomFade(proxy: proxy)
                     }
@@ -188,6 +219,22 @@ struct ThreadView: View {
                         .zIndex(5)
                 }
                 .background(LapisTheme.stageBg)
+                .overlay {
+                    if isStageDropTargeted {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(LapisTheme.accent.opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                            .background(LapisTheme.accent.opacity(0.05))
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onDrop(of: [.fileURL, .image, .png, .jpeg, .tiff, .pdf, .item], isTargeted: $isStageDropTargeted) { providers in
+                    ComposerView.extractDroppedProviders(providers) { paths in
+                        Task { @MainActor in
+                            stageDroppedPaths.append(contentsOf: paths)
+                        }
+                    }
+                }
             }
         }
     }
@@ -252,15 +299,27 @@ struct ThreadView: View {
             onSendPrompt: { prompt, sendNow in
                 isNearBottom = true
                 onSendPrompt(prompt, sendNow)
-                scrollToBottom(proxy: proxy, animated: true)
+                scrollToBottom(proxy: proxy, animated: false)
             },
-            onAcceptOffer: onAcceptOffer,
+            onAcceptOffer: { send in
+                if send {
+                    isNearBottom = true
+                }
+                onAcceptOffer(send)
+                if send {
+                    scrollToBottom(proxy: proxy, animated: false)
+                }
+            },
             onJumpNextAttention: onJumpNextAttention,
             onToggleView: onToggleView,
             onSelectModel: onSelectModel,
             onSwitchHarness: onSwitchHarness,
             onStop: onStop,
-            isActiveSession: isActiveSession
+            isActiveSession: isActiveSession,
+            externalDroppedPaths: stageDroppedPaths,
+            onConsumeExternalDroppedPaths: {
+                stageDroppedPaths.removeAll()
+            }
         )
         .frame(width: colWidth)
         .padding(.top, 4)
@@ -303,6 +362,46 @@ struct ThreadView: View {
             }
         } else {
             proxy.scrollTo(ThreadAnchor.bottom, anchor: .bottom)
+        }
+    }
+
+    // MARK: - Earlier History Banner
+
+    private func earlierHistoryBanner(hiddenCount: Int, onLoadEarlier: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                onLoadEarlier(false)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("Load earlier (\(hiddenCount) more)")
+                        .font(LapisTheme.readingFont(size: 13.5, weight: .medium))
+                }
+                .foregroundStyle(LapisTheme.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(LapisTheme.cardBg.opacity(0.9))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(LapisTheme.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                onLoadEarlier(true)
+            } label: {
+                Text("Load all")
+                    .font(LapisTheme.readingFont(size: 13, weight: .medium))
+                    .foregroundStyle(LapisTheme.textTertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(LapisTheme.cardBg.opacity(0.6))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(LapisTheme.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
         }
     }
 

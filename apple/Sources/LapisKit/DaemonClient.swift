@@ -46,6 +46,13 @@ public struct DaemonClient: Sendable {
             let browserUrl: String?
             let closedCount: Int?
             let error: String?
+
+            enum CodingKeys: String, CodingKey {
+                case kind, sessions, categories, error
+                case focusedId = "focused_id"
+                case browserUrl = "browser_url"
+                case closedCount = "closed_count"
+            }
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
         if let err = decoded.error {
@@ -145,6 +152,7 @@ public struct DaemonClient: Sendable {
             let model: String?
             let effort: String?
             let items: [TranscriptItem]?
+            let totalItems: Int?
             let runningTasks: [RunningTaskInfo]?
             let terminalError: String?
             let liveThought: String?
@@ -152,16 +160,29 @@ public struct DaemonClient: Sendable {
             let activeStepCount: UInt32?
             let queueMode: String?
             let error: String?
+
+            enum CodingKeys: String, CodingKey {
+                case kind, id, model, effort, items, error
+                case totalItems = "total_items"
+                case runningTasks = "running_tasks"
+                case terminalError = "terminal_error"
+                case liveThought = "live_thought"
+                case workStartedAtMs = "work_started_at_ms"
+                case activeStepCount = "active_step_count"
+                case queueMode = "queue_mode"
+            }
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
         if let err = decoded.error {
             throw DaemonError.serverError(err)
         }
+        let items = decoded.items ?? []
         return TranscriptResponse(
             id: decoded.id ?? id,
             model: decoded.model ?? "",
             effort: decoded.effort ?? "",
-            items: decoded.items ?? [],
+            items: items,
+            totalItems: decoded.totalItems ?? items.count,
             runningTasks: decoded.runningTasks ?? [],
             terminalError: decoded.terminalError ?? "",
             liveThought: decoded.liveThought ?? "",
@@ -305,6 +326,11 @@ public struct DaemonClient: Sendable {
             let items: [ConversationSummary]?
             let hotFolders: [String]?
             let error: String?
+
+            enum CodingKeys: String, CodingKey {
+                case kind, items, error
+                case hotFolders = "hot_folders"
+            }
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
         if let err = decoded.error { throw DaemonError.serverError(err) }
@@ -350,6 +376,11 @@ public struct DaemonClient: Sendable {
             let harnesses: [HarnessCatalogEntry]?
             let sshHosts: [String]?
             let error: String?
+
+            enum CodingKeys: String, CodingKey {
+                case kind, harnesses, error
+                case sshHosts = "ssh_hosts"
+            }
         }
         let decoded = try JSONDecoder().decode(Wrapper.self, from: data)
         if let err = decoded.error { throw DaemonError.serverError(err) }

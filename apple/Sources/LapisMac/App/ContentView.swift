@@ -202,26 +202,7 @@ struct ContentView: View {
                 .zIndex(75)
             }
 
-            // In Thread view, Phonon effects live directly inside the prompt bar.
-            // Keep the compact fallback capsule only in raw Terminal view where there is no prompt bar.
-            if phononVoice.phase != .idle, store.selectedSession?.viewMode != "thread" {
-                VStack {
-                    Spacer()
-                    PhononListeningPill(
-                        phase: phononVoice.phase,
-                        partialText: phononVoice.partialText,
-                        liveLevel: phononVoice.liveLevel,
-                        hasLiveLevel: phononVoice.hasLiveLevel,
-                        activeTrigger: phononVoice.activeTrigger,
-                        onDismiss: { phononVoice.dismiss() }
-                    )
-                    .padding(.leading, showSidebar ? sidebarWidth : 0)
-                    .padding(.bottom, 14)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(true)
-                .zIndex(90)
-            }
+            // Phonon visual feedback lives exclusively in the prompt box gradient aura (no floating pill).
         }
         .environment(phononVoice)
         .onReceive(NotificationCenter.default.publisher(for: .lapisToggleModelPicker)) { _ in
@@ -258,6 +239,10 @@ struct ContentView: View {
                     ThreadView(
                         session: session,
                         items: store.transcriptItems,
+                        parsedTranscriptOverride: store.parsedTranscript,
+                        totalItems: store.totalTranscriptItems,
+                        scrollToBottomToken: store.scrollToBottomToken,
+                        onLoadEarlier: { loadAll in store.loadEarlierTranscriptItems(loadAll: loadAll) },
                         runningTasks: store.runningTasks,
                         terminalError: store.terminalError,
                         liveThought: store.liveThought,

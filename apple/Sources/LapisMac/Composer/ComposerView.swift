@@ -17,6 +17,8 @@ struct ComposerView: View {
     let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
     var isActiveSession: Bool = true
+    var externalDroppedPaths: [String] = []
+    var onConsumeExternalDroppedPaths: (() -> Void)? = nil
 
     @Environment(PhononVoiceController.self) private var phononVoice: PhononVoiceController?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -249,6 +251,12 @@ struct ComposerView: View {
                 isOfferTagHovered = false
             }
         }
+        .onChange(of: externalDroppedPaths) { _, paths in
+            guard !paths.isEmpty else { return }
+            addAttachments(paths)
+            onConsumeExternalDroppedPaths?()
+            focusRequestToken &+= 1
+        }
         .onChange(of: draft) { _, newValue in
             completionDismissed = false
             completionSelectedIndex = 0
@@ -302,6 +310,7 @@ struct ComposerView: View {
                     } else if let offer = session.offer {
                         FlowingTabOfferPreview(
                             text: offer.text,
+                            author: offer.author,
                             fontSize: LapisTheme.store.composerFontSize,
                             baseColor: placeholderColor
                         )
@@ -363,7 +372,7 @@ struct ComposerView: View {
                 phononVoice: isActiveSession ? phononVoice : nil
             )
         )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: [.fileURL, .image, .png, .jpeg, .tiff, .pdf, .item], isTargeted: $isDropTargeted) { providers in
             handleSwiftUIDrop(providers)
         }
         .animation(.easeOut(duration: 0.12), value: isFocused)
@@ -387,32 +396,48 @@ struct ComposerView: View {
     private func attachmentChip(_ path: String) -> some View {
         let url = URL(fileURLWithPath: path)
         let ext = url.pathExtension.lowercased()
-        let isImage = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "svg"].contains(ext)
+        let isImage = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "tif", "bmp", "svg"].contains(ext)
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+        let isFolder = exists && isDir.boolValue
+        let thumbImage: NSImage? = isImage ? NSImage(contentsOfFile: path) : nil
 
-        return HStack(spacing: 5) {
-            Image(systemName: isImage ? "photo" : "doc")
-                .font(.system(size: 10.5))
-                .foregroundStyle(LapisTheme.textSecondary)
+        return HStack(spacing: 6) {
+            if let thumbImage {
+                Image(nsImage: thumbImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(LapisTheme.hairline, lineWidth: 0.75)
+                    )
+            } else {
+                Image(systemName: isFolder ? "folder" : (ext == "pdf" ? "doc.richtext" : (isImage ? "photo" : "doc.text")))
+                    .font(.system(size: 12))
+                    .foregroundStyle(LapisTheme.textSecondary)
+            }
 
             Text(url.lastPathComponent)
-                .font(.system(size: 11.5))
+                .font(.system(size: 12.5))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 200, alignment: .leading)
+                .frame(maxWidth: 220, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 attachments.removeAll { $0 == path }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.vertical, thumbImage != nil ? 4 : 5)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(LapisTheme.textPrimary.opacity(0.06))
@@ -446,32 +471,7 @@ struct ComposerView: View {
                 onToggle: onToggleView
             )
 
-            if !voiceLive,
-               let offer = session.offer,
-               !offer.author.isEmpty,
-               draft.isEmpty || draft == filledOfferText
-            {
-                Button {
-                    acceptOrSendOffer(focusEditor: true)
-                } label: {
-                    TabOfferAttributionBadge(
-                        author: offer.author,
-                        isHovered: isOfferTagHovered
-                    )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isOfferTagHovered = hovering
-                }
-                .help("Tab autocomplete predicted by \(offer.author)")
-            }
-
             Spacer(minLength: 6)
-
-            if voiceLive, let voice = phononVoice {
-                PhononPromptWaveHost(phononVoice: voice)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
 
             ContextRingView(tokens: session.contextTokens, window: session.contextWindow)
 

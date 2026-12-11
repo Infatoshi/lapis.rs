@@ -62,9 +62,9 @@ public struct SessionInfo: Codable, Identifiable, Equatable, Sendable {
     public let rows: UInt16
     public let alive: Bool
     public let pid: UInt32
-    public let model: String
-    public let effort: String
-    public let viewMode: String
+    public var model: String
+    public var effort: String
+    public var viewMode: String
     public var status: String
     public var needsMe: Bool
     public var unseen: Bool
@@ -285,6 +285,7 @@ public struct TranscriptResponse: Sendable, Equatable {
     public let model: String
     public let effort: String
     public let items: [TranscriptItem]
+    public let totalItems: Int
     public let runningTasks: [RunningTaskInfo]
     public let terminalError: String
     public let liveThought: String
@@ -297,6 +298,7 @@ public struct TranscriptResponse: Sendable, Equatable {
         model: String,
         effort: String,
         items: [TranscriptItem],
+        totalItems: Int? = nil,
         runningTasks: [RunningTaskInfo] = [],
         terminalError: String = "",
         liveThought: String = "",
@@ -308,6 +310,7 @@ public struct TranscriptResponse: Sendable, Equatable {
         self.model = model
         self.effort = effort
         self.items = items
+        self.totalItems = max(items.count, totalItems ?? items.count)
         self.runningTasks = runningTasks
         self.terminalError = terminalError
         self.liveThought = liveThought

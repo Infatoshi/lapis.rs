@@ -389,6 +389,10 @@ struct TileStageView: View {
                 ThreadView(
                     session: session,
                     items: isSelected ? store.transcriptItems : [],
+                    parsedTranscriptOverride: isSelected ? store.parsedTranscript : nil,
+                    totalItems: isSelected ? store.totalTranscriptItems : 0,
+                    scrollToBottomToken: isSelected ? store.scrollToBottomToken : 0,
+                    onLoadEarlier: isSelected ? { loadAll in store.loadEarlierTranscriptItems(loadAll: loadAll) } : nil,
                     runningTasks: isSelected ? store.runningTasks : [],
                     terminalError: isSelected ? store.terminalError : "",
                     liveThought: isSelected ? store.liveThought : "",

@@ -15,16 +15,20 @@ public final class WorkspaceStore {
                 transcriptFetchTask?.cancel()
                 if let id = selectedSessionId {
                     if let cached = transcriptCache[id] {
-                        applyTranscriptResponse(cached, sessionId: id)
+                        applyCachedTranscript(cached, sessionId: id)
                     } else {
                         transcriptItems = []
+                        parsedTranscript = ParsedThreadTranscript(rows: [], trailingActiveSteps: [])
+                        totalTranscriptItems = 0
                         runningTasks = []
                         terminalError = ""
                         liveThought = ""
                         workStartedAtMs = 0
                         activeStepCount = 0
                     }
-                    if let idx = sessions.firstIndex(where: { $0.id == id }) {
+                    if let idx = sessions.firstIndex(where: { $0.id == id }),
+                       sessions[idx].needsMe || sessions[idx].unseen
+                    {
                         sessions[idx].needsMe = false
                         sessions[idx].unseen = false
                     }
@@ -36,6 +40,8 @@ public final class WorkspaceStore {
                     fetchTranscriptAsync(id: id)
                 } else {
                     transcriptItems = []
+                    parsedTranscript = ParsedThreadTranscript(rows: [], trailingActiveSteps: [])
+                    totalTranscriptItems = 0
                     runningTasks = []
                     terminalError = ""
                     liveThought = ""
@@ -52,6 +58,8 @@ public final class WorkspaceStore {
     public var previewFrames: [String: RenderFrame] = [:]
 
     public var transcriptItems: [TranscriptItem] = []
+    public var parsedTranscript: ParsedThreadTranscript = ParsedThreadTranscript(rows: [], trailingActiveSteps: [])
+    public var totalTranscriptItems: Int = 0
     public var runningTasks: [RunningTaskInfo] = []
     public var terminalError: String = ""
     public var liveThought: String = ""
@@ -59,6 +67,11 @@ public final class WorkspaceStore {
     public var activeStepCount: UInt32 = 0
     public var queueMode: String = "queue"
     public var pendingQueuedPrompts: [String: [String]] = [:]
+    public var scrollToBottomToken: Int = 0
+
+    public var hasEarlierTranscriptItems: Bool {
+        totalTranscriptItems > transcriptItems.count
+    }
 
     public var browserURL: String?
     public var daemonPid: UInt32 = 0
@@ -79,15 +92,61 @@ public final class WorkspaceStore {
     // Multi-select in sidebar for batch category moves
     public var selectedAgentIds: Set<String> = []
 
+    private struct CachedTranscriptState {
+        let response: TranscriptResponse
+        let parsed: ParsedThreadTranscript
+        let isWorking: Bool
+    }
+
+    private struct OptimisticPrompt {
+        let item: TranscriptItem
+        let normalizedText: String
+        let sentAt: Date
+        let baselinePromptCount: Int
+    }
+
+    private static let defaultTranscriptLimit = 500
+
     private let client: DaemonClient
     private var frameRevision: UInt64?
     private var sideFrameRevision: UInt64?
     private var pollTask: Task<Void, Never>?
-    private var transcriptCache: [String: TranscriptResponse] = [:]
+    private var transcriptCache: [String: CachedTranscriptState] = [:]
+    private var transcriptPageLimit: [String: Int] = [:]
+    private var pendingOptimisticPrompts: [String: [OptimisticPrompt]] = [:]
     private var transcriptFetchTask: Task<Void, Never>?
     private var refreshInFlight: Bool = false
     private var captureInFlight: Bool = false
     private var prewarmStarted: Bool = false
+
+    private static func isWorkingStatus(_ status: String) -> Bool {
+        switch status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "working", "running", "busy", "thinking", "streaming":
+            return true
+        default:
+            return false
+        }
+    }
+
+    nonisolated public static func normalizePromptText(_ text: String) -> String {
+        text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
+    public func loadEarlierTranscriptItems(loadAll: Bool = false) {
+        guard let id = selectedSessionId else { return }
+        if loadAll {
+            transcriptPageLimit[id] = 0
+        } else {
+            let current = transcriptPageLimit[id] ?? Self.defaultTranscriptLimit
+            if current > 0 {
+                transcriptPageLimit[id] = current + 1200
+            }
+        }
+        fetchTranscriptAsync(id: id)
+    }
 
     public init(client: DaemonClient = DaemonClient()) {
         self.client = client
@@ -207,8 +266,13 @@ public final class WorkspaceStore {
 
     public func saveConfig(_ next: LapisConfig) {
         config = next
-        if let saved = try? client.updateConfig(next) {
-            config = saved
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            if let saved = try? cli.updateConfig(next) {
+                await MainActor.run { [weak self] in
+                    self?.config = saved
+                }
+            }
         }
     }
 
@@ -516,6 +580,99 @@ public final class WorkspaceStore {
         }
     }
 
+    private func appendOptimisticPrompt(sessionId: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let baseItems = transcriptCache[sessionId]?.response.items ?? (selectedSessionId == sessionId ? transcriptItems.filter { !$0.id.hasPrefix("optimistic-") } : [])
+        let baselinePrompts = baseItems.reduce(0) { $0 + ($1.kind == .prompt ? 1 : 0) }
+        let optItem = TranscriptItem(
+            id: "optimistic-\(UUID().uuidString)",
+            kind: .prompt,
+            title: "You",
+            text: trimmed,
+            status: "done"
+        )
+        let entry = OptimisticPrompt(
+            item: optItem,
+            normalizedText: Self.normalizePromptText(trimmed),
+            sentAt: Date(),
+            baselinePromptCount: baselinePrompts
+        )
+        pendingOptimisticPrompts[sessionId, default: []].append(entry)
+
+        if selectedSessionId == sessionId {
+            let merged = mergedItemsWithOptimistic(baseItems, sessionId: sessionId)
+            let working = Self.isWorkingStatus(selectedSession?.status ?? "working")
+            transcriptItems = merged
+            parsedTranscript = buildThreadRows(items: merged, isSessionWorking: working)
+            scrollToBottomToken &+= 1
+        }
+    }
+
+    private func mergedItemsWithOptimistic(_ baseItems: [TranscriptItem], sessionId: String) -> [TranscriptItem] {
+        guard let opts = pendingOptimisticPrompts[sessionId], !opts.isEmpty else {
+            return baseItems
+        }
+        return baseItems + opts.map(\.item)
+    }
+
+    private func reconcilePendingPrompts(for sessionId: String, incomingItems: [TranscriptItem], isWorking: Bool) {
+        let allPromptItems = incomingItems.filter { $0.kind == .prompt }
+        let totalPromptCount = allPromptItems.count
+        let recentPromptNormalized = Set(allPromptItems.suffix(12).map { Self.normalizePromptText($0.text) })
+
+        if var opts = pendingOptimisticPrompts[sessionId], !opts.isEmpty {
+            let now = Date()
+            opts.removeAll { opt in
+                let newPromptsSlice = allPromptItems.dropFirst(min(opt.baselinePromptCount, totalPromptCount))
+                if newPromptsSlice.contains(where: { Self.normalizePromptText($0.text) == opt.normalizedText }) {
+                    return true
+                }
+                if recentPromptNormalized.contains(opt.normalizedText) && now.timeIntervalSince(opt.sentAt) > 0.25 {
+                    return true
+                }
+                if !isWorking && now.timeIntervalSince(opt.sentAt) > 6.0 {
+                    return true
+                }
+                if now.timeIntervalSince(opt.sentAt) > 35.0 {
+                    return true
+                }
+                return false
+            }
+            if opts.isEmpty {
+                pendingOptimisticPrompts.removeValue(forKey: sessionId)
+            } else {
+                pendingOptimisticPrompts[sessionId] = opts
+            }
+        }
+
+        if var queued = pendingQueuedPrompts[sessionId], !queued.isEmpty {
+            if !isWorking {
+                pendingQueuedPrompts.removeValue(forKey: sessionId)
+            } else {
+                queued.removeAll { q in
+                    recentPromptNormalized.contains(Self.normalizePromptText(q))
+                }
+                if queued.isEmpty {
+                    pendingQueuedPrompts.removeValue(forKey: sessionId)
+                } else {
+                    pendingQueuedPrompts[sessionId] = queued
+                }
+            }
+        }
+    }
+
+    private func schedulePostSendRefresh(sessionId: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard let self, self.selectedSessionId == sessionId else { return }
+            self.fetchTranscriptAsync(id: sessionId)
+            try? await Task.sleep(for: .milliseconds(500))
+            guard self.selectedSessionId == sessionId else { return }
+            self.fetchTranscriptAsync(id: sessionId)
+        }
+    }
+
     public func sendPrompt(_ text: String, sendNow: Bool = false) {
         guard let id = selectedSessionId else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -526,56 +683,97 @@ public final class WorkspaceStore {
             if hist.count > 100 { hist.removeFirst(hist.count - 100) }
             promptHistory[id] = hist
         }
-        let wasWorking = selectedSession?.status == "working"
-        do {
-            if sendNow {
-                _ = try client.sendNow(id: id, text: text)
-                pendingQueuedPrompts[id]?.removeAll()
-            } else {
-                if wasWorking {
-                    pendingQueuedPrompts[id, default: []].append(trimmed)
+        let wasWorking = Self.isWorkingStatus(selectedSession?.status ?? "")
+        if sendNow {
+            pendingQueuedPrompts[id]?.removeAll()
+        } else if wasWorking && queueMode == "turn-end" {
+            pendingQueuedPrompts[id, default: []].append(trimmed)
+        }
+        if let idx = sessions.firstIndex(where: { $0.id == id }) {
+            sessions[idx].offer = nil
+            sessions[idx].status = "working"
+            sessions[idx].needsMe = false
+            sessions[idx].unseen = false
+        }
+        // Immediately echo the prompt in the thread and scroll to bottom (zero perceived send latency),
+        // unless it is explicitly shown in the turn-end queued strip.
+        if sendNow || !wasWorking || queueMode != "turn-end" {
+            appendOptimisticPrompt(sessionId: id, text: trimmed)
+        } else {
+            scrollToBottomToken &+= 1
+        }
+        lastError = nil
+
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                if sendNow {
+                    _ = try cli.sendNow(id: id, text: text)
+                } else {
+                    _ = try cli.sendPrompt(id: id, text: text)
                 }
-                _ = try client.sendPrompt(id: id, text: text)
+                await MainActor.run { [weak self] in
+                    self?.schedulePostSendRefresh(sessionId: id)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.lastError = error.localizedDescription
+                }
             }
-            if let idx = sessions.firstIndex(where: { $0.id == id }) {
-                sessions[idx].offer = nil
-                sessions[idx].status = "working"
-                sessions[idx].needsMe = false
-                sessions[idx].unseen = false
-            }
-            captureSelected(forceTranscript: true)
-            lastError = nil
-        } catch {
-            lastError = error.localizedDescription
         }
     }
 
     public func toggleViewMode() {
         guard let session = selectedSession else { return }
         let next = session.viewMode == "thread" ? "terminal" : "thread"
-        do {
-            try client.setViewMode(id: session.id, mode: next)
-            try refresh()
-            captureSelected(forceTranscript: true)
-        } catch {
-            lastError = error.localizedDescription
+        let id = session.id
+        if let idx = sessions.firstIndex(where: { $0.id == id }) {
+            sessions[idx].viewMode = next
+        }
+        captureSelected(forceTranscript: next == "thread")
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try cli.setViewMode(id: id, mode: next)
+                await MainActor.run { [weak self] in
+                    self?.refreshAsync()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.lastError = error.localizedDescription
+                }
+            }
         }
     }
 
     public func selectModel(_ model: String, effort: String) {
         guard let id = selectedSessionId else { return }
-        do {
-            try client.setModel(id: id, model: model, effort: effort)
-            try refresh()
-        } catch {
-            lastError = error.localizedDescription
+        if let idx = sessions.firstIndex(where: { $0.id == id }) {
+            sessions[idx].model = model
+            sessions[idx].effort = effort
+        }
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try cli.setModel(id: id, model: model, effort: effort)
+                await MainActor.run { [weak self] in
+                    self?.refreshAsync()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.lastError = error.localizedDescription
+                }
+            }
         }
     }
 
     public func openBrowser(_ url: String) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         browserURL = trimmed.isEmpty ? nil : trimmed
-        try? client.browserOpen(url: trimmed)
+        let cli = client
+        Task.detached(priority: .userInitiated) {
+            try? cli.browserOpen(url: trimmed)
+        }
     }
 
     public func resizeSelected(cols: UInt16, rows: UInt16) {
@@ -600,27 +798,54 @@ public final class WorkspaceStore {
     }
 
     public func markAllSeen() {
-        try? client.markAllSeen()
-        _ = try? refresh()
+        for idx in sessions.indices {
+            sessions[idx].needsMe = false
+            sessions[idx].unseen = false
+        }
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            try? cli.markAllSeen()
+            await MainActor.run { [weak self] in
+                self?.refreshAsync()
+            }
+        }
     }
 
     public func syncWorkspaceMirror() {
-        try? client.syncMirror()
-        _ = try? refresh()
-        captureSelected(forceTranscript: true)
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            try? cli.syncMirror()
+            await MainActor.run { [weak self] in
+                self?.refreshAsync()
+                self?.captureSelected(forceTranscript: true)
+            }
+        }
     }
 
     public func acceptOffer(send: Bool) {
         guard let session = selectedSession, let offer = session.offer else { return }
-        if send, let idx = sessions.firstIndex(where: { $0.id == session.id }) {
-            sessions[idx].offer = nil
-            sessions[idx].status = "working"
-            sessions[idx].needsMe = false
-            sessions[idx].unseen = false
+        let id = session.id
+        let offerKey = offer.key
+        let offerText = offer.text
+        if send {
+            if let idx = sessions.firstIndex(where: { $0.id == id }) {
+                sessions[idx].offer = nil
+                sessions[idx].status = "working"
+                sessions[idx].needsMe = false
+                sessions[idx].unseen = false
+            }
+            appendOptimisticPrompt(sessionId: id, text: offerText)
         }
-        try? client.useOffer(id: session.id, key: offer.key, send: send)
-        _ = try? refresh()
-        captureSelected(forceTranscript: true)
+        let cli = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            try? cli.useOffer(id: id, key: offerKey, send: send)
+            await MainActor.run { [weak self] in
+                self?.refreshAsync()
+                if send {
+                    self?.schedulePostSendRefresh(sessionId: id)
+                }
+            }
+        }
     }
 
     public func jumpToNextAttention() {
@@ -697,9 +922,28 @@ public final class WorkspaceStore {
         }
     }
 
-    private func applyTranscriptResponse(_ t: TranscriptResponse, sessionId: String) {
-        if t.items != transcriptItems {
-            transcriptItems = t.items
+    private func applyCachedTranscript(_ cached: CachedTranscriptState, sessionId: String) {
+        let t = cached.response
+        let isWorking = Self.isWorkingStatus(selectedSession?.status ?? "")
+        reconcilePendingPrompts(for: sessionId, incomingItems: t.items, isWorking: isWorking)
+
+        let merged = mergedItemsWithOptimistic(t.items, sessionId: sessionId)
+        let hasOptimistic = merged.count != t.items.count
+        let resolvedParsed: ParsedThreadTranscript
+        if !hasOptimistic && cached.isWorking == isWorking {
+            resolvedParsed = cached.parsed
+        } else {
+            resolvedParsed = buildThreadRows(items: merged, isSessionWorking: isWorking)
+        }
+
+        if merged != transcriptItems {
+            transcriptItems = merged
+        }
+        if resolvedParsed != parsedTranscript {
+            parsedTranscript = resolvedParsed
+        }
+        if t.totalItems != totalTranscriptItems {
+            totalTranscriptItems = t.totalItems
         }
         if t.runningTasks != runningTasks {
             runningTasks = t.runningTasks
@@ -720,22 +964,31 @@ public final class WorkspaceStore {
         if !t.queueMode.isEmpty && t.queueMode != queueMode {
             queueMode = t.queueMode
         }
-        if selectedSession?.status != "working" {
-            pendingQueuedPrompts[sessionId]?.removeAll()
-        }
     }
 
     private func fetchTranscriptAsync(id: String) {
         transcriptFetchTask?.cancel()
         let cli = client
+        let limit = transcriptPageLimit[id] ?? Self.defaultTranscriptLimit
+        let sessionStatus = sessions.first(where: { $0.id == id })?.status ?? ""
+        let workingHint = Self.isWorkingStatus(sessionStatus)
         transcriptFetchTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard let t = try? cli.transcript(id: id, maxItems: 0) else { return }
+            guard let t = try? cli.transcript(id: id, maxItems: limit) else { return }
             if Task.isCancelled { return }
+            let parsed = buildThreadRows(items: t.items, isSessionWorking: workingHint)
+            if Task.isCancelled { return }
+            let entry = CachedTranscriptState(response: t, parsed: parsed, isWorking: workingHint)
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.transcriptCache[id] = t
+                let prev = self.transcriptCache[id]
+                self.transcriptCache[id] = entry
                 guard self.selectedSessionId == id else { return }
-                self.applyTranscriptResponse(t, sessionId: id)
+                let hasPending = !(self.pendingOptimisticPrompts[id]?.isEmpty ?? true)
+                    || !(self.pendingQueuedPrompts[id]?.isEmpty ?? true)
+                if !hasPending, let prev, prev.response == t, prev.isWorking == workingHint {
+                    return
+                }
+                self.applyCachedTranscript(entry, sessionId: id)
                 self.lastError = nil
             }
         }
@@ -792,14 +1045,19 @@ public final class WorkspaceStore {
     private func prewarmTranscriptsInBackground() {
         guard !prewarmStarted else { return }
         prewarmStarted = true
-        let candidates = sessions.filter { $0.id != selectedSessionId && $0.viewMode == "thread" && !$0.conversationPath.isEmpty }.map(\.id)
+        let candidates = sessions
+            .filter { $0.id != selectedSessionId && $0.viewMode == "thread" && !$0.conversationPath.isEmpty }
+            .map { ($0.id, Self.isWorkingStatus($0.status)) }
         let cli = client
+        let limit = Self.defaultTranscriptLimit
         Task.detached(priority: .utility) { [weak self] in
-            for sid in candidates {
+            for (sid, isWorking) in candidates {
                 if Task.isCancelled { return }
-                if let t = try? cli.transcript(id: sid, maxItems: 0) {
+                if let t = try? cli.transcript(id: sid, maxItems: limit) {
+                    let parsed = buildThreadRows(items: t.items, isSessionWorking: isWorking)
+                    let entry = CachedTranscriptState(response: t, parsed: parsed, isWorking: isWorking)
                     await MainActor.run { [weak self] in
-                        self?.transcriptCache[sid] = t
+                        self?.transcriptCache[sid] = entry
                     }
                 }
             }
@@ -829,16 +1087,28 @@ public final class WorkspaceStore {
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
-            var tick = 0
+            var lastListRefresh = Date.distantPast
+            var lastTranscriptRefresh = Date.distantPast
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(33))
+                let needsHighRate = self.map { store in
+                    store.sideTerminalOpen || (store.selectedSession?.viewMode != "thread")
+                } ?? false
+                let sleepMs: Int = needsHighRate ? 33 : 500
+                try? await Task.sleep(for: .milliseconds(sleepMs))
                 guard let self else { break }
-                tick += 1
-                let shouldRefreshList = (tick % 30 == 0)
-                if shouldRefreshList {
+
+                let now = Date()
+                if now.timeIntervalSince(lastListRefresh) >= 1.2 {
+                    lastListRefresh = now
                     self.refreshAsync()
                 }
-                self.captureSelected(forceTranscript: shouldRefreshList)
+                let isWorking = Self.isWorkingStatus(self.selectedSession?.status ?? "")
+                let transcriptInterval: TimeInterval = isWorking ? 0.5 : 1.2
+                let shouldRefreshTranscript = now.timeIntervalSince(lastTranscriptRefresh) >= transcriptInterval
+                if shouldRefreshTranscript {
+                    lastTranscriptRefresh = now
+                }
+                self.captureSelected(forceTranscript: shouldRefreshTranscript)
                 if self.sideTerminalOpen {
                     self.captureSideTerminal()
                 }

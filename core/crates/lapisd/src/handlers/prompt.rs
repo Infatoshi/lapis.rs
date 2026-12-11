@@ -82,12 +82,10 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored {
-                let _ = forward_mirrored_stop(&id, true);
-                if let Err(error) = forward_mirrored_submit(&id, &text) {
+            if is_mirrored
+                && let Err(error) = forward_mirrored_submit(&id, &text) {
                     return DaemonResponse::Error { error };
                 }
-            }
             DaemonResponse::PromptAck {
                 id,
                 sha256: hash,

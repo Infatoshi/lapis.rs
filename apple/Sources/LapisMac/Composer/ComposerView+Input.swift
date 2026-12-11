@@ -174,7 +174,7 @@ extension ComposerView {
     func openFilePanel() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Attach"
         if !session.cwd.isEmpty {
@@ -195,34 +195,82 @@ extension ComposerView {
     }
 
     func handleSwiftUIDrop(_ providers: [NSItemProvider]) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !fileProviders.isEmpty else { return false }
-
         let box = dropBox
         box.onPaths = { paths in
             addAttachments(paths)
         }
+        return Self.extractDroppedProviders(providers) { paths in
+            Task { @MainActor in
+                box.onPaths?(paths)
+            }
+        }
+    }
 
-        for provider in fileProviders {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let resolvedURL: URL?
-                if let data = item as? Data {
-                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
-                } else if let url = item as? URL {
-                    resolvedURL = url
-                } else if let str = item as? String {
-                    resolvedURL = URL(string: str)
-                } else {
-                    resolvedURL = nil
+    static func extractDroppedProviders(
+        _ providers: [NSItemProvider],
+        onResolved: @escaping @Sendable ([String]) -> Void
+    ) -> Bool {
+        var handled = false
+
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let resolvedURL: URL?
+                    if let data = item as? Data {
+                        resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let url = item as? URL {
+                        resolvedURL = url
+                    } else if let str = item as? String {
+                        resolvedURL = URL(string: str)
+                    } else {
+                        resolvedURL = nil
+                    }
+                    guard let url = resolvedURL, url.isFileURL else { return }
+                    onResolved([url.path])
                 }
-                guard let url = resolvedURL, url.isFileURL else { return }
-                let path = url.path
-                Task { @MainActor in
-                    box.onPaths?([path])
+                continue
+            }
+
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                handled = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data, !data.isEmpty else { return }
+                    let uploadsDir = ComposerNSTextView.uploadsDirectoryURL()
+                    let outURL: URL
+                    if let image = NSImage(data: data),
+                       let tiff = image.tiffRepresentation,
+                       let rep = NSBitmapImageRep(data: tiff),
+                       let png = rep.representation(using: .png, properties: [:])
+                    {
+                        outURL = uploadsDir.appendingPathComponent("drop-\(UUID().uuidString).png")
+                        if (try? png.write(to: outURL, options: .atomic)) != nil {
+                            onResolved([outURL.path])
+                        }
+                    } else {
+                        outURL = uploadsDir.appendingPathComponent("drop-\(UUID().uuidString).png")
+                        if (try? data.write(to: outURL, options: .atomic)) != nil {
+                            onResolved([outURL.path])
+                        }
+                    }
+                }
+                continue
+            }
+
+            if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                handled = true
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, _ in
+                    guard let url else { return }
+                    let uploadsDir = ComposerNSTextView.uploadsDirectoryURL()
+                    let name = url.lastPathComponent.isEmpty ? "drop-\(UUID().uuidString).pdf" : url.lastPathComponent
+                    let dest = uploadsDir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(name)")
+                    if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+                        onResolved([dest.path])
+                    }
                 }
             }
         }
-        return true
+        return handled
     }
 
     func activeAtQuery(in text: String) -> (Range<String.Index>, String)? {

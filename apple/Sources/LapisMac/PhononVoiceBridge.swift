@@ -300,14 +300,20 @@ final class PhononVoiceController {
     private var activeCaptureId: String? = nil
     private var isFnDown: Bool = false
     private var isMiddleDown: Bool = false
+    private var fnGeneration: UInt64 = 0
     private var monitors: [Any] = []
+    private var notificationObservers: [NSObjectProtocol] = []
     private var dismissTask: Task<Void, Never>? = nil
     private var routeTask: Task<Void, Never>? = nil
+
+    private var isAppFocused: Bool {
+        NSApp.isActive && NSApp.keyWindow != nil
+    }
 
     init() {
         socket.onPartial = { [weak self] id, text in
             Task { @MainActor [weak self] in
-                guard let self, self.activeCaptureId == id else { return }
+                guard let self, self.isAppFocused, self.activeCaptureId == id else { return }
                 self.partialText = text
                 // Gently pulse energy when fresh speech tokens arrive if RMS levels aren't streamed.
                 self.liveLevel = max(self.liveLevel, 0.52)
@@ -315,7 +321,8 @@ final class PhononVoiceController {
         }
         socket.onLevel = { [weak self] id, level in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isAppFocused else { return }
+                if self.phase == .idle { return }
                 if id == "dictation" || id.isEmpty || id == self.activeCaptureId {
                     self.hasLiveLevel = true
                     self.liveLevel = min(1.0, max(0.0, level))
@@ -327,18 +334,28 @@ final class PhononVoiceController {
                 guard let self, self.activeCaptureId == nil else { return }
                 switch mode {
                 case "listening":
+                    // Only respond to Phonon's dictation broadcast while Lapis is the active key window
+                    // AND Fn is currently held (prevents stale "listening" frames during rapid Fn spam).
+                    guard self.isAppFocused, self.isFnDown else { return }
                     self.dismissTask?.cancel()
                     self.activeTrigger = .fnKey
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                        self.phase = .listening(trigger: .fnKey)
+                    if self.phase != .listening(trigger: .fnKey) {
+                        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
+                            self.phase = .listening(trigger: .fnKey)
+                        }
                     }
                 case "working":
-                    self.dismissTask?.cancel()
+                    // If the user already pressed Fn again in a rapid spam cycle, never clobber .listening.
+                    guard self.isAppFocused, !self.isFnDown, self.phase != .idle else { return }
                     self.liveLevel = 0.0
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    let gen = self.fnGeneration
+                    withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
                         self.phase = .routing
                     }
+                    self.armFnWatchdog(generation: gen, milliseconds: 1800)
                 case "idle":
+                    // Never kill an active new Fn press or middle-mouse capture if a prior tap's idle arrives late.
+                    guard !self.isFnDown, !self.isMiddleDown else { return }
                     self.resetToIdle()
                 default:
                     break
@@ -350,6 +367,10 @@ final class PhononVoiceController {
                 guard let self, self.activeCaptureId == id else { return }
                 self.activeCaptureId = nil
                 self.liveLevel = 0.0
+                guard self.isAppFocused else {
+                    self.resetToIdle()
+                    return
+                }
                 self.handleDeliveredUtterance(text)
             }
         }
@@ -364,6 +385,10 @@ final class PhononVoiceController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.activeCaptureId = nil
+                guard self.isAppFocused else {
+                    self.resetToIdle()
+                    return
+                }
                 self.showTransientReply("Phonon: \(msg)", duration: 3.0)
             }
         }
@@ -374,23 +399,28 @@ final class PhononVoiceController {
         socket.ensureConnected()
         guard monitors.isEmpty else { return }
 
+        // Local monitor ONLY: Phonon prompt-bar effects must never trigger when another window has focus.
         if let m = NSEvent.addLocalMonitorForEvents(
             matching: [.flagsChanged, .otherMouseDown, .otherMouseUp, .keyDown],
             handler: { [weak self] event in
-                self?.handleEvent(event, isGlobal: false)
+                self?.handleEvent(event)
                 return event
             }
         ) {
             monitors.append(m)
         }
-        if let m = NSEvent.addGlobalMonitorForEvents(
-            matching: [.flagsChanged, .otherMouseDown, .otherMouseUp],
-            handler: { [weak self] event in
-                self?.handleEvent(event, isGlobal: true)
+
+        let center = NotificationCenter.default
+        let resignApp = center.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleLostFocus()
             }
-        ) {
-            monitors.append(m)
         }
+        notificationObservers.append(resignApp)
     }
 
     func detach() {
@@ -398,11 +428,30 @@ final class PhononVoiceController {
             NSEvent.removeMonitor(m)
         }
         monitors.removeAll()
+        for obs in notificationObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        notificationObservers.removeAll()
         dismissTask?.cancel()
         routeTask?.cancel()
     }
 
+    private func handleLostFocus() {
+        isFnDown = false
+        isMiddleDown = false
+        fnGeneration &+= 1
+        if let id = activeCaptureId {
+            socket.cancelCapture(id: id)
+            activeCaptureId = nil
+        }
+        dismissTask?.cancel()
+        resetToIdle()
+    }
+
     func dismiss() {
+        isFnDown = false
+        isMiddleDown = false
+        fnGeneration &+= 1
         if let id = activeCaptureId {
             socket.cancelCapture(id: id)
             activeCaptureId = nil
@@ -411,7 +460,7 @@ final class PhononVoiceController {
         resetToIdle()
     }
 
-    private func handleEvent(_ event: NSEvent, isGlobal: Bool) {
+    private func handleEvent(_ event: NSEvent) {
         switch event.type {
         case .flagsChanged:
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -421,10 +470,9 @@ final class PhononVoiceController {
                 && !flags.contains(.control)
                 && !flags.contains(.shift)
             if onlyFn && !isFnDown && !isMiddleDown {
-                if !isGlobal || NSApp.isActive {
-                    isFnDown = true
-                    beginFnCaptureVisual()
-                }
+                guard isAppFocused else { return }
+                isFnDown = true
+                beginFnCaptureVisual()
             } else if !onlyFn && isFnDown {
                 isFnDown = false
                 endFnCaptureVisual()
@@ -432,6 +480,7 @@ final class PhononVoiceController {
 
         case .otherMouseDown:
             if event.buttonNumber == 2 && !isMiddleDown {
+                guard isAppFocused, event.window?.isKeyWindow == true else { return }
                 isMiddleDown = true
                 beginMiddleMouseCapture()
             }
@@ -452,45 +501,62 @@ final class PhononVoiceController {
         }
     }
 
+    private func armFnWatchdog(generation: UInt64, milliseconds: Int) {
+        dismissTask?.cancel()
+        dismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            guard !Task.isCancelled,
+                  let self,
+                  self.fnGeneration == generation,
+                  !self.isFnDown,
+                  !self.isMiddleDown
+            else { return }
+            self.resetToIdle()
+        }
+    }
+
     // Fn is natively bound by Phonon (`shortcut_mode: "fn"`), so lapis.rs keeps its
     // capture.sock listener open for 30 Hz mic RMS + state frames while Phonon pastes natively.
     private func beginFnCaptureVisual() {
+        fnGeneration &+= 1
         dismissTask?.cancel()
         socket.ensureConnected()
         activeTrigger = .fnKey
         partialText = ""
         liveLevel = 0.0
         hasLiveLevel = false
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.16, dampingFraction: 0.88)) {
             phase = .listening(trigger: .fnKey)
         }
     }
 
     private func endFnCaptureVisual() {
-        guard case .listening(.fnKey) = phase else { return }
+        let gen = fnGeneration
+        guard case .listening(.fnKey) = phase else {
+            if !isMiddleDown {
+                resetToIdle()
+            }
+            return
+        }
         liveLevel = 0.0
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.16, dampingFraction: 0.88)) {
             phase = .routing
         }
-        // Fallback timeout in case Phonon doesn't send `dictation.state: idle`;
-        // when Phonon streams `dictation.state`, `idle` dismisses immediately after paste.
-        dismissTask?.cancel()
-        dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(900))
-            guard !Task.isCancelled, let self, !self.isFnDown, !self.isMiddleDown else { return }
-            self.resetToIdle()
-        }
+        // Short fallback timeout so quick Fn taps / rapid Fn spam always settle cleanly even
+        // if Phonon discards a sub-threshold tap without emitting a dictation.state transition.
+        armFnWatchdog(generation: gen, milliseconds: 650)
     }
 
     // Middle Mouse button drives Phonon's `capture.sock` (`sink: "deliver"`, `pill: "command"`)
     // for zero-keyboard voice navigation, `rg` retrieval, and Codex DeepSeek Computer Use.
     private func beginMiddleMouseCapture() {
+        fnGeneration &+= 1
         dismissTask?.cancel()
         routeTask?.cancel()
         activeTrigger = .middleMouse
         partialText = ""
         liveLevel = 0.28
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
             phase = .listening(trigger: .middleMouse)
         }
         if let id = socket.beginCapture(pill: "command") {
@@ -506,9 +572,11 @@ final class PhononVoiceController {
             return
         }
         socket.endCapture(id: id)
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+        let gen = fnGeneration
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.88)) {
             phase = .routing
         }
+        armFnWatchdog(generation: gen, milliseconds: 3500)
     }
 
     private func handleDeliveredUtterance(_ raw: String) {

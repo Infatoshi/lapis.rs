@@ -1,6 +1,6 @@
 use crate::chime;
 use crate::config;
-use crate::context_meter::measure_transcript_context;
+use crate::context_meter::{ContextUsage, measure_transcript_context};
 use crate::conversation_index;
 use crate::mirror::load_live_lapis_mirror;
 use crate::session::now_ms;
@@ -8,13 +8,88 @@ use crate::state::{DaemonState, mirror_enabled};
 use crate::tools_and_models;
 use crate::usage_meter;
 use lapis_core::{
-    DaemonRequest, DaemonResponse, PROTOCOL_VERSION, SearchHitDto, SessionInfo,
+    DaemonRequest, DaemonResponse, PROTOCOL_VERSION, ParsedTranscript, SearchHitDto, SessionInfo,
     detect_terminal_error, parse_transcript_file,
 };
+use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
+
+#[derive(Clone)]
+struct CachedTranscriptEntry {
+    mtime_ns: u128,
+    byte_len: u64,
+    parsed: Arc<ParsedTranscript>,
+    usage: ContextUsage,
+}
+
+static TRANSCRIPT_CACHE: OnceLock<Mutex<HashMap<(String, String), CachedTranscriptEntry>>> =
+    OnceLock::new();
+
+fn transcript_cache() -> &'static Mutex<HashMap<(String, String), CachedTranscriptEntry>> {
+    TRANSCRIPT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_mtime_and_len(path: &Path) -> Option<(u128, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((mtime_ns, meta.len()))
+}
+
+fn load_transcript_cached(
+    conv_path: &str,
+    harness: &str,
+    fallback_model: &str,
+) -> Result<(Arc<ParsedTranscript>, ContextUsage), String> {
+    let path = Path::new(conv_path);
+    let stamp = file_mtime_and_len(path);
+    let key = (conv_path.to_string(), harness.to_string());
+
+    if let Some((mtime_ns, byte_len)) = stamp
+        && let Ok(guard) = transcript_cache().lock()
+        && let Some(hit) = guard.get(&key)
+        && hit.mtime_ns == mtime_ns
+        && hit.byte_len == byte_len
+    {
+        return Ok((Arc::clone(&hit.parsed), hit.usage));
+    }
+
+    let parsed = Arc::new(parse_transcript_file(path, Some(harness), 0)?);
+    let eff_model = if !parsed.model.is_empty() {
+        parsed.model.as_str()
+    } else {
+        fallback_model
+    };
+    let usage = measure_transcript_context(path, harness, eff_model);
+
+    if let Some((mtime_ns, byte_len)) = stamp
+        && let Ok(mut guard) = transcript_cache().lock()
+    {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(
+            key,
+            CachedTranscriptEntry {
+                mtime_ns,
+                byte_len,
+                parsed: Arc::clone(&parsed),
+                usage,
+            },
+        );
+    }
+
+    Ok((parsed, usage))
+}
 
 pub(super) fn handle(
     req: DaemonRequest,
@@ -111,6 +186,7 @@ pub(super) fn handle(
                     model,
                     effort,
                     items: Vec::new(),
+                    total_items: 0,
                     running_tasks: Vec::new(),
                     terminal_error,
                     live_thought: String::new(),
@@ -121,8 +197,8 @@ pub(super) fn handle(
             }
 
             let limit = max_items.unwrap_or(240);
-            match parse_transcript_file(Path::new(&conv_path), Some(&harness), limit) {
-                Ok(parsed) => {
+            match load_transcript_cached(&conv_path, &harness, &model) {
+                Ok((parsed, usage)) => {
                     let (mut eff_model, mut eff_effort) = (
                         if !parsed.model.is_empty() {
                             parsed.model.clone()
@@ -154,12 +230,6 @@ pub(super) fn handle(
                                 rec.effort = parsed.effort.clone();
                             }
                         }
-                    }
-                    let usage =
-                        measure_transcript_context(Path::new(&conv_path), &harness, &eff_model);
-                    if let Ok(mut guard) = state.lock()
-                        && let Some(rec) = guard.sessions.get_mut(&id)
-                    {
                         if usage.tokens > 0 {
                             rec.context_tokens = usage.tokens;
                         }
@@ -168,14 +238,21 @@ pub(super) fn handle(
                         }
                         rec.queue_mode = eff_queue_mode.clone();
                     }
+                    let total_items = parsed.items.len();
+                    let items = if limit > 0 && total_items > limit {
+                        parsed.items[total_items - limit..].to_vec()
+                    } else {
+                        parsed.items.clone()
+                    };
                     DaemonResponse::Transcript {
                         id,
                         model: eff_model,
                         effort: eff_effort,
-                        items: parsed.items,
-                        running_tasks: parsed.running_tasks,
+                        items,
+                        total_items,
+                        running_tasks: parsed.running_tasks.clone(),
                         terminal_error,
-                        live_thought: parsed.live_thought,
+                        live_thought: parsed.live_thought.clone(),
                         work_started_at_ms: parsed.work_started_at_ms,
                         active_step_count: parsed.active_step_count,
                         queue_mode: eff_queue_mode,

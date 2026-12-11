@@ -40,19 +40,19 @@ struct LiveWorkingSection: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 9) {
                             PulsingActivityDot(color: LapisTheme.activity, active: isWorking)
 
                             Text(workingHeadline(elapsedSec: elapsedSec, steps: stepTotal))
-                                .font(LapisTheme.readingFont(size: LapisTheme.store.threadMetaSize, weight: .regular))
+                                .font(LapisTheme.readingFont(size: max(16.5, LapisTheme.store.effectiveReadingSize - 1.5), weight: .medium))
                                 .monospacedDigit()
-                                .foregroundStyle(LapisTheme.textSecondary)
+                                .foregroundStyle(LapisTheme.textPrimary.opacity(0.88))
 
                             if canExpandWork {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .rotationEffect(.degrees(isWorkExpanded ? 90 : 0))
-                                    .foregroundStyle(LapisTheme.textTertiary)
+                                    .foregroundStyle(LapisTheme.textSecondary)
                             }
                         }
                         .contentShape(Rectangle())
@@ -62,11 +62,11 @@ struct LiveWorkingSection: View {
 
                 if !isWorkExpanded && !trimmedThought.isEmpty {
                     Text(trimmedThought)
-                        .font(LapisTheme.readingFont(size: max(12.5, LapisTheme.store.threadMetaSize - 1), weight: .regular))
-                        .foregroundStyle(LapisTheme.textSecondary.opacity(0.85))
+                        .font(LapisTheme.readingFont(size: max(15, LapisTheme.store.effectiveReadingSize - 2.5), weight: .regular))
+                        .foregroundStyle(LapisTheme.textSecondary.opacity(0.9))
                         .lineLimit(2)
-                        .lineSpacing(3)
-                        .padding(.leading, 13)
+                        .lineSpacing(4)
+                        .padding(.leading, 16)
                 }
 
                 if isWorkExpanded {
@@ -286,7 +286,7 @@ struct PulsingActivityDot: View {
     var body: some View {
         Circle()
             .fill(color)
-            .frame(width: 6, height: 6)
+            .frame(width: 8, height: 8)
             .opacity(active ? (pulse ? 0.45 : 1.0) : 0.7)
             .onAppear {
                 guard active else { return }
