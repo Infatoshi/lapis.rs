@@ -258,15 +258,17 @@ struct MarkdownTableCard: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            borderedCard(tableGrid(wrapCells: false))
-            borderedCard(tableGrid(wrapCells: true))
-            borderedCard(
-                ScrollView(.horizontal, showsIndicators: true) {
-                    tableGrid(wrapCells: true)
-                        .quietScrollbars()
-                }
-            )
+        Group {
+            if headers.count <= 4 {
+                borderedCard(tableGrid(wrapCells: true))
+            } else {
+                borderedCard(
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        tableGrid(wrapCells: true)
+                            .quietScrollbars()
+                    }
+                )
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

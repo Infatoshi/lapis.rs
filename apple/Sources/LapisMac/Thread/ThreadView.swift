@@ -40,7 +40,7 @@ struct ThreadView: View {
     @State private var bottomAnchorMaxY: CGFloat = 0
     @State private var isStageDropTargeted: Bool = false
     @State private var stageDroppedPaths: [String] = []
-    @State private var visibleRowLimit: Int = 24
+    @State private var visibleRowLimit: Int = 16
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -252,7 +252,7 @@ struct ThreadView: View {
                     expandedTaskIds.removeAll()
                     isLiveWorkExpanded = false
                     isRunningTasksExpanded = false
-                    visibleRowLimit = 24
+                    visibleRowLimit = 16
                 }
                 .background(LapisTheme.stageBg)
                 .overlay {
