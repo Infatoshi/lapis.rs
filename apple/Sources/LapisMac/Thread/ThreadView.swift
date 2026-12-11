@@ -40,6 +40,7 @@ struct ThreadView: View {
     @State private var bottomAnchorMaxY: CGFloat = 0
     @State private var isStageDropTargeted: Bool = false
     @State private var stageDroppedPaths: [String] = []
+    @State private var visibleRowLimit: Int = 24
 
     private var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -65,6 +66,14 @@ struct ThreadView: View {
         max(0, totalItems - items.count)
     }
 
+    private func visibleRows(from allRows: [ThreadRow]) -> (rows: [ThreadRow], hiddenRowCount: Int) {
+        guard visibleRowLimit > 0, allRows.count > visibleRowLimit else {
+            return (allRows, 0)
+        }
+        let hidden = allRows.count - visibleRowLimit
+        return (Array(allRows.suffix(visibleRowLimit)), hidden)
+    }
+
     private var showLiveStrip: Bool {
         isWorking
             || !parsedTranscript.trailingActiveSteps.isEmpty
@@ -84,6 +93,8 @@ struct ThreadView: View {
                 widthPercent: themeStore.readingWidthPercent
             )
             let transcript = parsedTranscript
+            let windowed = visibleRows(from: transcript.rows)
+            let hasMoreEarlier = windowed.hiddenRowCount > 0 || (earlierItemCount > 0 && onLoadEarlier != nil)
 
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
@@ -95,12 +106,29 @@ struct ThreadView: View {
                                 .quietScrollbars()
                         } else {
                             VStack(alignment: .leading, spacing: 28) {
-                                if earlierItemCount > 0, let onLoadEarlier {
-                                    earlierHistoryBanner(hiddenCount: earlierItemCount, onLoadEarlier: onLoadEarlier)
-                                        .id("earlier-history-banner")
+                                if hasMoreEarlier {
+                                    earlierHistoryBanner(
+                                        hiddenRows: windowed.hiddenRowCount,
+                                        hiddenItems: earlierItemCount,
+                                        onLoadMore: {
+                                            if windowed.hiddenRowCount > 0 {
+                                                visibleRowLimit += 24
+                                            }
+                                            if windowed.hiddenRowCount < 24 && earlierItemCount > 0 {
+                                                onLoadEarlier?(false)
+                                            }
+                                        },
+                                        onLoadAll: {
+                                            visibleRowLimit = 0
+                                            if earlierItemCount > 0 {
+                                                onLoadEarlier?(true)
+                                            }
+                                        }
+                                    )
+                                    .id("earlier-history-banner")
                                 }
 
-                                ForEach(transcript.rows) { row in
+                                ForEach(windowed.rows) { row in
                                     rowView(row, colWidth: colWidth)
                                         .id(row.id)
                                 }
@@ -224,6 +252,7 @@ struct ThreadView: View {
                     expandedTaskIds.removeAll()
                     isLiveWorkExpanded = false
                     isRunningTasksExpanded = false
+                    visibleRowLimit = 24
                 }
                 .background(LapisTheme.stageBg)
                 .overlay {
@@ -374,15 +403,25 @@ struct ThreadView: View {
 
     // MARK: - Earlier History Banner
 
-    private func earlierHistoryBanner(hiddenCount: Int, onLoadEarlier: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                onLoadEarlier(false)
-            } label: {
+    private func earlierHistoryBanner(
+        hiddenRows: Int,
+        hiddenItems: Int,
+        onLoadMore: @escaping () -> Void,
+        onLoadAll: @escaping () -> Void
+    ) -> some View {
+        let label: String = {
+            if hiddenItems > 0 {
+                return "Load earlier (\(hiddenItems + hiddenRows) more)"
+            }
+            return "Load earlier (\(hiddenRows) older \(hiddenRows == 1 ? "block" : "blocks"))"
+        }()
+
+        return HStack(spacing: 10) {
+            Button(action: onLoadMore) {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 12, weight: .medium))
-                    Text("Load earlier (\(hiddenCount) more)")
+                    Text(label)
                         .font(LapisTheme.readingFont(size: 13.5, weight: .medium))
                 }
                 .foregroundStyle(LapisTheme.textSecondary)
@@ -394,9 +433,7 @@ struct ThreadView: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                onLoadEarlier(true)
-            } label: {
+            Button(action: onLoadAll) {
                 Text("Load all")
                     .font(LapisTheme.readingFont(size: 13, weight: .medium))
                     .foregroundStyle(LapisTheme.textTertiary)

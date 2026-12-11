@@ -170,27 +170,46 @@ enum QuietScrollbarsStyler {
 private struct EnclosingScrollViewStyler: NSViewRepresentable {
     let isLight: Bool
 
+    final class Coordinator {
+        var lastAppliedLight: Bool?
+        weak var lastStyledScrollView: NSScrollView?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
+        let coord = context.coordinator
+        let light = isLight
         DispatchQueue.main.async {
-            style(from: view)
+            style(from: view, isLight: light, coordinator: coord)
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let coord = context.coordinator
+        if coord.lastAppliedLight == isLight && coord.lastStyledScrollView != nil {
+            return
+        }
+        let light = isLight
         DispatchQueue.main.async {
-            style(from: nsView)
+            style(from: nsView, isLight: light, coordinator: coord)
         }
     }
 
     @MainActor
-    private func style(from view: NSView) {
+    private func style(from view: NSView, isLight: Bool, coordinator: Coordinator) {
         QuietScrollbarsStyler.installPreferredStyleObserver()
         if let scrollView = view.enclosingScrollView {
             QuietScrollbarsStyler.apply(to: scrollView, isLight: isLight)
+            coordinator.lastStyledScrollView = scrollView
+            coordinator.lastAppliedLight = isLight
         } else if let window = view.window {
             QuietScrollbarsStyler.apply(in: window, isLight: isLight)
+            coordinator.lastAppliedLight = isLight
         }
     }
 }

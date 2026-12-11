@@ -106,7 +106,7 @@ public final class WorkspaceStore {
         let baselinePromptCount: Int
     }
 
-    private static let defaultTranscriptLimit = 500
+    private static let defaultTranscriptLimit = 150
 
     private let client: DaemonClient
     private var frameRevision: UInt64?
@@ -144,7 +144,7 @@ public final class WorkspaceStore {
         } else {
             let current = transcriptPageLimit[id] ?? Self.defaultTranscriptLimit
             if current > 0 {
-                transcriptPageLimit[id] = current + 1200
+                transcriptPageLimit[id] = current + 300
             }
         }
         fetchTranscriptAsync(id: id)

@@ -15,6 +15,7 @@ struct FlowingTabOfferPreview: View {
     let baseColor: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAppActive: Bool = NSApp.isActive
 
     private var cleanedAuthor: String {
         var s = author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -38,13 +39,14 @@ struct FlowingTabOfferPreview: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+        let paused = reduceMotion || !isAppActive
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: paused)) { timeline in
             let cycle = 2.6
             let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
-            let sweep = reduceMotion ? 0.45 : (-0.32 + t * 1.65)
+            let sweep = paused ? 0.45 : (-0.32 + t * 1.65)
 
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                sculptedTabKeycap(t: reduceMotion ? 0.25 : t, sweep: sweep)
+                sculptedTabKeycap(t: paused ? 0.25 : t, sweep: sweep)
 
                 inlineText(
                     promptColor: baseColor,
@@ -75,6 +77,12 @@ struct FlowingTabOfferPreview: View {
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            isAppActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            isAppActive = false
         }
     }
 
