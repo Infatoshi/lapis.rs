@@ -139,7 +139,7 @@ struct LapisMacApp: App {
             ]
             let samplePhonon = PhononVoiceController()
             samplePhonon.phase = .listening(trigger: .fnKey)
-            samplePhonon.liveLevel = 0.72
+            samplePhonon.liveLevel = 0.55
             samplePhonon.hasLiveLevel = true
             samplePhonon.activeTrigger = .fnKey
 

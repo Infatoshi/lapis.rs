@@ -263,19 +263,17 @@ struct ModelFlyoutPicker: View {
                 EffortAuraText(
                     displayModelName,
                     effort: currentEffort,
-                    fontSize: 12.5,
+                    fontSize: 14,
                     weight: .medium
                 )
                 .brightness(HierarchicalModelCatalog.effortBrightness(currentEffort))
                 .lineLimit(1)
 
-                EffortBarsMeter(effort: currentEffort)
-
                 Text("⌘J")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1.5)
                     .background(
                         RoundedRectangle(cornerRadius: 3.5)
                             .fill(LapisTheme.textPrimary.opacity(0.05))
@@ -286,7 +284,7 @@ struct ModelFlyoutPicker: View {
                     )
 
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
             .padding(.horizontal, 6)

@@ -727,7 +727,7 @@ public final class WorkspaceStore {
         transcriptFetchTask?.cancel()
         let cli = client
         transcriptFetchTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard let t = try? cli.transcript(id: id, maxItems: 240) else { return }
+            guard let t = try? cli.transcript(id: id, maxItems: 0) else { return }
             if Task.isCancelled { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -795,7 +795,7 @@ public final class WorkspaceStore {
         Task.detached(priority: .utility) { [weak self] in
             for sid in candidates {
                 if Task.isCancelled { return }
-                if let t = try? cli.transcript(id: sid, maxItems: 240) {
+                if let t = try? cli.transcript(id: sid, maxItems: 0) {
                     await MainActor.run { [weak self] in
                         self?.transcriptCache[sid] = t
                     }

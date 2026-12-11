@@ -41,7 +41,7 @@ struct ViewKnob: View {
                 .frame(width: 22, height: 12)
 
                 Text("Thread")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(ink)
                     .lineLimit(1)
             }

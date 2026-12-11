@@ -45,7 +45,8 @@ final class PhononCaptureSocket: @unchecked Sendable {
     private var seq: UInt64 = 0
 
     var onPartial: (@Sendable (String, String) -> Void)?
-    var onLevel: (@Sendable (Double) -> Void)?
+    var onLevel: (@Sendable (String, Double) -> Void)?
+    var onDictationState: (@Sendable (String) -> Void)?
     var onFinal: (@Sendable (String, String) -> Void)?
     var onCancelled: (@Sendable (String) -> Void)?
     var onError: (@Sendable (String) -> Void)?
@@ -61,6 +62,13 @@ final class PhononCaptureSocket: @unchecked Sendable {
 
     deinit {
         disconnectSync()
+    }
+
+    func ensureConnected() {
+        queue.async { [weak self] in
+            guard let self, self.fd < 0 else { return }
+            _ = self.connectSync()
+        }
     }
 
     func beginCapture(pill: String = "command") -> String? {
@@ -225,7 +233,11 @@ final class PhononCaptureSocket: @unchecked Sendable {
                 onPartial?(id, text)
             case "level":
                 if let level = obj["level"] as? Double {
-                    onLevel?(level)
+                    onLevel?(id, level)
+                }
+            case "dictation.state":
+                if let mode = obj["mode"] as? String {
+                    onDictationState?(mode)
                 }
             case "final":
                 let text = obj["text"] as? String ?? ""
@@ -272,13 +284,14 @@ final class PhononVoiceController {
             return 0
         case .listening:
             if hasLiveLevel {
-                return min(1.0, max(0.08, liveLevel))
+                return min(1.0, max(0.0, liveLevel))
             }
-            let breath = reduceMotion ? 0.45 : (sin(t * .pi * 2 / 1.1) + 1) / 2
-            return 0.26 + breath * 0.42
+            // Quiet breathing fallback only if Phonon isn't streaming RMS yet.
+            let breath = reduceMotion ? 0.14 : (sin(t * .pi * 2 / 1.4) + 1) / 2
+            return 0.06 + breath * 0.14
         case .routing:
-            let breath = reduceMotion ? 0.25 : (sin(t * .pi * 2 / 1.6) + 1) / 2
-            return 0.18 + breath * 0.18
+            let breath = reduceMotion ? 0.18 : (sin(t * .pi * 2 / 1.6) + 1) / 2
+            return 0.10 + breath * 0.16
         }
     }
 
@@ -300,11 +313,36 @@ final class PhononVoiceController {
                 self.liveLevel = max(self.liveLevel, 0.52)
             }
         }
-        socket.onLevel = { [weak self] level in
+        socket.onLevel = { [weak self] id, level in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.hasLiveLevel = true
-                self.liveLevel = min(1.0, max(0.0, level))
+                if id == "dictation" || id.isEmpty || id == self.activeCaptureId {
+                    self.hasLiveLevel = true
+                    self.liveLevel = min(1.0, max(0.0, level))
+                }
+            }
+        }
+        socket.onDictationState = { [weak self] mode in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeCaptureId == nil else { return }
+                switch mode {
+                case "listening":
+                    self.dismissTask?.cancel()
+                    self.activeTrigger = .fnKey
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        self.phase = .listening(trigger: .fnKey)
+                    }
+                case "working":
+                    self.dismissTask?.cancel()
+                    self.liveLevel = 0.0
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        self.phase = .routing
+                    }
+                case "idle":
+                    self.resetToIdle()
+                default:
+                    break
+                }
             }
         }
         socket.onFinal = { [weak self] id, text in
@@ -333,6 +371,7 @@ final class PhononVoiceController {
 
     func attach(store: WorkspaceStore) {
         self.store = store
+        socket.ensureConnected()
         guard monitors.isEmpty else { return }
 
         if let m = NSEvent.addLocalMonitorForEvents(
@@ -413,13 +452,15 @@ final class PhononVoiceController {
         }
     }
 
-    // Fn is natively bound by Phonon (`shortcut_mode: "fn"`), so lapis.rs shows the authentic
-    // Phonon ember capsule directly inside the active IDE stage while Phonon records.
+    // Fn is natively bound by Phonon (`shortcut_mode: "fn"`), so lapis.rs keeps its
+    // capture.sock listener open for 30 Hz mic RMS + state frames while Phonon pastes natively.
     private func beginFnCaptureVisual() {
         dismissTask?.cancel()
+        socket.ensureConnected()
         activeTrigger = .fnKey
         partialText = ""
-        liveLevel = 0.28
+        liveLevel = 0.0
+        hasLiveLevel = false
         withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .listening(trigger: .fnKey)
         }
@@ -427,12 +468,15 @@ final class PhononVoiceController {
 
     private func endFnCaptureVisual() {
         guard case .listening(.fnKey) = phase else { return }
+        liveLevel = 0.0
         withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
             phase = .routing
         }
+        // Fallback timeout in case Phonon doesn't send `dictation.state: idle`;
+        // when Phonon streams `dictation.state`, `idle` dismisses immediately after paste.
         dismissTask?.cancel()
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(420))
+            try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled, let self, !self.isFnDown, !self.isMiddleDown else { return }
             self.resetToIdle()
         }
@@ -643,35 +687,35 @@ struct PhononPromptBarWave: View {
     let isRouting: Bool
     let time: TimeInterval
 
-    private let barWeights: [Double] = [0.46, 0.82, 1.0, 0.76, 0.50]
+    private let barWeights: [Double] = [0.45, 0.82, 1.0, 0.78, 0.48]
 
     var body: some View {
-        let tint = isCommand
-            ? Color(red: 0.95, green: 0.68, blue: 0.22)
-            : Color(red: 0.96, green: 0.42, blue: 0.20)
+        let boosted = pow(min(1.0, max(0.0, energy)), 0.85)
+        let barColor = isCommand
+            ? Color(red: 0.76, green: 0.54, blue: 0.14)
+            : Color(red: 0.72, green: 0.26, blue: 0.10)
         HStack(spacing: 2.5) {
             ForEach(0..<barWeights.count, id: \.self) { idx in
-                let phaseShift = Double(idx) * 0.85
-                let speed = isRouting ? 3.2 : 8.5
-                let ripple = (sin(time * speed + phaseShift) + 1.0) * 0.5
-                let level = isRouting
-                    ? (0.24 + 0.36 * ripple)
-                    : min(1.0, max(0.18, energy * barWeights[idx] * (0.72 + 0.38 * ripple)))
+                let phaseShift = Double(idx) * 0.9
+                let ripple = (sin(time * (isRouting ? 2.8 : 9.0) + phaseShift) + 1.0) * 0.5
+                let level: Double = isRouting
+                    ? (0.14 + 0.22 * ripple)
+                    : min(1.0, max(0.08, boosted * barWeights[idx] * (0.70 + 0.35 * ripple)))
                 Capsule(style: .continuous)
-                    .fill(tint.opacity(0.65 + 0.35 * level))
-                    .frame(width: 2.5, height: 4 + 11 * level)
+                    .fill(barColor.opacity(0.45 + 0.50 * level))
+                    .frame(width: 2.2, height: 3 + 11 * level)
             }
         }
-        .frame(height: 16, alignment: .center)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
+        .frame(height: 15, alignment: .center)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
         .background(
             Capsule(style: .continuous)
-                .fill(PhononPillTint.core(command: isCommand).opacity(0.32))
+                .fill(Color.black.opacity(0.42))
         )
         .overlay(
             Capsule(style: .continuous)
-                .stroke(PhononPillTint.glow(command: isCommand).opacity(0.45), lineWidth: 0.8)
+                .stroke(PhononPillTint.glow(command: isCommand).opacity(0.24 + 0.30 * boosted), lineWidth: 0.75)
         )
     }
 }

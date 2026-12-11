@@ -327,7 +327,7 @@ struct ThreadView: View {
             }
 
             Text("Send a message below or switch to Terminal.")
-                .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
+                .font(LapisTheme.readingFont(size: 15.5, weight: .regular))
                 .foregroundStyle(LapisTheme.textSecondary)
                 .multilineTextAlignment(.center)
         }
@@ -469,7 +469,7 @@ private struct UserPromptBubble: View {
 
                 if steered {
                     Text("Steered")
-                        .font(LapisTheme.readingFont(size: 11, weight: .regular))
+                        .font(LapisTheme.readingFont(size: 13, weight: .regular))
                         .foregroundStyle(LapisTheme.textTertiary)
                         .padding(.trailing, 6)
                 }
@@ -525,7 +525,7 @@ private struct QueuedPromptRow: View {
                     onSendNow()
                 } label: {
                     Text("Queued · Send now")
-                        .font(LapisTheme.readingFont(size: 11.5, weight: .medium))
+                        .font(LapisTheme.readingFont(size: 13.5, weight: .medium))
                         .foregroundStyle(LapisTheme.accent)
                 }
                 .buttonStyle(.plain)
@@ -554,7 +554,7 @@ private struct PeerTurnFoldView: View {
             Button(action: onToggle) {
                 HStack(spacing: 6) {
                     Text("From \(group.from)")
-                        .font(LapisTheme.readingFont(size: 12.5, weight: .medium))
+                        .font(LapisTheme.readingFont(size: 14.5, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     Image(systemName: "chevron.right")
@@ -575,7 +575,7 @@ private struct PeerTurnFoldView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if let prompt = group.prompt {
                             Text(prompt.text)
-                                .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
+                                .font(LapisTheme.readingFont(size: 15.5, weight: .regular))
                                 .foregroundStyle(LapisTheme.textSecondary)
                                 .lineSpacing(5.5)
                                 .textSelection(.enabled)
@@ -586,7 +586,7 @@ private struct PeerTurnFoldView: View {
                             switch row {
                             case .prompt(let item):
                                 Text(item.text)
-                                    .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
+                                    .font(LapisTheme.readingFont(size: 15.5, weight: .regular))
                                     .foregroundStyle(LapisTheme.textSecondary)
                                     .textSelection(.enabled)
                             case .workBlock(let work):
@@ -748,12 +748,12 @@ private struct StepRowView: View {
                         .frame(width: 10, height: 10)
 
                     Text(verb)
-                        .font(LapisTheme.readingFont(size: 12, weight: .regular))
+                        .font(LapisTheme.readingFont(size: 14, weight: .regular))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     if !targetText.isEmpty && targetText.lowercased() != verb.lowercased() {
                         Text(targetText)
-                            .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                             .foregroundStyle(LapisTheme.textPrimary.opacity(0.84))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -761,14 +761,14 @@ private struct StepRowView: View {
 
                     if item.addedLines > 0 {
                         Text("+\(item.addedLines)")
-                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.added)
                     }
 
                     if item.removedLines > 0 {
                         Text("−\(item.removedLines)")
-                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.removed)
                     }
@@ -777,7 +777,7 @@ private struct StepRowView: View {
 
                     if item.durationMs > 0 {
                         Text(formatDurationMs(item.durationMs))
-                            .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.textTertiary)
                     }
@@ -844,7 +844,7 @@ private struct StepDetailView: View {
                     UnifiedDiffPreview(diff: item.diffPreview)
                 } else if item.kind == .thinking {
                     Text(item.text)
-                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                        .font(LapisTheme.readingFont(size: 14.5, weight: .regular))
                         .foregroundStyle(LapisTheme.textSecondary)
                         .lineSpacing(4)
                         .textSelection(.enabled)
@@ -852,7 +852,7 @@ private struct StepDetailView: View {
                 } else {
                     ScrollView(.horizontal, showsIndicators: true) {
                         Text(item.text)
-                            .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                            .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                             .foregroundStyle(LapisTheme.textSecondary)
                             .lineSpacing(3.5)
                             .textSelection(.enabled)
@@ -874,7 +874,7 @@ private struct UnifiedDiffPreview: View {
                 ForEach(Array(diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, rawLine in
                     let line = String(rawLine)
                     Text(line.isEmpty ? " " : line)
-                        .font(LapisTheme.codeFont(size: 11.5, weight: .regular))
+                        .font(LapisTheme.codeFont(size: 13.5, weight: .regular))
                         .foregroundStyle(lineColor(for: line))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
@@ -989,7 +989,7 @@ private struct LiveWorkingSection: View {
                                     .frame(width: 10, height: 10)
                                     .padding(.top, 5)
                                 Text(trimmedThought)
-                                    .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                    .font(LapisTheme.readingFont(size: 14.5, weight: .regular))
                                     .foregroundStyle(LapisTheme.textSecondary)
                                     .lineSpacing(3.5)
                                     .textSelection(.enabled)
@@ -1028,7 +1028,7 @@ private struct LiveWorkingSection: View {
                             HStack(spacing: 7) {
                                 PulsingActivityDot(color: LapisTheme.activity, active: true)
                                 Text("\(runningTasks.count) subagents running")
-                                    .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                    .font(LapisTheme.readingFont(size: 14.5, weight: .regular))
                                     .foregroundStyle(LapisTheme.textSecondary)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 9.5, weight: .semibold))
@@ -1047,7 +1047,7 @@ private struct LiveWorkingSection: View {
                                 HStack(spacing: 7) {
                                     PulsingActivityDot(color: LapisTheme.activity, active: true)
                                     Text("\(runningTasks.count) subagents running")
-                                        .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                                        .font(LapisTheme.readingFont(size: 14.5, weight: .regular))
                                         .foregroundStyle(LapisTheme.textSecondary)
                                     Image(systemName: "chevron.down")
                                         .font(.system(size: 9.5, weight: .semibold))
@@ -1130,7 +1130,7 @@ private struct RunningTaskStripRow: View {
                         )
 
                         Text(taskSummaryText(elapsedSec: elapsedSec))
-                            .font(LapisTheme.readingFont(size: 12.5, weight: .regular))
+                            .font(LapisTheme.readingFont(size: 14.5, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(LapisTheme.textSecondary)
                             .lineLimit(1)
@@ -1157,12 +1157,12 @@ private struct RunningTaskStripRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if !task.model.isEmpty {
                             Text(task.model)
-                                .font(LapisTheme.codeFont(size: 11, weight: .regular))
+                                .font(LapisTheme.codeFont(size: 13, weight: .regular))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                         if !task.subtitle.isEmpty {
                             Text(task.subtitle)
-                                .font(LapisTheme.readingFont(size: 12, weight: .regular))
+                                .font(LapisTheme.readingFont(size: 14, weight: .regular))
                                 .foregroundStyle(LapisTheme.textSecondary)
                                 .lineLimit(4)
                         }
@@ -1236,12 +1236,12 @@ private struct FaultCalloutBar: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(title)
-                        .font(LapisTheme.codeFont(size: 12, weight: .semibold))
+                        .font(LapisTheme.codeFont(size: 14, weight: .semibold))
                         .foregroundStyle(LapisTheme.fault)
                 }
 
                 Text(message)
-                    .font(LapisTheme.codeFont(size: 12, weight: .regular))
+                    .font(LapisTheme.codeFont(size: 14, weight: .regular))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .lineSpacing(3.5)
                     .textSelection(.enabled)

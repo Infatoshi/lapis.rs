@@ -171,33 +171,17 @@ struct ComposerView: View {
         return voice.phase
     }
 
-    private var isPhononActive: Bool {
-        activePhononPhase != .idle
+    private var isPhononVoiceLive: Bool {
+        switch activePhononPhase {
+        case .listening, .routing:
+            return true
+        case .idle, .reply:
+            return false
+        }
     }
 
     var body: some View {
-        Group {
-            if isPhononActive, let voice = phononVoice {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
-                    let energy = voice.visualEnergy(at: context.date, reduceMotion: reduceMotion)
-                    composerCard(
-                        phononEnergy: energy,
-                        phononCommand: voice.isCommandTint,
-                        phononPhase: voice.phase,
-                        phononPartial: voice.partialText,
-                        phononTime: context.date.timeIntervalSinceReferenceDate
-                    )
-                }
-            } else {
-                composerCard(
-                    phononEnergy: 0,
-                    phononCommand: false,
-                    phononPhase: .idle,
-                    phononPartial: "",
-                    phononTime: 0
-                )
-            }
-        }
+        composerCard
             .overlay(alignment: .topLeading) {
                 if let completion = activeCompletion {
                     completionPopover(completion)
@@ -208,7 +192,7 @@ struct ComposerView: View {
             .overlay(alignment: .top) {
                 if case .reply(let message) = activePhononPhase, !message.isEmpty {
                     Text(message)
-                        .font(.system(size: 12.5, weight: .regular))
+                        .font(.system(size: 13.5, weight: .regular))
                         .foregroundStyle(LapisTheme.textPrimary.opacity(0.94))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -221,7 +205,7 @@ struct ComposerView: View {
                         .overlay(
                             Capsule(style: .continuous)
                                 .stroke(
-                                    PhononPillTint.glow(command: phononVoice?.isCommandTint ?? false).opacity(0.55),
+                                    PhononPillTint.glow(command: phononVoice?.isCommandTint ?? false).opacity(0.45),
                                     lineWidth: 0.9
                                 )
                         )
@@ -281,22 +265,9 @@ struct ComposerView: View {
         }
     }
 
-    private func composerCard(
-        phononEnergy: Double,
-        phononCommand: Bool,
-        phononPhase: PhononPillPhase,
-        phononPartial: String,
-        phononTime: TimeInterval
-    ) -> some View {
-        let voiceLive = phononPhase != .idle && {
-            if case .reply = phononPhase { return false }
-            return true
-        }()
-        let emberCore = PhononPillTint.core(command: phononCommand)
-        let emberGlow = PhononPillTint.glow(command: phononCommand)
-        let brightEmber = phononCommand
-            ? Color(red: 0.96, green: 0.70, blue: 0.24)
-            : Color(red: 0.96, green: 0.42, blue: 0.20)
+    private var composerCard: some View {
+        let voiceLive = isPhononVoiceLive
+        let phononPartial = (isActiveSession ? phononVoice?.partialText : nil) ?? ""
 
         return VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty {
@@ -309,10 +280,10 @@ struct ComposerView: View {
                         let trimmedPartial = phononPartial.trimmingCharacters(in: .whitespacesAndNewlines)
                         let voicePlaceholder: String = {
                             if !trimmedPartial.isEmpty { return trimmedPartial }
-                            switch phononPhase {
+                            switch activePhononPhase {
                             case .listening(.middleMouse): return "Listening for command…"
                             case .listening(.fnKey): return "Listening…"
-                            case .routing: return "Routing…"
+                            case .routing: return "Transcribing…"
                             default: return "Message the agent"
                             }
                         }()
@@ -320,8 +291,8 @@ struct ComposerView: View {
                             .font(.system(size: LapisTheme.store.composerFontSize))
                             .foregroundStyle(
                                 trimmedPartial.isEmpty
-                                    ? brightEmber.opacity(0.75)
-                                    : LapisTheme.textPrimary.opacity(0.92)
+                                    ? placeholderColor
+                                    : LapisTheme.textPrimary.opacity(0.88)
                             )
                             .multilineTextAlignment(.leading)
                             .padding(.horizontal, 5)
@@ -350,6 +321,8 @@ struct ComposerView: View {
                     }
                 }
 
+                // Permanent stable view identity: never wrapped in if/else or TimelineView so
+                // firstResponder focus stays intact across Fn hold/release and Phonon Cmd+V always lands.
                 ComposerTextEditor(
                     text: $draft,
                     isFocused: $isFocused,
@@ -371,75 +344,24 @@ struct ComposerView: View {
                 .frame(height: editorHeight)
             }
 
-            bottomToolbar(
-                voiceLive: voiceLive,
-                phononEnergy: phononEnergy,
-                phononCommand: phononCommand,
-                phononPhase: phononPhase,
-                phononTime: phononTime
-            )
+            bottomToolbar(voiceLive: voiceLive)
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .padding(.bottom, 8)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 13)
-                    .fill(cardFillColor)
-
-                if voiceLive {
-                    // Authentic Phonon obsidian-to-ember center wash breathing with 30 Hz mic RMS.
-                    RoundedRectangle(cornerRadius: 13)
-                        .fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.black.opacity(0.18 + 0.14 * phononEnergy), location: 0),
-                                    .init(color: emberCore.opacity(0.30 + 0.42 * phononEnergy), location: 0.5),
-                                    .init(color: Color.black.opacity(0.18 + 0.14 * phononEnergy), location: 1),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-
-                    RoundedRectangle(cornerRadius: 13)
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    emberGlow.opacity(0.14 + 0.24 * phononEnergy),
-                                    Color.clear,
-                                ],
-                                center: .bottom,
-                                startRadius: 4,
-                                endRadius: 240
-                            )
-                        )
-                }
-            }
+            PhononPromptAuraBackground(
+                baseFill: cardFillColor,
+                voiceLive: voiceLive,
+                phononVoice: isActiveSession ? phononVoice : nil
+            )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 13)
-                .stroke(
-                    voiceLive
-                        ? AnyShapeStyle(
-                            LinearGradient(
-                                colors: [
-                                    emberGlow.opacity(0.45 + 0.35 * phononEnergy),
-                                    brightEmber.opacity(0.65 + 0.35 * phononEnergy),
-                                    emberGlow.opacity(0.45 + 0.35 * phononEnergy),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        : AnyShapeStyle(cardBorderColor),
-                    lineWidth: voiceLive ? (1.2 + 0.7 * phononEnergy) : 1
-                )
-        )
-        .shadow(
-            color: voiceLive ? emberGlow.opacity(0.24 + 0.38 * phononEnergy) : .clear,
-            radius: voiceLive ? (9 + 11 * phononEnergy) : 0,
-            y: voiceLive ? 1 : 0
+            PhononPromptAuraBorder(
+                defaultBorder: cardBorderColor,
+                voiceLive: voiceLive,
+                phononVoice: isActiveSession ? phononVoice : nil
+            )
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleSwiftUIDrop(providers)
@@ -502,13 +424,7 @@ struct ComposerView: View {
         .help(path)
     }
 
-    private func bottomToolbar(
-        voiceLive: Bool,
-        phononEnergy: Double,
-        phononCommand: Bool,
-        phononPhase: PhononPillPhase,
-        phononTime: TimeInterval
-    ) -> some View {
+    private func bottomToolbar(voiceLive: Bool) -> some View {
         HStack(spacing: 10) {
             attachButton
 
@@ -552,14 +468,9 @@ struct ComposerView: View {
 
             Spacer(minLength: 6)
 
-            if voiceLive {
-                PhononPromptBarWave(
-                    energy: phononEnergy,
-                    isCommand: phononCommand,
-                    isRouting: phononPhase == .routing,
-                    time: phononTime
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            if voiceLive, let voice = phononVoice {
+                PhononPromptWaveHost(phononVoice: voice)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
 
             ContextRingView(tokens: session.contextTokens, window: session.contextWindow)
@@ -573,7 +484,7 @@ struct ComposerView: View {
             openFilePanel()
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 13.5, weight: .regular))
+                .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(isAttachHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                 .frame(width: 24, height: 24)
                 .background(
@@ -1568,30 +1479,30 @@ struct TabOfferAttributionBadge: View {
         let info = parsed
         HStack(spacing: 5) {
             Text("Tab")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(LapisTheme.accent.opacity(isHovered ? 1.0 : 0.88))
 
             Text("·")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(LapisTheme.textTertiary.opacity(0.8))
 
             if !info.thinking.isEmpty {
                 EffortAuraText(
                     "\(info.model) · \(info.thinking)",
                     effort: info.thinking,
-                    fontSize: 11.5,
+                    fontSize: 13,
                     weight: .medium
                 )
             } else {
                 Text(info.model)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(isHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
             }
         }
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3.5)
         .background(
             Capsule(style: .continuous)
                 .fill(isHovered ? LapisTheme.accent.opacity(0.14) : LapisTheme.textPrimary.opacity(0.05))
@@ -1603,5 +1514,130 @@ struct TabOfferAttributionBadge: View {
                     lineWidth: 0.75
                 )
         )
+    }
+}
+
+// MARK: - Leaf Phonon Prompt-Bar Visual Layers (Keep ComposerTextEditor Identity Stable)
+
+private struct PhononPromptAuraBackground: View {
+    let baseFill: Color
+    let voiceLive: Bool
+    let phononVoice: PhononVoiceController?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 13)
+                .fill(baseFill)
+
+            if voiceLive, let voice = phononVoice {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+                    let energy = voice.visualEnergy(at: context.date, reduceMotion: reduceMotion)
+                    let boost = pow(min(1.0, max(0.0, energy)), 1.15)
+                    let isCommand = voice.isCommandTint
+                    let emberCore = PhononPillTint.core(command: isCommand)
+                    let emberGlow = PhononPillTint.glow(command: isCommand)
+
+                    ZStack(alignment: .bottom) {
+                        // Subtle obsidian-to-ember wash: stays calm dark at silence, warms gently with voice RMS.
+                        RoundedRectangle(cornerRadius: 13)
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.black.opacity(0.10 + 0.08 * boost), location: 0),
+                                        .init(color: emberCore.opacity(0.05 + 0.24 * boost), location: 0.5),
+                                        .init(color: Color.black.opacity(0.10 + 0.08 * boost), location: 1),
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+
+                        // Bottom-center ember horizon glow echoing Phonon's capsule melted into the prompt bar.
+                        GeometryReader { geo in
+                            let span = geo.size.width * (0.28 + 0.44 * boost)
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0),
+                                            .init(color: emberGlow.opacity(0.24 + 0.52 * boost), location: 0.5),
+                                            .init(color: .clear, location: 1),
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: span, height: 2 + 1.5 * boost)
+                                .blur(radius: 1.5 + 2.5 * boost)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+
+private struct PhononPromptAuraBorder: View {
+    let defaultBorder: Color
+    let voiceLive: Bool
+    let phononVoice: PhononVoiceController?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if voiceLive, let voice = phononVoice {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+                let energy = voice.visualEnergy(at: context.date, reduceMotion: reduceMotion)
+                let boost = pow(min(1.0, max(0.0, energy)), 1.15)
+                let isCommand = voice.isCommandTint
+                let emberGlow = PhononPillTint.glow(command: isCommand)
+
+                RoundedRectangle(cornerRadius: 13)
+                    .stroke(
+                        LinearGradient(
+                            stops: [
+                                .init(color: defaultBorder.opacity(0.75), location: 0),
+                                .init(color: emberGlow.opacity(0.24 + 0.48 * boost), location: 0.5),
+                                .init(color: defaultBorder.opacity(0.75), location: 1),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1.0 + 0.35 * boost
+                    )
+                    .shadow(
+                        color: emberGlow.opacity(0.08 + 0.20 * boost),
+                        radius: 4 + 6 * boost,
+                        y: 1
+                    )
+                    .allowsHitTesting(false)
+            }
+        } else {
+            RoundedRectangle(cornerRadius: 13)
+                .stroke(defaultBorder, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct PhononPromptWaveHost: View {
+    let phononVoice: PhononVoiceController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+            let energy = phononVoice.visualEnergy(at: context.date, reduceMotion: reduceMotion)
+            PhononPromptBarWave(
+                energy: energy,
+                isCommand: phononVoice.isCommandTint,
+                isRouting: phononVoice.phase == .routing,
+                time: context.date.timeIntervalSinceReferenceDate
+            )
+        }
     }
 }

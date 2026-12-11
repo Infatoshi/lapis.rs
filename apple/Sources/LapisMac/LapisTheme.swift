@@ -446,15 +446,15 @@ final class LapisThemeStore {
 
     var chromeFontSize: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 13.5
-        case "compact": return 14
-        case "spacious": return 15.5
-        default: return 14.5
+        case "minimal": return 15
+        case "compact": return 15.5
+        case "spacious": return 17.5
+        default: return 16
         }
     }
 
     var readoutFontSize: CGFloat {
-        max(11.5, chromeFontSize - 1.5)
+        max(13, chromeFontSize - 1.5)
     }
 
     /// Maps C++-parity `readingSize` (`22` -> `19` pt) so macOS stays in crisp `SF Pro Text` below the `20` pt `SF Pro Display` threshold.
@@ -466,32 +466,32 @@ final class LapisThemeStore {
     }
 
     var threadMetaSize: CGFloat {
-        max(12.5, (effectiveReadingSize * 0.76).rounded())
+        max(14, (effectiveReadingSize * 0.80).rounded())
     }
 
     var composerFontSize: CGFloat {
-        max(13.5, (effectiveReadingSize * 0.82).rounded())
+        max(15.5, (effectiveReadingSize * 0.90).rounded())
     }
 
     var sidebarFontSize: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 15
-        case "compact": return 15.5
-        case "spacious": return 17.5
-        default: return 16.5
+        case "minimal": return 16
+        case "compact": return 16.5
+        case "spacious": return 18.5
+        default: return 17.5
         }
     }
 
     var sidebarCategoryFontSize: CGFloat {
-        max(12.5, sidebarFontSize - 3.0)
+        max(13.5, sidebarFontSize - 3.0)
     }
 
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 33
-        case "compact": return 36
-        case "spacious": return 44
-        default: return 39
+        case "minimal": return 35
+        case "compact": return 38
+        case "spacious": return 46
+        default: return 42
         }
     }
 

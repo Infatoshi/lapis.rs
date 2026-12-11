@@ -133,7 +133,7 @@ public struct DaemonClient: Sendable {
         _ = try call(["op": "browserOpen", "url": url])
     }
 
-    public func transcript(id: String, maxItems: Int = 240) throws -> TranscriptResponse {
+    public func transcript(id: String, maxItems: Int = 0) throws -> TranscriptResponse {
         let data = try callRaw(["op": "transcript", "id": id, "max_items": maxItems])
         struct Wrapper: Decodable {
             let kind: String
