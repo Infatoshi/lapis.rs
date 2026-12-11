@@ -259,25 +259,21 @@ struct ModelFlyoutPicker: View {
         Button {
             isOpen.toggle()
         } label: {
-            HStack(spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 EffortAuraText(
                     displayModelName,
                     effort: currentEffort,
-                    fontSize: 14,
+                    fontSize: 15,
                     weight: .medium
                 )
                 .brightness(HierarchicalModelCatalog.effortBrightness(currentEffort))
                 .lineLimit(1)
 
                 Text("⌘J")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                     .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 3.5)
-                            .fill(LapisTheme.textPrimary.opacity(0.05))
-                    )
+                    .frame(height: 15)
                     .overlay(
                         RoundedRectangle(cornerRadius: 3.5)
                             .stroke(LapisTheme.hairline, lineWidth: 1)

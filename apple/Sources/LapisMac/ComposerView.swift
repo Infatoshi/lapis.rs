@@ -1354,103 +1354,43 @@ struct FlowingTabOfferPreview: View {
     }
 
     private func sculptedTabKeycap(t: Double, sweep: Double) -> some View {
-        // Keycap fires a subtle tactile press + luminous rim surge right as the text wave launches.
+        // Hollow minimalist keycap outline: transparent interior with a quiet luminous rim sweep.
         let launchWindow = max(0, min(1, t / 0.26))
         let surge = launchWindow < 1 ? sin(launchWindow * .pi) : 0
         let sheenPos = max(-0.4, min(1.4, (t / 0.34) * 1.8 - 0.4))
-        let pressDrop = CGFloat(surge) * 1.15
+        let pressDrop = CGFloat(surge) * 0.85
         let keyRadius: CGFloat = 5.5
 
-        let capTop = LapisTheme.isLight
-            ? Color.white.opacity(0.95)
-            : Color(white: 0.21)
-        let capBottom = LapisTheme.isLight
-            ? Color(white: 0.88)
-            : Color(white: 0.13)
-        let skirtColor = LapisTheme.isLight
-            ? Color.black.opacity(0.24)
-            : Color.black.opacity(0.85)
-
-        return ZStack {
-            // Physical 3D keycap base / skirt
-            RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                .fill(skirtColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                        .stroke(LapisTheme.accent.opacity(0.16 + 0.30 * surge), lineWidth: 0.7)
-                )
-                .offset(y: 2.2)
-
-            // Sculpted keycap face
-            HStack(spacing: 4) {
-                Text("tab")
-                    .font(.system(size: max(10.5, fontSize - 5.0), weight: .semibold, design: .rounded))
-                    .tracking(0.2)
-                Image(systemName: "arrow.right.to.line")
-                    .font(.system(size: max(9, fontSize - 6.5), weight: .bold))
-                    .offset(x: CGFloat(surge) * 1.8)
-            }
-            .foregroundStyle(
-                LapisTheme.textPrimary.opacity(0.74 + 0.26 * surge)
-            )
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [capTop, capBottom],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                    // Ember / accent energy surge inside keycap face
-                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                        .fill(LapisTheme.accent.opacity(0.08 + 0.22 * surge))
-
-                    // Specular diagonal sheen gliding across the keycap
-                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: max(0, min(1, sheenPos - 0.25))),
-                                    .init(color: Color.white.opacity(LapisTheme.isLight ? 0.55 : 0.24), location: max(0, min(1, sheenPos))),
-                                    .init(color: LapisTheme.accent.opacity(0.26), location: max(0, min(1, sheenPos + 0.08))),
-                                    .init(color: .clear, location: max(0, min(1, sheenPos + 0.28))),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                }
-            )
-            .overlay(
-                // Top bevel highlight + reactive glowing rim
-                RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity((LapisTheme.isLight ? 0.70 : 0.28) + 0.22 * surge),
-                                LapisTheme.accent.opacity(0.32 + 0.58 * surge),
-                                Color.black.opacity(0.30),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.95
-                    )
-            )
-            .offset(y: pressDrop)
+        return HStack(spacing: 4) {
+            Text("tab")
+                .font(.system(size: max(11, fontSize - 5.0), weight: .medium, design: .rounded))
+                .tracking(0.2)
+            Image(systemName: "arrow.right.to.line")
+                .font(.system(size: max(9.5, fontSize - 6.5), weight: .semibold))
+                .offset(x: CGFloat(surge) * 1.5)
         }
-        .shadow(
-            color: LapisTheme.accent.opacity(0.10 + 0.36 * surge),
-            radius: 3 + 5 * surge,
-            y: 1
+        .foregroundStyle(
+            LapisTheme.textSecondary.opacity(0.75 + 0.25 * surge)
         )
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 2.5)
+        .overlay(
+            RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: LapisTheme.hairlineBright.opacity(0.65), location: 0),
+                            .init(color: LapisTheme.accent.opacity(0.35 + 0.50 * surge), location: max(0, min(1, sheenPos))),
+                            .init(color: LapisTheme.hairlineBright.opacity(0.65), location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 1.0
+                )
+        )
+        .offset(y: pressDrop)
         .fixedSize()
-        .padding(.bottom, 2)
     }
 }
 
