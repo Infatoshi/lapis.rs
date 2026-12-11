@@ -1596,6 +1596,7 @@ struct CodeBlockCard: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .quietScrollbars()
             }
 
             if isHovered || copied {
@@ -1697,6 +1698,7 @@ struct MarkdownTableCard: View {
             borderedCard(
                 ScrollView(.horizontal, showsIndicators: true) {
                     tableGrid(wrapCells: true)
+                        .quietScrollbars()
                 }
             )
         }

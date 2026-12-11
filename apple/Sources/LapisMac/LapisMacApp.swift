@@ -641,6 +641,7 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
         window.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
         window.isMovableByWindowBackground = false
         window.toolbar = nil
+        QuietScrollbarsStyler.apply(in: window, isLight: isLight)
     }
 }
 

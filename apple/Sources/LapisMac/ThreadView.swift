@@ -140,6 +140,7 @@ struct ThreadView: View {
                                 .frame(maxWidth: .infinity)
                             }
                         }
+                        .quietScrollbars()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .coordinateSpace(.named(ThreadSpace.scroll))
@@ -204,7 +205,7 @@ struct ThreadView: View {
     @ViewBuilder
     private func scrollBottomFade(proxy: ScrollViewProxy) -> some View {
         ZStack(alignment: .bottom) {
-            // Strictly keep the right 20pt scrollbar lane untouched so the scrollbar never fades or blurs.
+            // Keep the right 10pt overlay scrollbar lane clear so the thin thumb stays crisp.
             LinearGradient(
                 colors: [LapisTheme.stageBg.opacity(0), LapisTheme.stageBg],
                 startPoint: .top,
@@ -212,7 +213,7 @@ struct ThreadView: View {
             )
             .frame(maxWidth: .infinity)
             .frame(height: 24)
-            .padding(.trailing, 20)
+            .padding(.trailing, 10)
             .allowsHitTesting(false)
 
             if !isNearBottom && (!items.isEmpty || showLiveStrip) {
@@ -856,6 +857,7 @@ private struct StepDetailView: View {
                             .lineSpacing(3.5)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .quietScrollbars()
                     }
                 }
             }
@@ -881,6 +883,7 @@ private struct UnifiedDiffPreview: View {
                 }
             }
             .textSelection(.enabled)
+            .quietScrollbars()
         }
         .padding(.vertical, 4)
         .background(LapisTheme.codeBg)
