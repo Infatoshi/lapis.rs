@@ -646,15 +646,12 @@ fn normalize_cwd(raw: &str) -> String {
 
 fn truncate_title(raw: &str) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut count = 0usize;
     let mut end_byte = collapsed.len();
-    for (idx, ch) in collapsed.char_indices() {
+    for (count, (idx, _)) in collapsed.char_indices().enumerate() {
         if count == MAX_TITLE_CHARS {
             end_byte = idx;
             break;
         }
-        count += 1;
-        let _ = ch;
     }
     if end_byte < collapsed.len() {
         let prefix = collapsed[..end_byte.saturating_sub(1)].trim_end();

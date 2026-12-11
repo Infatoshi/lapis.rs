@@ -4,7 +4,7 @@ use super::workspace_control_sock_path;
 use lapis_core::RenderFrameDto;
 use serde_json::{Value, json};
 use std::env;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -387,6 +387,7 @@ fn forward_mirrored_input_at(
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
     use std::thread;
 

@@ -920,7 +920,7 @@ Host tetra
         let sub = repo.join("crates").join("app");
         let outside = dir.join(".claude").join("commands");
         let global_skills = dir.join("global_skills");
-        fs::create_dir_all(&repo.join(".git")).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
         fs::create_dir_all(&sub).unwrap();
         fs::create_dir_all(repo.join(".claude").join("commands")).unwrap();
         fs::create_dir_all(repo.join(".agents").join("skills").join("ship-it")).unwrap();

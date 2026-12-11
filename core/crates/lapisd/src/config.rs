@@ -523,8 +523,10 @@ mod tests {
         let dir = temp_dir("save");
         let next_path = dir.join("nested").join("lapis.json");
 
-        let mut cfg = LapisConfigDto::default();
-        cfg.window_theme = "midnight".into();
+        let mut cfg = LapisConfigDto {
+            window_theme: "midnight".into(),
+            ..Default::default()
+        };
         cfg.category_colors.insert("gpu".into(), "#b69cff".into());
 
         let saved = save_config_to(&cfg, &next_path).unwrap();

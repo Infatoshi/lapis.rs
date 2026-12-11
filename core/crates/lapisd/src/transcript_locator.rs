@@ -121,15 +121,14 @@ fn codex_session_cwd(path: &Path) -> Option<String> {
         let Ok(val) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if val.get("type").and_then(Value::as_str) == Some("session_meta") {
-            if let Some(cwd) = val
+        if val.get("type").and_then(Value::as_str) == Some("session_meta")
+            && let Some(cwd) = val
                 .get("payload")
                 .and_then(|p| p.get("cwd"))
                 .and_then(Value::as_str)
             {
                 return Some(cwd.to_string());
             }
-        }
     }
     None
 }
@@ -178,11 +177,10 @@ fn collect_recent_codex_rollouts(
             if mtime < threshold_ms {
                 continue;
             }
-            if !cwd.is_empty() {
-                if codex_session_cwd(&path).as_deref() != Some(cwd) {
+            if !cwd.is_empty()
+                && codex_session_cwd(&path).as_deref() != Some(cwd) {
                     continue;
                 }
-            }
             if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
                 *best = Some((mtime, path));
             }

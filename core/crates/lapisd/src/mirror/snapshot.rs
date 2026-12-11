@@ -611,9 +611,6 @@ fn extract_codex_resume_arg(args: &[String]) -> Option<String> {
     extract_flag_value(args, &["--resume", "-r"])
 }
 
-/// Sends a v1 JSON request (`focusAgent`, `draftPrompt`, `sendPrompt`) over
-/// `~/.lapis/runtime/workspace-control.sock` so mirrored sessions in `LapisNext`
-
 #[cfg(test)]
 mod tests {
     use super::*;

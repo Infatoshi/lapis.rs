@@ -729,7 +729,7 @@ fn parse_iso_to_local_date(ts: &str) -> Option<String> {
 
     // Parse optional timezone suffix (`Z` or `+HH:MM` / `-HH:MM`).
     let rest = &trimmed[19..];
-    let tz_start = rest.find(|c: char| c == 'Z' || c == 'z' || c == '+' || c == '-');
+    let tz_start = rest.find(['Z', 'z', '+', '-']);
     if let Some(pos) = tz_start {
         let tz = &rest[pos..];
         if !tz.starts_with('Z') && !tz.starts_with('z') && tz.len() >= 6 {
