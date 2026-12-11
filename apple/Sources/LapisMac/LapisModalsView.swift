@@ -195,7 +195,6 @@ struct NewAgentWizardView: View {
     var defaultCategory: String? = nil
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var phase: Int = 0
     @State private var selectedMachine: String = ""
     @State private var selectedHarnessIndex: Int = 0
@@ -752,7 +751,6 @@ struct NewAgentWizardView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -763,7 +761,6 @@ struct ResumeModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @FocusState private var isSearchFocused: Bool
@@ -947,7 +944,6 @@ struct ResumeModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -958,7 +954,6 @@ struct SearchAgentsModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @FocusState private var isSearchFocused: Bool
@@ -1149,7 +1144,6 @@ struct SearchAgentsModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -1159,8 +1153,6 @@ struct SearchAgentsModalView: View {
 struct ToolsModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
-
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         LapisModalShell(width: 640, height: 540, onDismiss: closeModal) {
@@ -1292,7 +1284,6 @@ struct ToolsModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -1302,8 +1293,6 @@ struct ToolsModalView: View {
 struct UsageModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
-
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         LapisModalShell(width: 640, height: 580, onDismiss: closeModal) {
@@ -1519,7 +1508,6 @@ struct UsageModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -1529,8 +1517,6 @@ struct UsageModalView: View {
 struct AttentionModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
-
-    @Environment(\.dismiss) private var dismiss
 
     private var flaggedSessions: [SessionInfo] {
         store.sessions.filter { session in
@@ -1704,7 +1690,6 @@ struct AttentionModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -1715,7 +1700,6 @@ struct TerminalPickerModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var selectedIndex: Int = 0
 
     private var machineOptions: [(label: String, remoteHost: String)] {
@@ -1811,7 +1795,6 @@ struct TerminalPickerModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }
 
@@ -1829,7 +1812,6 @@ struct CategoryPromptModalView: View {
     let mode: CategoryPromptMode
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var text: String = ""
     @State private var selectedColor: String = "#6fa6ff"
     @FocusState private var isFieldFocused: Bool
@@ -1984,6 +1966,5 @@ struct CategoryPromptModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 }

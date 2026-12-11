@@ -7,7 +7,6 @@ struct SettingsModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var draft: LapisConfig = .default
     @State private var selectedSection: SettingsSection = .general
     @State private var searchQuery: String = ""
@@ -285,7 +284,6 @@ struct SettingsModalView: View {
 
     private func closeModal() {
         onDismiss()
-        dismiss()
     }
 
     private func commit(_ mutate: (inout LapisConfig) -> Void) {

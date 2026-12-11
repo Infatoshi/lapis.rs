@@ -34,6 +34,10 @@ enum ActiveModal: Identifiable, Equatable {
 final class LapisAppDelegate: NSObject, NSApplicationDelegate {
     var openMainWindow: (() -> Void)?
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         sender.activate(ignoringOtherApps: true)
         if let mini = sender.windows.first(where: { $0.isMiniaturized && $0.canBecomeMain }) {
