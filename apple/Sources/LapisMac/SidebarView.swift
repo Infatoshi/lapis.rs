@@ -140,14 +140,14 @@ struct SidebarView: View {
             if isRenaming {
                 TextField("Category", text: $renameDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: max(11, LapisTheme.store.readoutFontSize - 1.5), weight: isActive ? .bold : .semibold))
+                    .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: isActive ? .bold : .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .focused($focusedRename, equals: .category(category))
                     .onSubmit { commitCategoryRename(category) }
                     .onExitCommand { cancelRename() }
             } else {
                 Text(category.uppercased())
-                    .font(.system(size: max(11, LapisTheme.store.readoutFontSize - 1.5), weight: isActive ? .bold : .semibold))
+                    .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: isActive ? .bold : .semibold))
                     .tracking(0.7)
                     .foregroundStyle(headerColor)
                     .lineLimit(1)
@@ -541,19 +541,19 @@ struct SessionSidebarRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 8) {
-                HarnessMark(harness: session.harness, size: 14, tint: iconTint)
+                HarnessMark(harness: session.harness, size: 15.5, tint: iconTint)
 
                 if isRenaming {
                     TextField("Session title", text: $renameDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: .medium))
+                        .font(.system(size: LapisTheme.store.sidebarFontSize, weight: .medium))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .focused(focusedRename, equals: .session(session.id))
                         .onSubmit { onCommitRename() }
                         .onExitCommand { onCancelRename() }
                 } else {
                     Text(displayTitle)
-                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: isSelected ? .medium : .regular))
+                        .font(.system(size: LapisTheme.store.sidebarFontSize, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(titleTint)
                         .lineLimit(1)
                         .truncationMode(.tail)

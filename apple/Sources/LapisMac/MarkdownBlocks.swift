@@ -1451,7 +1451,7 @@ struct MarkdownContentView: View {
 
     var body: some View {
         let blocks = parseMarkdownBlocks(text)
-        VStack(alignment: .leading, spacing: max(11, (readingSize * 0.65).rounded())) {
+        VStack(alignment: .leading, spacing: max(18, (readingSize * 1.05).rounded())) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -1468,7 +1468,7 @@ struct MarkdownContentView: View {
 
         case .codeBlock(let language, let code):
             CodeBlockCard(language: language, code: code)
-                .padding(.vertical, 2)
+                .padding(.vertical, 6)
 
         case .mathBlock(let expression):
             Text(formatLatexMath(expression))
@@ -1484,7 +1484,7 @@ struct MarkdownContentView: View {
 
         case .table(let headers, let alignments, let rows):
             MarkdownTableCard(headers: headers, alignments: alignments, rows: rows)
-                .padding(.vertical, 3)
+                .padding(.vertical, 6)
 
         case .blockquote(let quoteText):
             HStack(alignment: .top, spacing: 12) {
@@ -1495,14 +1495,14 @@ struct MarkdownContentView: View {
                 Text(renderInlineMarkdown(quoteText, baseSize: readingSize))
                     .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                     .foregroundStyle(LapisTheme.textSecondary)
-                    .lineSpacing(7.5)
+                    .lineSpacing(8)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, 6)
 
         case .list(let items):
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: max(13, (readingSize * 0.72).rounded())) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     switch item {
                     case .bullet(let indent, let itemText):
@@ -1513,7 +1513,7 @@ struct MarkdownContentView: View {
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
+                                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1529,7 +1529,7 @@ struct MarkdownContentView: View {
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
+                                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1542,13 +1542,13 @@ struct MarkdownContentView: View {
             Rectangle()
                 .fill(LapisTheme.hairline)
                 .frame(height: 1)
-                .padding(.vertical, 6)
+                .padding(.vertical, 10)
 
         case .paragraph(let paraText):
             Text(renderInlineMarkdown(paraText, baseSize: readingSize))
                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                 .foregroundStyle(LapisTheme.textPrimary)
-                .lineSpacing(max(4.5, (readingSize * 0.32).rounded()))
+                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1567,9 +1567,9 @@ struct MarkdownContentView: View {
         Text(renderInlineMarkdown(text, baseSize: size))
             .font(LapisTheme.readingFont(size: size, weight: weight))
             .foregroundStyle(LapisTheme.textPrimary)
-            .lineSpacing(4)
+            .lineSpacing(5)
             .textSelection(.enabled)
-            .padding(.top, level <= 2 ? 6 : 3)
+            .padding(.top, level <= 2 ? 14 : 8)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -1591,10 +1591,10 @@ struct CodeBlockCard: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(highlightCode(code, language: language))
                     .font(LapisTheme.codeFont(size: codeSize, weight: .regular))
-                    .lineSpacing(4)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .quietScrollbars()
             }

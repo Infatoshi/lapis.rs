@@ -133,20 +133,26 @@ struct LapisMacApp: App {
                 ("quick Qs", "SI", "idle", false, true),
                 ("quick Qs", "taxes", "idle", false, true),
             ]
+            let samplePhonon = PhononVoiceController()
+            samplePhonon.phase = .listening(trigger: .fnKey)
+            samplePhonon.liveLevel = 0.72
+            samplePhonon.hasLiveLevel = true
+            samplePhonon.activeTrigger = .fnKey
+
             let preview = HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(["apps", "infinity", "minecraft", "quick Qs"], id: \.self) { cat in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(cat)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: .semibold))
                                 .foregroundStyle(LapisTheme.textTertiary)
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 2)
                             ForEach(sidebarSessions.filter { $0.0 == cat }, id: \.1) { row in
                                 HStack(spacing: 8) {
-                                    HarnessMark(harness: "agy", size: 14, tint: row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                    HarnessMark(harness: "agy", size: 15.5, tint: row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                     Text(row.1)
-                                        .font(.system(size: LapisTheme.store.chromeFontSize, weight: row.3 ? .medium : .regular))
+                                        .font(.system(size: LapisTheme.store.sidebarFontSize, weight: row.3 ? .medium : .regular))
                                         .foregroundStyle(row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                     Spacer()
                                     if row.2 == "working" {
@@ -168,25 +174,32 @@ struct LapisMacApp: App {
                 .frame(width: 260, alignment: .topLeading)
                 .background(LapisTheme.sidebarBg)
 
-                ZStack(alignment: .bottom) {
-                    VStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 18) {
-                            Text("How clean is the updated Lapis layout with hover-only context and flowing Tab?")
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 28) {
+                        Text("How clean is the updated Lapis layout with hover-only context and flowing Tab?")
+                            .font(.system(size: 19))
+                            .lineSpacing(6)
+                            .foregroundStyle(LapisTheme.textPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(LapisTheme.cardBg))
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text("Sidebar text is larger, viewer spacing gives paragraphs and turns room to breathe, and the sculpted macOS tab keycap pulses with the luminous wave.")
                                 .font(.system(size: 19))
+                                .lineSpacing(7.5)
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(LapisTheme.cardBg))
-                            Text("Sidebar rows now omit model names completely so models stay strictly in the active chat bar beside the Thread switch. Context usage collapses to the 15 pt ring until hovered, bottom hint text is gone, and Phonon responds to Fn or Middle Mouse with a native animated listening pill.")
-                                .font(.system(size: 20))
-                                .lineSpacing(5)
+                            Text("When you hold Fn or Middle Mouse to voice type, the obsidian ember Phonon aura and live 30 Hz audio wave animate directly inside the prompt bar.")
+                                .font(.system(size: 19))
+                                .lineSpacing(7.5)
                                 .foregroundStyle(LapisTheme.textPrimary)
                         }
-                        .frame(maxWidth: 740, alignment: .leading)
-                        .padding(.top, 56)
+                    }
+                    .frame(maxWidth: 740, alignment: .leading)
+                    .padding(.top, 56)
 
-                        Spacer()
+                    Spacer()
 
+                    VStack(spacing: 14) {
                         ComposerView(
                             session: sampleSession,
                             promptHistory: [],
@@ -201,23 +214,30 @@ struct LapisMacApp: App {
                             onStop: {}
                         )
                         .frame(maxWidth: 740)
-                        .padding(.bottom, 74)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(LapisTheme.stageBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(LapisTheme.hairline, lineWidth: 1))
-                    .padding(EdgeInsets(top: 14, leading: 0, bottom: 8, trailing: 8))
 
-                    PhononListeningPill(
-                        phase: .listening(trigger: .fnKey),
-                        partialText: "",
-                        liveLevel: 0.65,
-                        activeTrigger: .fnKey,
-                        onDismiss: {}
-                    )
-                    .padding(.bottom, 14)
+                        ComposerView(
+                            session: sampleSession,
+                            promptHistory: [],
+                            slashCommands: [],
+                            harnessCatalog: [],
+                            onSendPrompt: { _, _ in },
+                            onAcceptOffer: { _ in },
+                            onJumpNextAttention: {},
+                            onToggleView: {},
+                            onSelectModel: { _, _ in },
+                            onSwitchHarness: { _, _, _ in },
+                            onStop: {}
+                        )
+                        .environment(samplePhonon)
+                        .frame(maxWidth: 740)
+                    }
+                    .padding(.bottom, 26)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LapisTheme.stageBg)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(LapisTheme.hairline, lineWidth: 1))
+                .padding(EdgeInsets(top: 14, leading: 0, bottom: 8, trailing: 8))
                 .background(LapisTheme.sidebarBg)
             }
             .frame(width: 1440, height: 900)
@@ -860,7 +880,9 @@ struct ContentView: View {
                 .zIndex(75)
             }
 
-            if phononVoice.phase != .idle {
+            // In Thread view, Phonon effects live directly inside the prompt bar.
+            // Keep the compact fallback capsule only in raw Terminal view where there is no prompt bar.
+            if phononVoice.phase != .idle, store.selectedSession?.viewMode != "thread" {
                 VStack {
                     Spacer()
                     PhononListeningPill(
@@ -879,6 +901,7 @@ struct ContentView: View {
                 .zIndex(90)
             }
         }
+        .environment(phononVoice)
         .onReceive(NotificationCenter.default.publisher(for: .lapisToggleModelPicker)) { _ in
             if store.selectedSession?.viewMode != "thread" {
                 showTerminalModelPicker.toggle()

@@ -254,6 +254,34 @@ final class PhononVoiceController {
     var hasLiveLevel: Bool = false
     var activeTrigger: PhononTriggerKind? = nil
 
+    var isCommandTint: Bool {
+        switch phase {
+        case .listening(let trigger):
+            return trigger == .middleMouse
+        case .routing, .reply:
+            return activeTrigger == .middleMouse
+        case .idle:
+            return false
+        }
+    }
+
+    func visualEnergy(at date: Date, reduceMotion: Bool) -> Double {
+        let t = date.timeIntervalSinceReferenceDate
+        switch phase {
+        case .idle, .reply:
+            return 0
+        case .listening:
+            if hasLiveLevel {
+                return min(1.0, max(0.08, liveLevel))
+            }
+            let breath = reduceMotion ? 0.45 : (sin(t * .pi * 2 / 1.1) + 1) / 2
+            return 0.26 + breath * 0.42
+        case .routing:
+            let breath = reduceMotion ? 0.25 : (sin(t * .pi * 2 / 1.6) + 1) / 2
+            return 0.18 + breath * 0.18
+        }
+    }
+
     private let socket = PhononCaptureSocket()
     private weak var store: WorkspaceStore?
     private var activeCaptureId: String? = nil
@@ -604,6 +632,47 @@ final class PhononVoiceController {
             hasLiveLevel = false
             activeTrigger = nil
         }
+    }
+}
+
+// MARK: - Inline Prompt-Bar Phonon Audio Wave
+
+struct PhononPromptBarWave: View {
+    let energy: Double
+    let isCommand: Bool
+    let isRouting: Bool
+    let time: TimeInterval
+
+    private let barWeights: [Double] = [0.46, 0.82, 1.0, 0.76, 0.50]
+
+    var body: some View {
+        let tint = isCommand
+            ? Color(red: 0.95, green: 0.68, blue: 0.22)
+            : Color(red: 0.96, green: 0.42, blue: 0.20)
+        HStack(spacing: 2.5) {
+            ForEach(0..<barWeights.count, id: \.self) { idx in
+                let phaseShift = Double(idx) * 0.85
+                let speed = isRouting ? 3.2 : 8.5
+                let ripple = (sin(time * speed + phaseShift) + 1.0) * 0.5
+                let level = isRouting
+                    ? (0.24 + 0.36 * ripple)
+                    : min(1.0, max(0.18, energy * barWeights[idx] * (0.72 + 0.38 * ripple)))
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.65 + 0.35 * level))
+                    .frame(width: 2.5, height: 4 + 11 * level)
+            }
+        }
+        .frame(height: 16, alignment: .center)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(PhononPillTint.core(command: isCommand).opacity(0.32))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(PhononPillTint.glow(command: isCommand).opacity(0.45), lineWidth: 0.8)
+        )
     }
 }
 

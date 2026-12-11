@@ -80,7 +80,7 @@ struct ThreadView: View {
                                     .frame(width: colWidth)
                                     .frame(maxWidth: .infinity)
                             } else {
-                                LazyVStack(alignment: .leading, spacing: 18) {
+                                LazyVStack(alignment: .leading, spacing: 28) {
                                     ForEach(transcript.rows) { row in
                                         rowView(row, colWidth: colWidth)
                                             .id(row.id)
@@ -124,7 +124,7 @@ struct ThreadView: View {
 
                                     Color.clear
                                         .frame(height: 1)
-                                        .padding(.top, 12)
+                                        .padding(.top, 24)
                                         .id(ThreadAnchor.bottom)
                                         .background(
                                             GeometryReader { geo in
@@ -135,7 +135,7 @@ struct ThreadView: View {
                                             }
                                         )
                                 }
-                                .padding(.top, 20)
+                                .padding(.top, 28)
                                 .frame(width: colWidth, alignment: .leading)
                                 .frame(maxWidth: .infinity)
                             }
@@ -426,10 +426,10 @@ private struct UserPromptBubble: View {
                     Text(text)
                         .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
                         .foregroundStyle(LapisTheme.textPrimary)
-                        .lineSpacing(4.5)
+                        .lineSpacing(6)
                         .textSelection(.enabled)
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 12)
                         .background(LapisTheme.cardBg)
                         .clipShape(RoundedRectangle(cornerRadius: 15))
                         .frame(maxWidth: maxWidth, alignment: .trailing)
@@ -512,10 +512,10 @@ private struct QueuedPromptRow: View {
                 Text(text)
                     .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
                     .foregroundStyle(LapisTheme.textPrimary)
-                    .lineSpacing(4.5)
+                    .lineSpacing(6)
                     .textSelection(.enabled)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 12)
                     .background(LapisTheme.cardBg)
                     .clipShape(RoundedRectangle(cornerRadius: 15))
                     .opacity(0.6)
@@ -572,12 +572,12 @@ private struct PeerTurnFoldView: View {
                         .fill(LapisTheme.hairline)
                         .frame(width: 1)
 
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         if let prompt = group.prompt {
                             Text(prompt.text)
                                 .font(LapisTheme.readingFont(size: 13.5, weight: .regular))
                                 .foregroundStyle(LapisTheme.textSecondary)
-                                .lineSpacing(4)
+                                .lineSpacing(5.5)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: colWidth - 16, alignment: .leading)
                         }
@@ -645,7 +645,7 @@ private struct WorkBlockFoldView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             Button(action: onToggle) {
                 HStack(spacing: 6) {
                     Text(headerTitle)
@@ -670,7 +670,7 @@ private struct WorkBlockFoldView: View {
             .buttonStyle(.plain)
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(group.steps) { step in
                         StepRowView(
                             item: step,

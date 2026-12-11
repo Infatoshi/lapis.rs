@@ -473,12 +473,25 @@ final class LapisThemeStore {
         max(13.5, (effectiveReadingSize * 0.82).rounded())
     }
 
+    var sidebarFontSize: CGFloat {
+        switch density.lowercased() {
+        case "minimal": return 15
+        case "compact": return 15.5
+        case "spacious": return 17.5
+        default: return 16.5
+        }
+    }
+
+    var sidebarCategoryFontSize: CGFloat {
+        max(12.5, sidebarFontSize - 3.0)
+    }
+
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
-        case "minimal": return 30
-        case "compact": return 33
-        case "spacious": return 40
-        default: return 36
+        case "minimal": return 33
+        case "compact": return 36
+        case "spacious": return 44
+        default: return 39
         }
     }
 

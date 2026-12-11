@@ -18,6 +18,9 @@ struct ComposerView: View {
     let onStop: () -> Void
     var isActiveSession: Bool = true
 
+    @Environment(PhononVoiceController.self) private var phononVoice: PhononVoiceController?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var draft: String = ""
     @State private var filledOfferText: String?
     @State private var attachments: [String] = []
@@ -163,12 +166,68 @@ struct ComposerView: View {
         LapisTheme.isLight ? LapisTheme.cardBg : LapisTheme.stageBg
     }
 
+    private var activePhononPhase: PhononPillPhase {
+        guard isActiveSession, let voice = phononVoice else { return .idle }
+        return voice.phase
+    }
+
+    private var isPhononActive: Bool {
+        activePhononPhase != .idle
+    }
+
     var body: some View {
-        composerCard
+        Group {
+            if isPhononActive, let voice = phononVoice {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
+                    let energy = voice.visualEnergy(at: context.date, reduceMotion: reduceMotion)
+                    composerCard(
+                        phononEnergy: energy,
+                        phononCommand: voice.isCommandTint,
+                        phononPhase: voice.phase,
+                        phononPartial: voice.partialText,
+                        phononTime: context.date.timeIntervalSinceReferenceDate
+                    )
+                }
+            } else {
+                composerCard(
+                    phononEnergy: 0,
+                    phononCommand: false,
+                    phononPhase: .idle,
+                    phononPartial: "",
+                    phononTime: 0
+                )
+            }
+        }
             .overlay(alignment: .topLeading) {
                 if let completion = activeCompletion {
                     completionPopover(completion)
                         .alignmentGuide(.top) { d in d[.bottom] + 8 }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .overlay(alignment: .top) {
+                if case .reply(let message) = activePhononPhase, !message.isEmpty {
+                    Text(message)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.94))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.black.opacity(0.84))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(
+                                    PhononPillTint.glow(command: phononVoice?.isCommandTint ?? false).opacity(0.55),
+                                    lineWidth: 0.9
+                                )
+                        )
+                        .shadow(color: Color.black.opacity(0.35), radius: 8, y: 2)
+                        .alignmentGuide(.top) { d in d[.bottom] + 8 }
+                        .onTapGesture { phononVoice?.dismiss() }
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
@@ -222,15 +281,54 @@ struct ComposerView: View {
         }
     }
 
-    private var composerCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func composerCard(
+        phononEnergy: Double,
+        phononCommand: Bool,
+        phononPhase: PhononPillPhase,
+        phononPartial: String,
+        phononTime: TimeInterval
+    ) -> some View {
+        let voiceLive = phononPhase != .idle && {
+            if case .reply = phononPhase { return false }
+            return true
+        }()
+        let emberCore = PhononPillTint.core(command: phononCommand)
+        let emberGlow = PhononPillTint.glow(command: phononCommand)
+        let brightEmber = phononCommand
+            ? Color(red: 0.96, green: 0.70, blue: 0.24)
+            : Color(red: 0.96, green: 0.42, blue: 0.20)
+
+        return VStack(alignment: .leading, spacing: 8) {
             if !attachments.isEmpty {
                 attachmentsStrip
             }
 
             ZStack(alignment: .topLeading) {
                 if draft.isEmpty {
-                    if let offer = session.offer {
+                    if voiceLive {
+                        let trimmedPartial = phononPartial.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let voicePlaceholder: String = {
+                            if !trimmedPartial.isEmpty { return trimmedPartial }
+                            switch phononPhase {
+                            case .listening(.middleMouse): return "Listening for command…"
+                            case .listening(.fnKey): return "Listening…"
+                            case .routing: return "Routing…"
+                            default: return "Message the agent"
+                            }
+                        }()
+                        Text(voicePlaceholder)
+                            .font(.system(size: LapisTheme.store.composerFontSize))
+                            .foregroundStyle(
+                                trimmedPartial.isEmpty
+                                    ? brightEmber.opacity(0.75)
+                                    : LapisTheme.textPrimary.opacity(0.92)
+                            )
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .allowsHitTesting(false)
+                    } else if let offer = session.offer {
                         FlowingTabOfferPreview(
                             text: offer.text,
                             fontSize: LapisTheme.store.composerFontSize,
@@ -273,18 +371,75 @@ struct ComposerView: View {
                 .frame(height: editorHeight)
             }
 
-            bottomToolbar
+            bottomToolbar(
+                voiceLive: voiceLive,
+                phononEnergy: phononEnergy,
+                phononCommand: phononCommand,
+                phononPhase: phononPhase,
+                phononTime: phononTime
+            )
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .padding(.bottom, 8)
         .background(
-            RoundedRectangle(cornerRadius: 13)
-                .fill(cardFillColor)
+            ZStack {
+                RoundedRectangle(cornerRadius: 13)
+                    .fill(cardFillColor)
+
+                if voiceLive {
+                    // Authentic Phonon obsidian-to-ember center wash breathing with 30 Hz mic RMS.
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.18 + 0.14 * phononEnergy), location: 0),
+                                    .init(color: emberCore.opacity(0.30 + 0.42 * phononEnergy), location: 0.5),
+                                    .init(color: Color.black.opacity(0.18 + 0.14 * phononEnergy), location: 1),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+
+                    RoundedRectangle(cornerRadius: 13)
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    emberGlow.opacity(0.14 + 0.24 * phononEnergy),
+                                    Color.clear,
+                                ],
+                                center: .bottom,
+                                startRadius: 4,
+                                endRadius: 240
+                            )
+                        )
+                }
+            }
         )
         .overlay(
             RoundedRectangle(cornerRadius: 13)
-                .stroke(cardBorderColor, lineWidth: 1)
+                .stroke(
+                    voiceLive
+                        ? AnyShapeStyle(
+                            LinearGradient(
+                                colors: [
+                                    emberGlow.opacity(0.45 + 0.35 * phononEnergy),
+                                    brightEmber.opacity(0.65 + 0.35 * phononEnergy),
+                                    emberGlow.opacity(0.45 + 0.35 * phononEnergy),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        : AnyShapeStyle(cardBorderColor),
+                    lineWidth: voiceLive ? (1.2 + 0.7 * phononEnergy) : 1
+                )
+        )
+        .shadow(
+            color: voiceLive ? emberGlow.opacity(0.24 + 0.38 * phononEnergy) : .clear,
+            radius: voiceLive ? (9 + 11 * phononEnergy) : 0,
+            y: voiceLive ? 1 : 0
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleSwiftUIDrop(providers)
@@ -293,6 +448,7 @@ struct ComposerView: View {
         .animation(.easeOut(duration: 0.12), value: isAgentBusy)
         .animation(.easeOut(duration: 0.12), value: hasUnreadOfferReady)
         .animation(.easeOut(duration: 0.12), value: isDropTargeted)
+        .animation(.spring(response: 0.22, dampingFraction: 0.86), value: voiceLive)
     }
 
     private var attachmentsStrip: some View {
@@ -346,7 +502,13 @@ struct ComposerView: View {
         .help(path)
     }
 
-    private var bottomToolbar: some View {
+    private func bottomToolbar(
+        voiceLive: Bool,
+        phononEnergy: Double,
+        phononCommand: Bool,
+        phononPhase: PhononPillPhase,
+        phononTime: TimeInterval
+    ) -> some View {
         HStack(spacing: 10) {
             attachButton
 
@@ -368,7 +530,8 @@ struct ComposerView: View {
                 onToggle: onToggleView
             )
 
-            if let offer = session.offer,
+            if !voiceLive,
+               let offer = session.offer,
                !offer.author.isEmpty,
                draft.isEmpty || draft == filledOfferText
             {
@@ -384,9 +547,20 @@ struct ComposerView: View {
                 .onHover { hovering in
                     isOfferTagHovered = hovering
                 }
+                .help("Tab autocomplete predicted by \(offer.author)")
             }
 
             Spacer(minLength: 6)
+
+            if voiceLive {
+                PhononPromptBarWave(
+                    energy: phononEnergy,
+                    isCommand: phononCommand,
+                    isRouting: phononPhase == .routing,
+                    time: phononTime
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
 
             ContextRingView(tokens: session.contextTokens, window: session.contextWindow)
 
@@ -1231,12 +1405,12 @@ struct FlowingTabOfferPreview: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            let cycle = 2.8
+            let cycle = 2.6
             let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
-            let sweep = reduceMotion ? 0.45 : (-0.35 + t * 1.7)
+            let sweep = reduceMotion ? 0.45 : (-0.32 + t * 1.65)
 
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                flowingTabChip(sweep: sweep)
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                sculptedTabKeycap(t: reduceMotion ? 0.25 : t, sweep: sweep)
 
                 Text(text)
                     .font(.system(size: fontSize))
@@ -1247,10 +1421,10 @@ struct FlowingTabOfferPreview: View {
                             let w = max(geo.size.width, 1)
                             LinearGradient(
                                 stops: [
-                                    .init(color: .clear, location: max(0, min(1, sweep - 0.18))),
-                                    .init(color: LapisTheme.textPrimary.opacity(0.62), location: max(0, min(1, sweep))),
-                                    .init(color: LapisTheme.accent.opacity(0.45), location: max(0, min(1, sweep + 0.06))),
-                                    .init(color: .clear, location: max(0, min(1, sweep + 0.22))),
+                                    .init(color: .clear, location: max(0, min(1, sweep - 0.20))),
+                                    .init(color: LapisTheme.textPrimary.opacity(0.76), location: max(0, min(1, sweep))),
+                                    .init(color: LapisTheme.accent.opacity(0.62), location: max(0, min(1, sweep + 0.06))),
+                                    .init(color: .clear, location: max(0, min(1, sweep + 0.24))),
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
@@ -1268,45 +1442,108 @@ struct FlowingTabOfferPreview: View {
         }
     }
 
-    private func flowingTabChip(sweep: Double) -> some View {
-        let localPhase = max(0, min(1, (sweep + 0.20) * 2.2))
-        let glow = sin(localPhase * .pi)
-        return HStack(spacing: 3) {
-            Text("Tab")
-                .font(.system(size: max(10, fontSize - 5.5), weight: .semibold, design: .rounded))
-            Image(systemName: "arrow.right")
-                .font(.system(size: max(8.5, fontSize - 7), weight: .semibold))
-                .offset(x: CGFloat(glow) * 1.6)
-        }
-        .foregroundStyle(
-            LapisTheme.textPrimary.opacity(0.58 + 0.34 * glow)
-        )
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            Capsule(style: .continuous)
-                .fill(LapisTheme.accent.opacity(0.11 + 0.14 * glow))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            LapisTheme.accent.opacity(0.28 + 0.42 * glow),
-                            LapisTheme.textPrimary.opacity(0.22 + 0.25 * glow),
-                            LapisTheme.accent.opacity(0.20),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    lineWidth: 0.9
+    private func sculptedTabKeycap(t: Double, sweep: Double) -> some View {
+        // Keycap fires a subtle tactile press + luminous rim surge right as the text wave launches.
+        let launchWindow = max(0, min(1, t / 0.26))
+        let surge = launchWindow < 1 ? sin(launchWindow * .pi) : 0
+        let sheenPos = max(-0.4, min(1.4, (t / 0.34) * 1.8 - 0.4))
+        let pressDrop = CGFloat(surge) * 1.15
+        let keyRadius: CGFloat = 5.5
+
+        let capTop = LapisTheme.isLight
+            ? Color.white.opacity(0.95)
+            : Color(white: 0.21)
+        let capBottom = LapisTheme.isLight
+            ? Color(white: 0.88)
+            : Color(white: 0.13)
+        let skirtColor = LapisTheme.isLight
+            ? Color.black.opacity(0.24)
+            : Color.black.opacity(0.85)
+
+        return ZStack {
+            // Physical 3D keycap base / skirt
+            RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                .fill(skirtColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                        .stroke(LapisTheme.accent.opacity(0.16 + 0.30 * surge), lineWidth: 0.7)
                 )
+                .offset(y: 2.2)
+
+            // Sculpted keycap face
+            HStack(spacing: 4) {
+                Text("tab")
+                    .font(.system(size: max(10.5, fontSize - 5.0), weight: .semibold, design: .rounded))
+                    .tracking(0.2)
+                Image(systemName: "arrow.right.to.line")
+                    .font(.system(size: max(9, fontSize - 6.5), weight: .bold))
+                    .offset(x: CGFloat(surge) * 1.8)
+            }
+            .foregroundStyle(
+                LapisTheme.textPrimary.opacity(0.74 + 0.26 * surge)
+            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [capTop, capBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    // Ember / accent energy surge inside keycap face
+                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                        .fill(LapisTheme.accent.opacity(0.08 + 0.22 * surge))
+
+                    // Specular diagonal sheen gliding across the keycap
+                    RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: max(0, min(1, sheenPos - 0.25))),
+                                    .init(color: Color.white.opacity(LapisTheme.isLight ? 0.55 : 0.24), location: max(0, min(1, sheenPos))),
+                                    .init(color: LapisTheme.accent.opacity(0.26), location: max(0, min(1, sheenPos + 0.08))),
+                                    .init(color: .clear, location: max(0, min(1, sheenPos + 0.28))),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+            )
+            .overlay(
+                // Top bevel highlight + reactive glowing rim
+                RoundedRectangle(cornerRadius: keyRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity((LapisTheme.isLight ? 0.70 : 0.28) + 0.22 * surge),
+                                LapisTheme.accent.opacity(0.32 + 0.58 * surge),
+                                Color.black.opacity(0.30),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.95
+                    )
+            )
+            .offset(y: pressDrop)
+        }
+        .shadow(
+            color: LapisTheme.accent.opacity(0.10 + 0.36 * surge),
+            radius: 3 + 5 * surge,
+            y: 1
         )
         .fixedSize()
+        .padding(.bottom, 2)
     }
 }
 
-/// Shows only `<Model> · <thinking>` (never `"from ..."` and no `"Tab to accept"` clutter).
+/// Clearly labels the Tab autocomplete predictor model (`Tab · <Model> · <thinking>`).
 struct TabOfferAttributionBadge: View {
     let author: String
     let isHovered: Bool
@@ -1330,30 +1567,41 @@ struct TabOfferAttributionBadge: View {
     var body: some View {
         let info = parsed
         HStack(spacing: 5) {
-            Circle()
-                .fill(LapisTheme.accent.opacity(isHovered ? 0.95 : 0.68))
-                .frame(width: 5, height: 5)
+            Text("Tab")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(LapisTheme.accent.opacity(isHovered ? 1.0 : 0.88))
+
+            Text("·")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(LapisTheme.textTertiary.opacity(0.8))
 
             if !info.thinking.isEmpty {
                 EffortAuraText(
                     "\(info.model) · \(info.thinking)",
                     effort: info.thinking,
-                    fontSize: 12,
+                    fontSize: 11.5,
                     weight: .medium
                 )
             } else {
                 Text(info.model)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(isHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
             }
         }
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(
             Capsule(style: .continuous)
-                .fill(isHovered ? LapisTheme.textPrimary.opacity(0.08) : LapisTheme.textPrimary.opacity(0.03))
+                .fill(isHovered ? LapisTheme.accent.opacity(0.14) : LapisTheme.textPrimary.opacity(0.05))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(
+                    isHovered ? LapisTheme.accent.opacity(0.45) : LapisTheme.hairline.opacity(0.9),
+                    lineWidth: 0.75
+                )
         )
     }
 }
