@@ -298,8 +298,12 @@ pub fn fetch_render_frame_from_addr(
     parse_remote_screen_frame_json(&body)
 }
 
-/// Sends an interrupt (`Ctrl-C`) or `Escape` stop signal to a mirrored session via `lapis_remote.py`.
+/// Sends an interrupt (`Ctrl-C`) or `Escape` stop signal to a mirrored session directly over
+/// its `lapis_session_service` socket first, falling back to `lapis_remote.py`.
 pub fn forward_mirrored_stop(id: &str, ctrl_c: bool) -> Result<(), String> {
+    if super::session_wire::has_local_session_socket(id) {
+        return super::session_wire::stop_session(id, ctrl_c);
+    }
     let addr = find_remote_addr()
         .ok_or_else(|| "lapis_remote endpoint unavailable".to_string())?;
     let res = forward_mirrored_stop_at(&addr, id, ctrl_c);
@@ -315,9 +319,13 @@ fn forward_mirrored_stop_at(addr: &str, id: &str, ctrl_c: bool) -> Result<(), St
     http_post_json(addr, addr, &path, &json!({ "key": key }))
 }
 
-/// Submits prompt text to a mirrored session via local `workspace-control.sock`
-/// (`sendPrompt`, <1 ms) first, falling back to `lapis_remote.py` HTTP `/submit`.
+/// Submits prompt text to a mirrored session directly via `lapis_session_service`'s local
+/// Unix socket (`<id>.sock`, zero dependency on C++ `lapis --serve`), falling back to
+/// `workspace-control.sock` and `lapis_remote.py` only when no local session socket exists.
 pub fn forward_mirrored_submit(id: &str, text: &str) -> Result<(), String> {
+    if super::session_wire::has_local_session_socket(id) {
+        return super::session_wire::submit_session_prompt(id, text);
+    }
     let sock_path = workspace_control_sock_path();
     if sock_path.exists()
         && forward_to_control_sock_at(&sock_path, "sendPrompt", id, Some(text)).is_ok()

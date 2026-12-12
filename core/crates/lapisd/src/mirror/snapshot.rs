@@ -7,8 +7,10 @@ use lapis_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -45,11 +47,201 @@ pub struct MirroredSession {
 pub fn load_live_lapis_mirror() -> Vec<MirroredSession> {
     let home = home_dir();
     let runtime = home.join(".lapis").join("runtime");
-    load_mirror_from_paths(
+    let mut sessions = load_mirror_from_paths(
         &runtime.join("workspace.json"),
         &runtime.join("agent_state.json"),
         &home,
-    )
+    );
+    if !super::cpp_lapis_daemon_alive() {
+        sessions.retain(|s| {
+            !s.remote_host.is_empty() || super::session_wire::has_local_session_socket(&s.id)
+        });
+        for s in &mut sessions {
+            if !s.conversation_path.is_empty()
+                && let Some((status, mtime_ms, model_opt, effort_opt)) =
+                    infer_live_transcript_status(Path::new(&s.conversation_path), &s.harness)
+            {
+                s.status = status;
+                if s.status == "working" {
+                    s.turn_started_at_ms = s.turn_started_at_ms.max(mtime_ms);
+                } else {
+                    s.needed_at_ms = s.needed_at_ms.max(mtime_ms);
+                }
+                if let Some(m) = model_opt {
+                    s.model = m;
+                }
+                if let Some(e) = effort_opt {
+                    s.effort = e;
+                }
+            } else {
+                s.status = "idle".to_string();
+            }
+            // Stale agent_state.json alerts/offers should not freeze forever when C++ daemon is off.
+            s.attention_requests.clear();
+            s.judge_reason.clear();
+            s.needs_me = false;
+            s.unseen = false;
+        }
+    }
+    sessions
+}
+
+/// Tail-seeks the last 16 KiB of a JSONL transcript to derive live `working`/`idle` status,
+/// file mtime (ms), and latest model/effort without needing C++ `lapis --serve` / `agent_state.json`.
+fn infer_live_transcript_status(
+    path: &Path,
+    harness: &str,
+) -> Option<(String, u64, Option<String>, Option<String>)> {
+    let meta = fs::metadata(path).ok()?;
+    let file_len = meta.len();
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let age_ms = now_ms.saturating_sub(mtime_ms);
+
+    let mut file = File::open(path).ok()?;
+    let start = file_len.saturating_sub(16 * 1024);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::with_capacity((file_len - start) as usize);
+    file.read_to_end(&mut buf).ok()?;
+    let mut tail = String::from_utf8_lossy(&buf).into_owned();
+    if start > 0
+        && let Some(nl) = tail.find('\n')
+    {
+        tail.drain(..=nl);
+    }
+
+    let mut latest_model: Option<String> = None;
+    let mut latest_effort: Option<String> = None;
+    let mut inferred_status: Option<&'static str> = None;
+
+    for line in tail.lines().rev() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+
+        if latest_model.is_none() {
+            let raw_model = val
+                .get("model")
+                .and_then(Value::as_str)
+                .or_else(|| val.pointer("/payload/model").and_then(Value::as_str))
+                .or_else(|| val.pointer("/message/model").and_then(Value::as_str));
+            let raw_effort = val
+                .get("effort")
+                .and_then(Value::as_str)
+                .or_else(|| val.pointer("/payload/effort").and_then(Value::as_str))
+                .unwrap_or("");
+            if let Some(rm) = raw_model.filter(|s| !s.trim().is_empty()) {
+                let (m, e) = normalize_model_display(rm, raw_effort);
+                if !m.is_empty() {
+                    latest_model = Some(m);
+                }
+                if !e.is_empty() {
+                    latest_effort = Some(e);
+                }
+            }
+        }
+
+        if inferred_status.is_none() {
+            match harness {
+                "agy" => {
+                    let typ = val.get("type").and_then(Value::as_str).unwrap_or("");
+                    let st = val.get("status").and_then(Value::as_str).unwrap_or("");
+                    if typ == "PLANNER_RESPONSE" {
+                        let has_tools = val
+                            .get("tool_calls")
+                            .and_then(Value::as_array)
+                            .is_some_and(|a| !a.is_empty());
+                        let has_response = val
+                            .get("response")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty());
+                        if !has_tools && st == "DONE" && has_response {
+                            inferred_status = Some("idle");
+                        } else if age_ms < 10 * 60 * 1000 {
+                            inferred_status = Some("working");
+                        } else {
+                            inferred_status = Some("idle");
+                        }
+                    } else if matches!(typ, "USER_INPUT" | "GENERIC" | "TOOL_CALL")
+                        || st == "RUNNING"
+                    {
+                        inferred_status = if age_ms < 10 * 60 * 1000 {
+                            Some("working")
+                        } else {
+                            Some("idle")
+                        };
+                    }
+                }
+                "codex" => {
+                    let typ = val.get("type").and_then(Value::as_str).unwrap_or("");
+                    let ptype = val
+                        .pointer("/payload/type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if typ == "event_msg" && matches!(ptype, "task_complete" | "turn_aborted") {
+                        inferred_status = Some("idle");
+                    } else if matches!(ptype, "task_started" | "user_message" | "function_call") {
+                        inferred_status = if age_ms < 10 * 60 * 1000 {
+                            Some("working")
+                        } else {
+                            Some("idle")
+                        };
+                    }
+                }
+                "claude" => {
+                    let typ = val.get("type").and_then(Value::as_str).unwrap_or("");
+                    if typ == "assistant" {
+                        let has_tool = val
+                            .pointer("/message/content")
+                            .and_then(Value::as_array)
+                            .is_some_and(|arr| {
+                                arr.iter()
+                                    .any(|c| c.get("type").and_then(Value::as_str) == Some("tool_use"))
+                            });
+                        inferred_status = if has_tool && age_ms < 10 * 60 * 1000 {
+                            Some("working")
+                        } else {
+                            Some("idle")
+                        };
+                    } else if typ == "user" {
+                        inferred_status = if age_ms < 10 * 60 * 1000 {
+                            Some("working")
+                        } else {
+                            Some("idle")
+                        };
+                    }
+                }
+                _ => {
+                    inferred_status = if age_ms < 15_000 {
+                        Some("working")
+                    } else {
+                        Some("idle")
+                    };
+                }
+            }
+        }
+
+        if inferred_status.is_some() && latest_model.is_some() {
+            break;
+        }
+    }
+
+    let status = inferred_status
+        .unwrap_or(if age_ms < 15_000 { "working" } else { "idle" })
+        .to_string();
+    Some((status, mtime_ms, latest_model, latest_effort))
 }
 
 #[derive(Debug, Clone)]

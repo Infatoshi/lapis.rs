@@ -30,18 +30,19 @@ pub(crate) struct DaemonState {
 impl DaemonState {
     pub(crate) fn new(state_path: Option<PathBuf>) -> Self {
         let cfg = config::load_config();
-        let acknowledged_at_ms = state_path
+        let persisted = state_path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok())
-            .map(|p| p.acknowledged_at_ms)
+            .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok());
+        let (acknowledged_at_ms, dismissed_mirrors) = persisted
+            .map(|p| (p.acknowledged_at_ms, p.dismissed_mirrors))
             .unwrap_or_default();
         Self {
             sessions: HashMap::new(),
             order: Vec::new(),
             categories: Vec::new(),
             closed_stack: Vec::new(),
-            dismissed_mirrors: HashSet::new(),
+            dismissed_mirrors,
             acknowledged_at_ms,
             started_at_ms: now_ms(),
             focused_id: None,
@@ -177,6 +178,7 @@ impl DaemonState {
     }
 
     pub(crate) fn apply_mirror_snapshot(&mut self, mirrored: Vec<MirroredSession>, notify_chime: bool) {
+        let cpp_alive = cfg!(test) || crate::mirror::cpp_lapis_daemon_alive();
         let mut live_ids = HashSet::with_capacity(mirrored.len());
         let mut flipped_needs_me = false;
         let mut flipped_finished = false;
@@ -221,6 +223,7 @@ impl DaemonState {
                         custom_override.as_deref(),
                         ack_ms,
                         is_focused,
+                        cpp_alive,
                     );
                     if flipped {
                         flipped_needs_me = true;
@@ -305,6 +308,7 @@ impl DaemonState {
                 })
                 .collect(),
             acknowledged_at_ms: self.acknowledged_at_ms.clone(),
+            dismissed_mirrors: self.dismissed_mirrors.clone(),
         };
         let Ok(bytes) = serde_json::to_vec_pretty(&saved) else {
             return;

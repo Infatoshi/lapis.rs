@@ -4,7 +4,7 @@ use crate::pty::PtySession;
 use crate::transcript_locator;
 use lapis_core::{AttentionRequestDto, OfferInfo, SessionInfo};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub(crate) struct PersistedState {
     pub(crate) sessions: Vec<SavedSession>,
     #[serde(default)]
     pub(crate) acknowledged_at_ms: HashMap<String, u64>,
+    #[serde(default)]
+    pub(crate) dismissed_mirrors: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -236,15 +238,32 @@ impl SessionRecord {
         custom_cat_color: Option<&str>,
         ack_ms: u64,
         is_focused: bool,
+        cpp_daemon_alive: bool,
     ) -> (bool, Option<u64>) {
         let prev_needs_me = self.needs_me;
         let was_working = self.status.eq_ignore_ascii_case("working");
-        let now_working = m.status.eq_ignore_ascii_case("working");
-        self.title = m.title;
-        self.category = m.category;
-        self.category_color = custom_cat_color
-            .map(str::to_string)
-            .unwrap_or(m.category_color);
+        // When C++ lapis --serve is off, preserve a freshly submitted prompt's "working"
+        // state for up to 8s until the transcript flushes the new turn.
+        let incoming_status = if !cpp_daemon_alive
+            && was_working
+            && !m.status.eq_ignore_ascii_case("working")
+            && now_ms().saturating_sub(self.turn_started_at_ms) < 8_000
+            && m.needed_at_ms < self.turn_started_at_ms
+        {
+            "working".to_string()
+        } else {
+            m.status
+        };
+        let now_working = incoming_status.eq_ignore_ascii_case("working");
+        if cpp_daemon_alive {
+            self.title = m.title;
+            self.category = m.category;
+            self.category_color = custom_cat_color
+                .map(str::to_string)
+                .unwrap_or(m.category_color);
+        } else if let Some(c) = custom_cat_color {
+            self.category_color = c.to_string();
+        }
         self.harness = m.harness;
         self.program = m.program;
         self.cwd = m.cwd;
@@ -261,7 +280,7 @@ impl SessionRecord {
             signal_ms = signal_ms.max(now_ms());
         }
         self.mirror_signal_ms = self.mirror_signal_ms.max(signal_ms);
-        self.status = m.status;
+        self.status = incoming_status;
         if !m.conversation_path.is_empty() {
             self.conversation_path = m.conversation_path;
         }

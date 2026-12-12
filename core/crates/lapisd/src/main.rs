@@ -381,7 +381,7 @@ mod tests {
         rec.model_override = Some(("Hydrogen".into(), "Medium".into(), now_ms()));
 
         // Mirror still reports stale Neon/High -> override must hold.
-        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false, true);
         assert_eq!(rec.model, "Hydrogen");
         assert_eq!(rec.effort, "Medium");
         assert!(rec.model_override.is_some());
@@ -390,7 +390,7 @@ mod tests {
         let mut caught_up = stale;
         caught_up.model = "Hydrogen".into();
         caught_up.effort = "Medium".into();
-        let _ = rec.update_from_mirrored(caught_up, None, 0, false);
+        let _ = rec.update_from_mirrored(caught_up, None, 0, false, true);
         assert_eq!(rec.model, "Hydrogen");
         assert_eq!(rec.effort, "Medium");
         assert!(rec.model_override.is_none());
@@ -435,12 +435,12 @@ mod tests {
         assert_eq!(rec.suppressed_offer_key.as_deref(), Some("offer-1"));
 
         // Mirror still carries stale offer-1 -> stays suppressed.
-        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false, true);
         assert!(rec.offer.is_none());
 
         // Mirror clears offer, then later emits a new offer-2 -> surfaces normally.
         stale.offer = None;
-        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false);
+        let _ = rec.update_from_mirrored(stale.clone(), None, 0, false, true);
         assert!(rec.suppressed_offer_key.is_none());
 
         stale.offer = Some(OfferInfo {
@@ -449,7 +449,7 @@ mod tests {
             author: "assistant".into(),
             seen: false,
         });
-        let _ = rec.update_from_mirrored(stale, None, 0, false);
+        let _ = rec.update_from_mirrored(stale, None, 0, false, true);
         assert_eq!(rec.offer.as_ref().map(|o| o.key.as_str()), Some("offer-2"));
     }
 }

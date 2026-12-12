@@ -48,6 +48,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                         if rec.mirrored {
                             rec.draft_text.clear();
                             rec.consume_offer(None);
+                            rec.status = "working".into();
+                            rec.turn_started_at_ms = now_ms();
                             guard.acknowledge_session(&id);
                             guard.persist();
                             true
@@ -94,15 +96,21 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
         }
         DaemonRequest::SendNow { id, text } => {
             let hash = sha256_hex(text.as_bytes());
-            let is_mirrored = match state.lock() {
+            let mirrored_ctrl_c = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
+                            let ctrl_c = !matches!(
+                                rec.harness.as_str(),
+                                "claude" | "codex" | "agy" | "omp"
+                            );
                             rec.draft_text.clear();
                             rec.consume_offer(None);
+                            rec.status = "working".into();
+                            rec.turn_started_at_ms = now_ms();
                             guard.acknowledge_session(&id);
                             guard.persist();
-                            true
+                            Some(ctrl_c)
                         } else if let Some(pty) = &rec.pty {
                             // Harness-specific immediate steer / interrupt-and-send matching Moonshot:
                             // Claude: prompt + Ctrl-X Ctrl-S; Codex: Esc then prompt; Agy: text + Alt-M
@@ -125,7 +133,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                                     rec.status = "working".into();
                                     rec.turn_started_at_ms = now_ms();
                                     guard.acknowledge_session(&id);
-                                    false
+                                    None
                                 }
                                 Err(error) => return DaemonResponse::Error { error },
                             }
@@ -147,8 +155,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored {
-                let _ = forward_mirrored_stop(&id, true);
+            if let Some(ctrl_c) = mirrored_ctrl_c {
+                let _ = forward_mirrored_stop(&id, ctrl_c);
                 if let Err(error) = forward_mirrored_submit(&id, &text) {
                     return DaemonResponse::Error { error };
                 }
@@ -160,11 +168,15 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
             }
         }
         DaemonRequest::Interrupt { id } => {
-            let is_mirrored = match state.lock() {
+            let mirrored_ctrl_c = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
-                            true
+                            let ctrl_c = !matches!(
+                                rec.harness.as_str(),
+                                "claude" | "codex" | "agy" | "omp"
+                            );
+                            Some(ctrl_c)
                         } else if let Some(pty) = &rec.pty {
                             let bytes: &[u8] = match rec.harness.as_str() {
                                 "claude" | "codex" | "agy" | "omp" => b"\x1b",
@@ -173,7 +185,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                             if let Err(error) = pty.write_input(bytes) {
                                 return DaemonResponse::Error { error };
                             }
-                            false
+                            None
                         } else {
                             return DaemonResponse::Error {
                                 error: "session has no PTY".into(),
@@ -192,8 +204,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored
-                && let Err(error) = forward_mirrored_stop(&id, true) {
+            if let Some(ctrl_c) = mirrored_ctrl_c
+                && let Err(error) = forward_mirrored_stop(&id, ctrl_c) {
                     return DaemonResponse::Error { error };
                 }
             DaemonResponse::Ok {

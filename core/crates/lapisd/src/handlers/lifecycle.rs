@@ -1,6 +1,6 @@
 use crate::context_meter::measure_transcript_context;
 use crate::launch::{build_harness_launch, build_remote_ssh_args};
-use crate::mirror::forward_mirrored_control;
+use crate::mirror::{forward_mirrored_control, has_local_session_socket, terminate_session};
 use crate::palette::category_color_for;
 use crate::pty::PtySession;
 use crate::session::SessionRecord;
@@ -412,10 +412,15 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 } else {
                     "closeAgent"
                 };
-                let _ = forward_mirrored_control(json!({
+                if forward_mirrored_control(json!({
                     "request": req_kind,
                     "id": id,
-                }));
+                }))
+                .is_err()
+                    && has_local_session_socket(&id)
+                {
+                    let _ = terminate_session(&id);
+                }
             }
             DaemonResponse::Ok {
                 message: "killed".into(),
