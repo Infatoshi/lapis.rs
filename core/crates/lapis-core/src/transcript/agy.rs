@@ -14,6 +14,17 @@ use super::{
 };
 use serde_json::Value;
 
+fn has_truncated_content(val: &Value, content: &str) -> bool {
+    if val
+        .get("truncated_fields")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("content")))
+    {
+        return true;
+    }
+    content.contains("<truncated ")
+}
+
 pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscript, state: &mut ParseState) {
     let kind = val.get("type").and_then(Value::as_str).unwrap_or("");
     let (ts, ts_ms) = extract_record_timestamp(
@@ -51,6 +62,7 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
             .get("steered")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let prev_len = out.items.len();
         emit_prompt_item(
             out,
             state,
@@ -62,6 +74,9 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
             ts.clone(),
             ts_ms,
         );
+        if out.items.len() > prev_len && has_truncated_content(val, content) {
+            state.truncated_agy_items.push((idx, out.items.len() - 1, true));
+        }
         if let Some(media) = val.get("media").and_then(Value::as_array) {
             for (m_idx, m) in media.iter().enumerate() {
                 if let Some(uri) = m.get("uri").and_then(Value::as_str) {
@@ -175,7 +190,10 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
                 reply.to_string(),
                 ts.clone(),
             );
-            push_item(out, state, item, ts_ms);
+            let item_idx = push_item(out, state, item, ts_ms);
+            if has_truncated_content(val, reply) {
+                state.truncated_agy_items.push((idx, item_idx, false));
+            }
             emit_discovered_reply_media(out, state, &reply_id, reply, &ts, ts_ms);
         }
         return;

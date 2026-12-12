@@ -120,6 +120,8 @@ pub(super) struct ParseState {
     pub(super) discovered_media_count: usize,
     pub(super) seen_media_paths: HashSet<String>,
     pub(super) agy_queue_mode: Option<String>,
+    /// `(line_idx, item_idx, is_user_input)` records whose `content` was truncated in compact `transcript.jsonl`.
+    pub(super) truncated_agy_items: Vec<(usize, usize, bool)>,
 }
 
 #[derive(Clone)]
@@ -289,6 +291,16 @@ pub fn parse_transcript_file(
         }
     }
 
+    if harness == "agy"
+        && !state.truncated_agy_items.is_empty()
+        && path.file_name().and_then(|n| n.to_str()) == Some("transcript.jsonl")
+    {
+        let full_path = path.with_file_name("transcript_full.jsonl");
+        if full_path.exists() {
+            hydrate_truncated_agy_items(&full_path, &mut result, &mut state);
+        }
+    }
+
     finalize_transcript(&mut result, &mut state);
 
     if max_items > 0 && result.items.len() > max_items {
@@ -297,6 +309,63 @@ pub fn parse_transcript_file(
     }
 
     Ok(result)
+}
+
+fn hydrate_truncated_agy_items(
+    full_path: &Path,
+    out: &mut ParsedTranscript,
+    state: &mut ParseState,
+) {
+    let Ok(file) = File::open(full_path) else {
+        return;
+    };
+    let mut reader = BufReader::new(file);
+    let mut targets = std::mem::take(&mut state.truncated_agy_items);
+    targets.sort_by_key(|(line_idx, _, _)| *line_idx);
+
+    let mut target_pos = 0usize;
+    let mut cur_line = 0usize;
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+
+    while target_pos < targets.len() {
+        buf.clear();
+        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        while target_pos < targets.len() && targets[target_pos].0 == cur_line {
+            let (_, item_idx, is_user_input) = targets[target_pos];
+            target_pos += 1;
+            let Ok(line_str) = std::str::from_utf8(&buf) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<Value>(line_str.trim()) else {
+                continue;
+            };
+            let Some(raw_content) = val.get("content").and_then(Value::as_str) else {
+                continue;
+            };
+            if is_user_input {
+                let (full_text, _, _) = text::extract_agy_user_input(raw_content);
+                let trimmed = full_text.trim();
+                if !trimmed.is_empty()
+                    && let Some(item) = out.items.get_mut(item_idx)
+                {
+                    item.text = trimmed.to_string();
+                }
+            } else {
+                let trimmed = raw_content.trim();
+                if !trimmed.is_empty()
+                    && let Some(item) = out.items.get_mut(item_idx)
+                {
+                    item.text = trimmed.to_string();
+                }
+            }
+        }
+        cur_line += 1;
+    }
 }
 
 fn finalize_transcript(out: &mut ParsedTranscript, state: &mut ParseState) {
@@ -740,5 +809,74 @@ mod tests {
         assert_eq!(media_items[0].text, "Dark Preview");
         let _ = std::fs::remove_file(&img_path);
         let _ = std::fs::remove_file(&transcript_path);
+    }
+
+    #[test]
+    fn hydrates_truncated_agy_messages_from_transcript_full() {
+        let dir = std::env::temp_dir().join(format!(
+            "lapis_core_hydrate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let compact = dir.join("transcript.jsonl");
+        let full = dir.join("transcript_full.jsonl");
+
+        {
+            let mut f = File::create(&compact).unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "truncated_fields": ["content"],
+                    "content": "<USER_REQUEST>\nHello <truncated 120 bytes> world\n</USER_REQUEST>"
+                })
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "truncated_fields": ["content"],
+                    "content": "Start `broken\n<truncated 588 bytes>\ncsrc/data/courses/`, put new actors with `ACT_NOINLINE` helpers."
+                })
+            )
+            .unwrap();
+        }
+        {
+            let mut f = File::create(&full).unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "content": "<USER_REQUEST>\nHello full untruncated world\n</USER_REQUEST>"
+                })
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "content": "Start `ok` and keep `csrc/data/courses/`, put new actors with `ACT_NOINLINE` helpers."
+                })
+            )
+            .unwrap();
+        }
+
+        let parsed = parse_transcript_file(&compact, Some("agy"), 50).unwrap();
+        assert_eq!(parsed.items.len(), 2);
+        assert_eq!(parsed.items[0].text, "Hello full untruncated world");
+        assert!(!parsed.items[1].text.contains("<truncated "));
+        assert!(parsed.items[1].text.contains("`csrc/data/courses/`"));
+        assert!(parsed.items[1].text.contains("`ACT_NOINLINE`"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
