@@ -83,8 +83,9 @@ enum HierarchicalModelCatalog {
             id: "codex",
             displayName: "Codex",
             models: [
-                ModelOption(id: "gpt-6.2-astra", label: "GPT-6.2 Astra", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high"),
-                ModelOption(id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high"),
+                ModelOption(id: "gpt-6.3-astra", label: "GPT-6.3 Astra", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+                ModelOption(id: "gpt-6.2-astra", label: "GPT-6.2 Astra", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+                ModelOption(id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
                 ModelOption(id: "deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash 1017", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium"),
             ]
         ),
@@ -172,7 +173,8 @@ enum HierarchicalModelCatalog {
     static func defaultEfforts(for harnessId: String) -> [String] {
         switch harnessId {
         case "claude": return ["low", "medium", "high", "max"]
-        case "agy", "codex", "kimi": return ["low", "medium", "high", "xhigh"]
+        case "codex": return ["low", "medium", "high", "xhigh", "max"]
+        case "agy", "kimi": return ["low", "medium", "high", "xhigh"]
         default: return ["low", "medium", "high"]
         }
     }

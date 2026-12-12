@@ -511,8 +511,12 @@ mod tests {
             ("Opus 5.5".into(), "high".into())
         );
         assert_eq!(
+            normalize_model_display("gpt-6.3-astra", "high"),
+            ("GPT-6.3 Astra".into(), "high".into())
+        );
+        assert_eq!(
             normalize_model_display("gpt-6.2-astra", "high"),
-            ("Astra".into(), "high".into())
+            ("GPT-6.2 Astra".into(), "high".into())
         );
     }
 
@@ -578,7 +582,10 @@ mod tests {
             .unwrap();
         }
         let codex = parse_transcript_file(&codex_path, Some("codex"), 50).unwrap();
-        assert_eq!((codex.model.as_str(), codex.effort.as_str()), ("Astra", "high"));
+        assert_eq!(
+            (codex.model.as_str(), codex.effort.as_str()),
+            ("GPT-6.2 Astra", "high")
+        );
         assert_eq!(codex.items.len(), 1);
         assert_eq!(codex.queue_mode, "steer");
         let _ = std::fs::remove_file(&codex_path);

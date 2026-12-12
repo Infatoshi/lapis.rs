@@ -47,6 +47,13 @@ pub fn normalize_model_display(raw_model: &str, explicit_effort: &str) -> (Strin
 
     if tokens.len() > 1 {
         let first = tokens[0].to_ascii_lowercase();
+        if first == "gpt" && is_version_token(tokens[1]) {
+            let mut out_parts: Vec<String> = vec![format!("GPT-{}", tokens[1])];
+            for tok in &tokens[2..] {
+                out_parts.push(capitalize_word(tok));
+            }
+            return (out_parts.join(" "), effort);
+        }
         let is_vendor = matches!(
             first.as_str(),
             "gemini" | "claude" | "gpt" | "openai" | "anthropic" | "google"

@@ -296,6 +296,9 @@ pub fn build_harness_catalog_from(
     let codex_profile_models = codex_dir
         .map(parse_codex_toml_models)
         .unwrap_or_default();
+    let codex_cached_models = codex_dir
+        .map(parse_codex_models_cache)
+        .unwrap_or_default();
 
     let modes = vec!["edits".to_string(), "auto".to_string(), "full".to_string()];
 
@@ -320,6 +323,12 @@ pub fn build_harness_catalog_from(
             }
 
             if id == "codex" {
+                for cached in &codex_cached_models {
+                    let key = canonical_model_key("codex", &cached.id);
+                    if seen_ids.insert(key) {
+                        models.push(cached.clone());
+                    }
+                }
                 for raw in &codex_profile_models {
                     push_merged_model("codex", raw, &mut seen_ids, &mut models);
                 }
@@ -431,8 +440,9 @@ fn default_models_for_harness(id: &str) -> Vec<HarnessModelEntryDto> {
             model_entry("claude-haiku-5-5", "Haiku 5.5", &["low", "medium", "high"], "medium"),
         ],
         "codex" => vec![
-            model_entry("gpt-6.2-astra", "GPT-6.2 Astra", &["low", "medium", "high", "xhigh"], "high"),
-            model_entry("gpt-6.2-sol", "GPT-6.2 Sol", &["low", "medium", "high", "xhigh"], "high"),
+            model_entry("gpt-6.3-astra", "GPT-6.3 Astra", &["low", "medium", "high", "xhigh", "max"], "high"),
+            model_entry("gpt-6.2-astra", "GPT-6.2 Astra", &["low", "medium", "high", "xhigh", "max"], "high"),
+            model_entry("gpt-6.2-sol", "GPT-6.2 Sol", &["low", "medium", "high", "xhigh", "max"], "high"),
             model_entry("gpt-5.3-codex", "Codex 5.3", &["low", "medium", "high", "xhigh"], "high"),
         ],
         "omp" => vec![
@@ -482,6 +492,82 @@ fn parse_lapis_new_agent_models(raw: &str) -> HashMap<String, Vec<String>> {
                 out.insert(harness.clone(), items);
             }
         }
+    }
+    out
+}
+
+fn parse_codex_models_cache(codex_dir: &Path) -> Vec<HarnessModelEntryDto> {
+    let cache_path = codex_dir.join("models_cache.json");
+    let Ok(raw) = fs::read_to_string(cache_path) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in arr {
+        let vis = item.get("visibility").and_then(Value::as_str).unwrap_or("");
+        if !vis.is_empty() && vis != "list" {
+            continue;
+        }
+        let Some(slug) = item
+            .get("slug")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if !seen.insert(slug.to_ascii_lowercase()) {
+            continue;
+        }
+        let (norm_label, _) = normalize_model_display(slug, "");
+        let label = if !norm_label.is_empty() {
+            norm_label
+        } else {
+            item.get("display_name")
+                .and_then(Value::as_str)
+                .map(|s| s.replace('-', " "))
+                .unwrap_or_else(|| slug.to_string())
+        };
+        let mut efforts: Vec<String> = item
+            .get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|l| l.get("effort").and_then(Value::as_str))
+                    .map(|e| e.trim().to_ascii_lowercase())
+                    .filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "xhigh" | "max"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if efforts.is_empty() {
+            efforts = vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()];
+        }
+        let raw_default = item
+            .get("default_reasoning_level")
+            .and_then(Value::as_str)
+            .unwrap_or("high")
+            .trim()
+            .to_ascii_lowercase();
+        let default_effort = if efforts.iter().any(|e| e == &raw_default) {
+            raw_default
+        } else if efforts.iter().any(|e| e == "high") {
+            "high".into()
+        } else {
+            efforts[0].clone()
+        };
+        out.push(HarnessModelEntryDto {
+            id: slug.to_string(),
+            label,
+            efforts,
+            default_effort,
+        });
     }
     out
 }
@@ -868,6 +954,38 @@ Host tetra
             "model = \"global.amazon.ergo-1.0\"\nmodel_reasoning_effort = \"high\"\n",
         )
         .unwrap();
+        fs::write(
+            codex_dir.join("models_cache.json"),
+            r#"{
+                "models": [
+                    {
+                        "slug": "gpt-6.3-astra",
+                        "display_name": "GPT-6.3-Astra",
+                        "visibility": "list",
+                        "default_reasoning_level": "medium",
+                        "supported_reasoning_levels": [
+                            {"effort": "low"},
+                            {"effort": "medium"},
+                            {"effort": "high"},
+                            {"effort": "xhigh"},
+                            {"effort": "max"}
+                        ]
+                    },
+                    {
+                        "slug": "gpt-6.4-nova",
+                        "display_name": "GPT-6.4-Nova",
+                        "visibility": "list",
+                        "default_reasoning_level": "high",
+                        "supported_reasoning_levels": [{"effort": "high"}, {"effort": "xhigh"}]
+                    },
+                    {
+                        "slug": "hidden-internal-model",
+                        "visibility": "hide"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
 
         let lapis_json = r#"{
             "newAgent": {
@@ -905,6 +1023,17 @@ Host tetra
         );
 
         let codex = catalog.iter().find(|h| h.id == "codex").unwrap();
+        assert_eq!(codex.models[0].id, "gpt-6.3-astra");
+        assert_eq!(codex.models[0].label, "GPT-6.3 Astra");
+        assert_eq!(
+            codex.models.iter().filter(|m| m.id == "gpt-6.3-astra").count(),
+            1
+        );
+        assert!(codex
+            .models
+            .iter()
+            .any(|m| m.id == "gpt-6.4-nova" && m.label == "GPT-6.4 Nova"));
+        assert!(!codex.models.iter().any(|m| m.id == "hidden-internal-model"));
         assert!(codex.models.iter().any(|m| m.id == "global.amazon.ergo-1.0"));
 
         let omp = catalog.iter().find(|h| h.id == "omp").unwrap();

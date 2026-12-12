@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(summary.providers.len(), 3);
         assert_eq!(summary.providers[0].provider, "codex");
         assert_eq!(summary.providers[0].month_tokens, 5000);
-        assert_eq!(summary.providers[0].top_models[0].model, "Astra");
+        assert_eq!(summary.providers[0].top_models[0].model, "GPT-6.2 Astra");
 
         let claude = summary.providers.iter().find(|p| p.provider == "claude").unwrap();
         assert_eq!(claude.today_tokens, 1250);

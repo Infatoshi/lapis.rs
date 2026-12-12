@@ -801,7 +801,7 @@ mod tests {
         let (all, hot) = list_conversations_in_roots(&roots, None, 20, now_ms);
         assert_eq!(all.len(), 3);
         assert!(all.iter().any(|c| c.harness == "claude" && c.model == "Opus 5.5" && c.title.contains("Optimize kernel")));
-        assert!(all.iter().any(|c| c.harness == "codex" && c.model == "Astra" && c.id == "codex-abc"));
+        assert!(all.iter().any(|c| c.harness == "codex" && c.model == "GPT-6.2 Astra" && c.id == "codex-abc"));
         assert!(all.iter().any(|c| c.harness == "agy" && c.model == "Neon" && c.cwd == "/tmp/alpha"));
 
         // `/tmp/alpha` has 2 recent hits vs 1 for `/tmp/beta`

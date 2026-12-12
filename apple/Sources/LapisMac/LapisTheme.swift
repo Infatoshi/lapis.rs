@@ -903,6 +903,20 @@ enum LapisTheme {
 
         if baseLower.contains("neon") { return "Neon" }
         if baseLower.contains("hydrogen") { return "Hydrogen" }
+        if baseLower.hasPrefix("gpt-") || baseLower.hasPrefix("gpt ") {
+            let parts = base
+                .replacingOccurrences(of: "_", with: "-")
+                .split(whereSeparator: { $0 == "-" || $0 == " " })
+                .map(String.init)
+            if parts.count >= 2 {
+                let ver = parts[1]
+                let rest = parts.dropFirst(2).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                if rest.isEmpty {
+                    return "GPT-\(ver)"
+                }
+                return "GPT-\(ver) " + rest.joined(separator: " ")
+            }
+        }
         if baseLower.contains("astra") { return "Astra" }
         if baseLower.contains("opus-5-5") || baseLower.contains("opus-5.5") { return "Opus 5.5" }
         if baseLower.contains("sonnet-5-5") || baseLower.contains("sonnet-5.5") { return "Sonnet 5.5" }
