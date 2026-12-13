@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${LAPIS_OUT_DIR:-$ROOT/build}"
-APP_NAME="${LAPIS_APP_NAME:-lapis-rust.app}"
+APP_NAME="${LAPIS_APP_NAME:-Lapis.app}"
 APP_DIR="$OUT_DIR/$APP_NAME"
 VERSION="${LAPIS_VERSION:-0.1.0}"
 BUILD_NUMBER="${LAPIS_BUILD_NUMBER:-1}"
