@@ -124,12 +124,15 @@ fn suggestion(o: &lapis_core::OfferInfo) -> El {
         .child(
             col().pt(3.).child(
                 row()
+                    .key("accept-offer")
                     .w(55.)
                     .h(21.)
                     .center()
                     .radius(5.)
                     .border(0.9, c(0x655448))
-                    .child(strong("tab  ⇥", 13., SOFT)),
+                    .hover_fill(c(0x2b2724))
+                    .child(strong("tab  ⇥", 13., SOFT))
+                    .on_press(State::accept_offer),
             ),
         )
         .child(
@@ -141,7 +144,7 @@ fn suggestion(o: &lapis_core::OfferInfo) -> El {
                 .wrap_anywhere()
                 .max_lines(5),
         )
-        .on_press(State::accept_offer)
+        .on_press(State::dismiss_offer_and_focus)
 }
 
 pub fn view(s: &State, width: f32) -> El {
@@ -151,6 +154,7 @@ pub fn view(s: &State, width: f32) -> El {
     let mut frame = col()
         .key("compose-frame")
         .on_hover_change(|s: &mut State, inside, _| s.hover = inside)
+        .on_press(|_: &mut State, tx: &mut Tx| tx.focus("composer", false))
         .w(width)
         .pt(14.)
         .pb(10.)
@@ -161,9 +165,6 @@ pub fn view(s: &State, width: f32) -> El {
         .radius(15.)
         .border(0.9, c(if voice.is_some() { 0x985334 } else { 0x624133 }))
         .motion(motion::SNAPPY);
-    if let Some(o) = offer {
-        frame = frame.child(suggestion(o))
-    }
     let hint = if voice.is_some() {
         "Listening…"
     } else if s.terminal {
@@ -236,12 +237,15 @@ pub fn view(s: &State, width: f32) -> El {
         }
     }
     // Align with the trigger horizontally but clear the full auto-growing draft.
-    frame
+    frame = frame
         .child(
             el().key("model-anchor")
                 .absolute(18. + 22. + 14., 0.)
                 .size(1., 1.),
         )
-        .child(input)
-        .child(toolbar(s))
+        .child(input);
+    if let Some(o) = offer {
+        frame = frame.child(suggestion(o));
+    }
+    frame.child(toolbar(s))
 }

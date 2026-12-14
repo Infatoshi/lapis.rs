@@ -89,7 +89,10 @@ impl State {
                     }
                     return true;
                 }
-                'v' if !self.terminal => return self.paste_image(),
+                'v' if !self.terminal => {
+                    tx.focus("composer", false);
+                    return self.paste_image();
+                }
                 _ => return self.terminal && self.terminal_key(e, tx),
             };
             if !tx.key_repeat() || matches!(ch, '=' | '+' | '-') {
@@ -124,6 +127,12 @@ impl State {
                     && (self.recalled.is_some() || !self.editor.text.contains('\n')) =>
             {
                 return self.recall(e.key == Key::Up);
+            }
+            Key::Text(ref t) if !e.mods.cmd && !e.mods.ctrl && tx.focused() != Some("composer") => {
+                tx.focus("composer", false);
+                self.slash_hidden = false;
+                self.slash_index = 0;
+                self.editor.paste(t);
             }
             _ => return false,
         }

@@ -600,3 +600,46 @@ fn sidebar_toggle_slides_smoothly_and_settles_full_bleed() {
         "expected stage-slot to settle at x=261"
     );
 }
+
+#[test]
+fn clicking_suggestion_text_dismisses_offer_and_typing_always_focuses_composer() {
+    let mut rt = app();
+    rt.settle_all();
+    rt.frame(0.01);
+    assert!(rt.state.offer().is_some());
+
+    // Clicking the suggestion text (outside the tab badge) dismisses the offer
+    // instead of accepting it, letting the user type a custom prompt.
+    let [sx, sy, sw, sh] = rt.presented("suggestion").unwrap().0;
+    rt.pointer_down(sx + sw * 0.75, sy + sh * 0.5);
+    rt.pointer_up(sx + sw * 0.75, sy + sh * 0.5);
+    rt.frame(0.01);
+    assert!(rt.state.offer().is_none());
+    assert!(rt.state.editor.text.is_empty());
+
+    press(&mut rt, Key::Text("custom prompt".into()));
+    assert_eq!(rt.state.editor.text, "custom prompt");
+
+    // Clicking the tab badge itself (by real pointer coordinates) still accepts an offer.
+    rt.update(|s, _| {
+        s.editor.replace_text("");
+        s.dismissed_offers.clear();
+    });
+    rt.frame(0.01);
+    assert!(rt.state.offer().is_some());
+    let [ax, ay, aw, ah] = rt.presented("accept-offer").unwrap().0;
+    rt.pointer_down(ax + aw * 0.5, ay + ah * 0.5);
+    rt.pointer_up(ax + aw * 0.5, ay + ah * 0.5);
+    rt.frame(0.01);
+    assert!(rt.state.editor.text.contains("Check both shortcuts"));
+
+    // Clicking outside the composer (blurring it) still captures the very first typed character.
+    rt.update(|s, tx| {
+        s.editor.replace_text("");
+        tx.blur();
+    });
+    rt.frame(0.01);
+    press(&mut rt, Key::Text("h".into()));
+    press(&mut rt, Key::Text("i".into()));
+    assert_eq!(rt.state.editor.text, "hi");
+}

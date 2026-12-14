@@ -63,6 +63,7 @@ pub struct State {
     uploads: Option<uploads::Worker>,
     pub desktop: Option<Desktop>,
     pub seen: HashSet<String>,
+    pub dismissed_offers: HashSet<String>,
     pub collapsed: HashSet<String>,
     drafts: HashMap<String, TextEdit>,
     pending: HashSet<String>,
@@ -172,7 +173,19 @@ impl State {
         self.current()?
             .offer
             .as_ref()
-            .filter(|o| !o.seen && !o.text.is_empty())
+            .filter(|o| !o.seen && !o.text.is_empty() && !self.dismissed_offers.contains(&o.key))
+    }
+    pub fn dismiss_offer_and_focus(&mut self, tx: &mut Tx) {
+        if let Some(o) = self.offer().cloned() {
+            self.dismissed_offers.insert(o.key.clone());
+            if self.desktop.is_some() {
+                self.action(Q::MarkOfferSeen {
+                    id: self.data.selected.clone(),
+                    key: o.key,
+                });
+            }
+        }
+        tx.focus("composer", false);
     }
     fn selection(&self) -> Selection {
         Selection {
@@ -322,10 +335,17 @@ impl State {
         }
     }
 
-    pub fn window_focus(&mut self, focused: bool, _: &mut Tx) {
+    pub fn window_focus(&mut self, focused: bool, tx: &mut Tx) {
         self.focused
             .store(focused, std::sync::atomic::Ordering::Release);
-        if !focused {
+        if focused {
+            if !self.terminal
+                && self.panel.is_none()
+                && self.dialog.kind == crate::modals::Modal::Closed
+            {
+                tx.focus_when_shown("composer", false);
+            }
+        } else {
             self.voice = None;
             if let Some(level) = &self.level {
                 level.set(0.);
@@ -485,6 +505,12 @@ impl State {
         self.request_commands();
         if !self.initial_focus {
             self.initial_focus = true;
+            tx.focus_when_shown("composer", false);
+        } else if !self.terminal
+            && self.panel.is_none()
+            && self.dialog.kind == crate::modals::Modal::Closed
+            && tx.focused().is_some_and(|key| key != "composer")
+        {
             tx.focus_when_shown("composer", false);
         }
         if !self.fetching && now >= self.next_read {
