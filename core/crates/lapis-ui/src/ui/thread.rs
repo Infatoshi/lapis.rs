@@ -1,6 +1,6 @@
 use crate::{State, picker::shorten, ui::*};
 use lapis_core::{TranscriptItem as Item, TranscriptKind as Kind};
-use rune::ScrollSpec;
+use rune::{ScrollSpec, tok::motion};
 use rune_kit_core::{Kit, Markdown, MarkdownStyle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -121,20 +121,70 @@ fn markdown(item: &Item, width: f32, k: &Kit, size: f32) -> El {
         })
         .build(k)
 }
-fn prompt(item: &Item, width: f32, size: f32) -> El {
-    let bubble = col()
-        .max_w((width * 0.79).min(565.))
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PromptPhase {
+    Done,
+    Processing,
+    Queued,
+}
+
+const QUEUED_TINT: u32 = 0x74b0e0;
+
+fn prompt(item: &Item, width: f32, size: f32, phase: PromptPhase) -> El {
+    let (fill_col, border_col, text_col, glow) = match phase {
+        PromptPhase::Done => (c(0x302f2c), None, TEXT, None),
+        PromptPhase::Processing => (
+            c(0x352d28),
+            Some(c(ACCENT).alpha(0.62)),
+            TEXT,
+            Some(c(ACCENT).alpha(0.16)),
+        ),
+        PromptPhase::Queued => (
+            c(0x232830),
+            Some(c(QUEUED_TINT).alpha(0.52)),
+            0xd0d8e2,
+            Some(c(QUEUED_TINT).alpha(0.10)),
+        ),
+    };
+    let mut bubble = col()
+        .max_w((width * 0.86).min(640.))
         .px(19.)
         .py(11.)
+        .gap(5.)
         .radius(16.)
-        .fill(c(0x302f2c))
-        .child(
-            label(&item.text, 19., TEXT)
-                .font(font(size, 400.).lh(size * 1.55))
-                .wrap()
-                .wrap_anywhere()
-                .selectable(true),
-        );
+        .fill(fill_col)
+        .motion(motion::SNAPPY);
+    if let Some(bc) = border_col {
+        bubble = bubble.border(0.95, bc);
+    }
+    if let Some(gc) = glow {
+        bubble = bubble.shadow(0., 0., gc);
+    }
+    if phase != PromptPhase::Done {
+        let badge = match phase {
+            PromptPhase::Processing => row()
+                .key(format!("prompt-processing-{}", item.id))
+                .center_y()
+                .gap(6.)
+                .child(el().size(6.5, 6.5).radius(3.25).fill(c(ACCENT)))
+                .child(strong("Processing", 12., 0xf2a382)),
+            PromptPhase::Queued => row()
+                .key(format!("prompt-queued-{}", item.id))
+                .center_y()
+                .gap(6.)
+                .child(el().size(6.5, 6.5).radius(3.25).border(1.3, c(QUEUED_TINT)))
+                .child(strong("Queued", 12., 0x8fc3eb)),
+            PromptPhase::Done => el(),
+        };
+        bubble = bubble.child(badge);
+    }
+    bubble = bubble.child(
+        label(&item.text, 19., text_col)
+            .font(font(size, 400.).lh(size * 1.55))
+            .wrap()
+            .wrap_anywhere()
+            .selectable(true),
+    );
     row().w_full().justify_end().child(bubble)
 }
 
@@ -194,7 +244,9 @@ fn work(s: &State, items: &[Item], live: bool) -> El {
             .sample_elapsed
             .or_else(|| (start != 0).then(|| now.saturating_sub(start)));
         let mut title = "Working".to_owned();
-        if let Some(ms) = elapsed {
+        if let Some(ms) = elapsed
+            && ms >= 1000
+        {
             title.push_str(&format!(" · {}", duration(ms)))
         }
         let steps = if history.steps > 0 {
@@ -225,7 +277,7 @@ fn work(s: &State, items: &[Item], live: bool) -> El {
             }
             last = i.timestamp.as_ref();
         }
-        let title = if ms > 0 {
+        let title = if ms >= 1000 {
             format!("Worked for {}", duration(ms))
         } else {
             "Worked".into()
@@ -361,7 +413,7 @@ fn prepare_streaming_markdown(raw: &str) -> String {
     if fence_count % 2 == 1 {
         format!("{trimmed}\n```")
     } else {
-        format!("{trimmed} ▍")
+        trimmed.to_string()
     }
 }
 
@@ -396,6 +448,22 @@ pub fn view(s: &State, width: f32) -> El {
             );
         }
         let k = Kit::neutral(true);
+        // Identify which prompts belong to the active turn so the first prompt
+        // being worked on is highlighted as Processing and any follow-up prompts
+        // waiting behind it are clearly marked Queued.
+        let last_reply_idx = h
+            .items
+            .iter()
+            .rposition(|item| matches!(item.kind, Kind::Reply | Kind::Media));
+        let active_start = last_reply_idx.map_or(0, |idx| idx + 1);
+        let first_active_prompt = if working {
+            h.items[active_start..]
+                .iter()
+                .position(|item| item.kind == Kind::Prompt)
+                .map(|rel| active_start + rel)
+        } else {
+            None
+        };
         let mut i = 0;
         let mut active = false;
         while i < h.items.len() {
@@ -403,11 +471,21 @@ pub fn view(s: &State, width: f32) -> El {
             let start = i;
             i += 1;
             content = content.child(match item.kind {
-                Kind::Prompt => rune::memo(
-                    format!("prompt-{}", item.id),
-                    (&item.text, width.to_bits(), size.to_bits()),
-                    || prompt(item, width, size),
-                ),
+                Kind::Prompt => {
+                    let phase = if !working || start < active_start {
+                        PromptPhase::Done
+                    } else if first_active_prompt == Some(start) {
+                        PromptPhase::Processing
+                    } else {
+                        PromptPhase::Queued
+                    };
+                    let phase_tag = phase as u8;
+                    rune::memo(
+                        format!("prompt-{}", item.id),
+                        (&item.text, width.to_bits(), size.to_bits(), phase_tag),
+                        || prompt(item, width, size, phase),
+                    )
+                }
                 Kind::Reply => rune::memo(
                     format!("reply-{}", item.id),
                     (&item.text, width.to_bits(), size.to_bits()),
@@ -429,53 +507,77 @@ pub fn view(s: &State, width: f32) -> El {
                 Kind::Media => super::media::card(s, item, width),
             });
         }
-        for opt in optimistic {
-            let fake = Item {
-                id: opt.id.clone(),
-                kind: Kind::Prompt,
-                title: "You".into(),
-                text: opt.text.clone(),
-                media_path: None,
-                timestamp: None,
-                duration_ms: 0,
-                added_lines: 0,
-                removed_lines: 0,
-                is_peer: false,
-                peer_from: String::new(),
-                steered: false,
-                tool_name: String::new(),
-                diff_preview: String::new(),
-                status: "done".into(),
-            };
-            content = content.child(prompt(&fake, width, size));
+        let has_real_active_prompt = first_active_prompt.is_some();
+        let make_opt_item = |opt: &crate::state::OptimisticPrompt| Item {
+            id: opt.id.clone(),
+            kind: Kind::Prompt,
+            title: "You".into(),
+            text: opt.text.clone(),
+            media_path: None,
+            timestamp: None,
+            duration_ms: 0,
+            added_lines: 0,
+            removed_lines: 0,
+            is_peer: false,
+            peer_from: String::new(),
+            steered: false,
+            tool_name: String::new(),
+            diff_preview: String::new(),
+            status: "done".into(),
+        };
+        let mut queued_opts: Vec<&crate::state::OptimisticPrompt> = Vec::new();
+        for (opt_idx, opt) in optimistic.iter().enumerate() {
+            let is_queued = working && (opt.queued || has_real_active_prompt || opt_idx > 0);
+            if is_queued {
+                queued_opts.push(opt);
+            } else {
+                let phase = if working {
+                    PromptPhase::Processing
+                } else {
+                    PromptPhase::Done
+                };
+                let fake = make_opt_item(opt);
+                content = content.child(prompt(&fake, width, size, phase));
+            }
         }
-        if working && (!active || !optimistic.is_empty()) {
+        if working && !active {
             content = content.child(work(s, &[], true))
         }
         if !h.live_reply.is_empty() {
-            let stream_item = Item {
-                id: "live-stream".into(),
-                kind: Kind::Reply,
-                title: "Assistant".into(),
-                text: prepare_streaming_markdown(&h.live_reply),
-                media_path: None,
-                timestamp: None,
-                duration_ms: 0,
-                added_lines: 0,
-                removed_lines: 0,
-                is_peer: false,
-                peer_from: String::new(),
-                steered: false,
-                tool_name: String::new(),
-                diff_preview: String::new(),
-                status: "streaming".into(),
-            };
-            content = content.child(col().key("live-stream-reply").w(width).child(markdown(
-                &stream_item,
-                width,
-                &k,
-                size,
-            )));
+            let prepared = prepare_streaming_markdown(&h.live_reply);
+            content = content.child(rune::memo(
+                "live-stream-reply",
+                (prepared.clone(), width.to_bits(), size.to_bits()),
+                move || {
+                    let stream_item = Item {
+                        id: "live-stream".into(),
+                        kind: Kind::Reply,
+                        title: "Assistant".into(),
+                        text: prepared,
+                        media_path: None,
+                        timestamp: None,
+                        duration_ms: 0,
+                        added_lines: 0,
+                        removed_lines: 0,
+                        is_peer: false,
+                        peer_from: String::new(),
+                        steered: false,
+                        tool_name: String::new(),
+                        diff_preview: String::new(),
+                        status: "streaming".into(),
+                    };
+                    col().key("live-stream-reply").w(width).child(markdown(
+                        &stream_item,
+                        width,
+                        &Kit::neutral(true),
+                        size,
+                    ))
+                },
+            ));
+        }
+        for opt in queued_opts {
+            let fake = make_opt_item(opt);
+            content = content.child(prompt(&fake, width, size, PromptPhase::Queued));
         }
     }
     if !h.error.is_empty() {
@@ -508,4 +610,9 @@ fn keyboard_chords_use_keycaps_and_inline_code_stays_whole() {
     assert_eq!(prose(source), source);
     assert_eq!(reading_size(22), 19.);
     assert_eq!(reading_size(15), 15.);
+    assert_eq!(prepare_streaming_markdown("hello world"), "hello world");
+    assert_eq!(
+        prepare_streaming_markdown("```rs\nfn main()"),
+        "```rs\nfn main()\n```"
+    );
 }

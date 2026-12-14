@@ -141,6 +141,10 @@ fn is_tool_boundary_line(line: &str, harness: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
+    let body = trimmed
+        .strip_prefix("• ")
+        .or_else(|| trimmed.strip_prefix("⏺ "))
+        .unwrap_or(trimmed);
     if trimmed.contains("(ctrl+o to expand)")
         || trimmed.starts_with(['⎿', '└', '├', '│'])
         || trimmed.starts_with("● ")
@@ -148,6 +152,7 @@ fn is_tool_boundary_line(line: &str, harness: &str) -> bool {
         || trimmed.starts_with("◦ ")
         || trimmed.starts_with("✓ ")
         || trimmed.starts_with("✗ ")
+        || (body.starts_with("::") && body.contains('{') && body.ends_with('}'))
     {
         return true;
     }
@@ -238,13 +243,16 @@ fn strip_bottom_chrome<'a>(lines: &'a [&'a str], harness: &str) -> &'a [&'a str]
 }
 
 fn unwrap_cli_markdown(raw_lines: &[&str], harness: &str) -> String {
-    let mut cleaned: Vec<String> = Vec::with_capacity(raw_lines.len());
+    // Track whether each line was deeply indented in the raw CLI output (e.g.
+    // Agy/Codex/Claude render code blocks indented by 4+ spaces without fences).
+    let mut cleaned: Vec<(String, bool)> = Vec::with_capacity(raw_lines.len());
     for (idx, &raw) in raw_lines.iter().enumerate() {
         let trimmed_end = raw.trim_end();
         if trimmed_end.trim().is_empty() {
-            cleaned.push(String::new());
+            cleaned.push((String::new(), false));
             continue;
         }
+        let raw_indent = trimmed_end.bytes().take_while(|&b| b == b' ').count();
         let mut s = trimmed_end;
         if idx == 0 {
             if harness == "codex" {
@@ -258,15 +266,16 @@ fn unwrap_cli_markdown(raw_lines: &[&str], harness: &str) -> String {
         } else if idx == 0 {
             s = s.trim_start();
         }
-        cleaned.push(s.to_string());
+        let indented_code = raw_indent >= 4;
+        cleaned.push((s.to_string(), indented_code));
     }
 
-    // Join soft-wrapped prose lines while keeping markdown structure intact.
+    // Join soft-wrapped prose lines while keeping markdown structure and indented code intact.
     let mut out = String::new();
     let mut in_fence = false;
     let mut prev_was_prose = false;
 
-    for line in cleaned {
+    for (line, indented_code) in cleaned {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
             if !out.is_empty() {
@@ -290,7 +299,8 @@ fn unwrap_cli_markdown(raw_lines: &[&str], harness: &str) -> String {
             continue;
         }
 
-        let is_structured = trimmed.starts_with('#')
+        let is_structured = indented_code
+            || trimmed.starts_with('#')
             || trimmed.starts_with("- ")
             || trimmed.starts_with("* ")
             || trimmed.starts_with("• ")
@@ -589,6 +599,39 @@ esc to cancel                           auto · Gemini 4 Neon";
         assert_eq!(
             extract_live_stream_reply(streaming_short, "codex", "reply with just 42", ""),
             "42"
+        );
+    }
+
+    #[test]
+    fn preserves_indented_cli_code_lines_and_ignores_codex_directives() {
+        let agy_code_screen = "\
+────────────────────────────────────────────────────────────
+> show python socket
+
+  A TCP handshake connects client and server.
+
+    import socket
+    with socket.create_connection((\"example.com\", 80)) as s:
+        print(s.recv(16))
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+esc to cancel                           auto · Gemini 4 Neon";
+
+        let got = extract_live_stream_reply(agy_code_screen, "agy", "show python socket", "");
+        assert!(
+            got.contains("import socket\n  with socket.create_connection"),
+            "got: {got:?}"
+        );
+        assert!(got.contains("print(s.recv(16))"), "got: {got:?}");
+
+        let directive_screen = "\
+• ::browser-complete{title=\"Encountered ChatGPT sidebar access restriction\"}
+────────────────────────────────────────────────────────────
+› Ask Codex to do anything";
+        assert_eq!(
+            extract_live_stream_reply(directive_screen, "codex", "check browser", ""),
+            ""
         );
     }
 }

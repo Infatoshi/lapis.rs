@@ -772,3 +772,162 @@ fn reconcile_optimistic_deduplicates_when_window_evicts_old_prompts() {
         "must render exactly one 'so?' bubble, never a duplicate"
     );
 }
+
+#[test]
+fn stream_stabilizer_blocks_shrink_empty_flicker_and_has_no_cursor() {
+    use crate::state::StreamStabilizer;
+    let mut stab = StreamStabilizer::default();
+    let reply_item = |text: &str| lapis_core::TranscriptItem {
+        id: "r1".into(),
+        kind: lapis_core::TranscriptKind::Reply,
+        title: "Assistant".into(),
+        text: text.into(),
+        media_path: None,
+        timestamp: None,
+        duration_ms: 0,
+        added_lines: 0,
+        removed_lines: 0,
+        is_peer: false,
+        peer_from: String::new(),
+        steered: false,
+        tool_name: String::new(),
+        diff_preview: String::new(),
+        status: "done".into(),
+    };
+
+    let s1 = stab.update("codex", true, &[], 0, "TCP uses a three-way handshake.");
+    assert_eq!(s1, "TCP uses a three-way handshake.");
+    assert!(!s1.contains('▍'));
+
+    // Single-frame PTY reflow shrink (like 287 -> 214) must NOT shrink displayed text.
+    let s2 = stab.update("codex", true, &[], 0, "TCP uses a three");
+    assert_eq!(s2, "TCP uses a three-way handshake.");
+
+    // Single-frame empty redraw must NOT flash/vanish the streaming text.
+    let s3 = stab.update("codex", true, &[], 0, "");
+    assert_eq!(s3, "TCP uses a three-way handshake.");
+
+    // Next token growth resumes seamlessly.
+    let s4 = stab.update(
+        "codex",
+        true,
+        &[],
+        0,
+        "TCP uses a three-way handshake. SYN, SYN-ACK, ACK.",
+    );
+    assert_eq!(s4, "TCP uses a three-way handshake. SYN, SYN-ACK, ACK.");
+
+    // Committing the real reply immediately clears live_reply with zero overlap.
+    let items = vec![reply_item(
+        "TCP uses a three-way handshake. SYN, SYN-ACK, ACK.",
+    )];
+    let s5 = stab.update("codex", true, &items, 1, &s4);
+    assert!(s5.is_empty());
+}
+
+#[test]
+fn half_size_window_uses_wide_stage_no_ms_counter_and_distinguishes_processing_vs_queued() {
+    let mut s = State::new();
+    scenes::showcase(&mut s);
+    s.config.reading_width = 70;
+    s.data.sessions[0].status = "working".into();
+    s.data.sessions[0].offer = None;
+    s.sample_elapsed = Some(420); // < 1000 ms must NOT show "420ms"
+    let mut rt = application().with_state(s).headless_runtime(
+        (860., 900.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    rt.frame(0.);
+
+    // Half-size composer must be wide (> 600 px at 860 px window with sidebar open).
+    let compose = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("compose-frame"))
+        .expect("compose-frame present");
+    assert!(
+        compose.rect[2] >= 610.,
+        "half-size composer too narrow: {}",
+        compose.rect[2]
+    );
+
+    // Milliseconds must never appear in Working header.
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref().is_some_and(|t| t.contains("420ms"))),
+        "sub-second milliseconds should not be shown on Working header"
+    );
+
+    // Queue a second prompt while the first turn is actively working:
+    // first prompt -> Processing, follow-up -> Queued.
+    let (jobs, _rx) = std::sync::mpsc::channel();
+    let (_tx, events) = std::sync::mpsc::channel();
+    rt.update(|st, _| {
+        st.desktop = Some(crate::daemon::Desktop { jobs, events });
+        st.data.history.items.truncate(1); // single Prompt item
+        st.data.history.total = 1;
+        st.data.history.live_reply = "Streaming active answer smoothly".into();
+    });
+    rt.frame(0.01);
+    press(&mut rt, Key::Text("follow up queued prompt".into()));
+    press(&mut rt, Key::Enter);
+
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Processing")),
+        "expected Processing badge on active prompt"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Queued")),
+        "expected Queued badge on queued follow-up prompt"
+    );
+    // Optional PNG render when inspecting visually.
+    if let Ok(path) = std::env::var("LAPIS_TEST_HALF_SNAP") {
+        let mut snap_state = State::new();
+        scenes::showcase(&mut snap_state);
+        snap_state.config.reading_width = 70;
+        snap_state.data.sessions[0].status = "working".into();
+        snap_state.data.sessions[0].offer = None;
+        snap_state.sample_elapsed = Some(420);
+        snap_state.data.history.items.truncate(1);
+        snap_state.data.history.total = 1;
+        snap_state.data.history.live_reply =
+            "Streaming active answer smoothly without any cursor or jitter.".into();
+        snap_state.optimistic_prompts.insert(
+            snap_state.data.selected.clone(),
+            vec![crate::state::OptimisticPrompt {
+                id: "opt-q1".into(),
+                text: "And right after this, check the deploy status too.".into(),
+                baseline_total: 1,
+                baseline_prompts: 1,
+                queued: true,
+                sent_at: std::time::Instant::now(),
+                confirmed: true,
+            }],
+        );
+        let cfg = rune::tooling::HeadlessStepperConfig {
+            size: Some((860., 900.)),
+            scale: 2.0,
+            dark: true,
+            ..Default::default()
+        };
+        if let Ok(mut stepper) = application().with_state(snap_state).headless_stepper(cfg)
+            && let Ok((frame, _)) = stepper.step_and_read_rgba()
+            && let Ok(file) = std::fs::File::create(&path)
+        {
+            let mut enc = png::Encoder::new(file, frame.width, frame.height);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            if let Ok(mut w) = enc.write_header() {
+                let _ = w.write_image_data(&frame.bytes);
+            }
+        }
+    }
+}

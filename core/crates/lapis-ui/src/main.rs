@@ -24,7 +24,7 @@ fn build(interactive: bool) -> rune::App<State> {
     let state = State::new();
     let focused = state.focused.clone();
     rune::App::new(AppSpec {
-        min_size: Some((860., 640.)),
+        min_size: Some((640., 520.)),
         families: ("System Font, Inter", "ui-monospace"),
         scenes: &[
             ("live", scenes::live),

@@ -114,7 +114,7 @@ pub fn mark(id: &str, size: f32, ink: u32) -> El {
     icon(glyph, size).color(c(ink))
 }
 
-fn sidebar(s: &State) -> El {
+fn sidebar(s: &State, side_w: f32) -> El {
     let mut list = col()
         .key("sidebar-scroll")
         .w_full()
@@ -218,7 +218,7 @@ fn sidebar(s: &State) -> El {
         .child(keycap("⌘T"))
         .on_press(|s: &mut State, tx: &mut Tx| s.toggle(true, tx));
     col()
-        .w(260.)
+        .w(side_w)
         .h_full()
         .child(el().w_full().h(42.).window_drag())
         .child(scrollbar(list))
@@ -227,7 +227,13 @@ fn sidebar(s: &State) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
-    let sidebar_width = if s.config.sidebar_visible { 261. } else { 0. };
+    let side_w = if w < 1080. { 216. } else { 260. };
+    let drawer_w = side_w + 1.;
+    let sidebar_width = if s.config.sidebar_visible {
+        drawer_w
+    } else {
+        0.
+    };
     let peer = s.term.peer.as_ref().filter(|_| !s.term.zoom);
     let available = (w - sidebar_width)
         / if peer.is_some() && !s.term.down {
@@ -235,7 +241,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else {
             1.
         };
-    let width = (available - 44.).clamp(210., s.config.reading_width.clamp(40, 100) as f32 * 10.);
+    let gutter = if available < 900. { 24. } else { 44. };
+    let configured_max = s.config.reading_width.clamp(40, 100) as f32 * 10.;
+    // On half-screen / compact windows, let the thread and composer use the full
+    // stage width instead of clamping tightly to a narrow reading measure.
+    let max_width = if available < 980. {
+        (available - gutter).max(configured_max)
+    } else {
+        configured_max.max(780.)
+    };
+    let width = (available - gutter).clamp(240., max_width);
     let surface = crate::modals::settings::stage(s);
     let mut stage = col()
         .key("active-stage")
@@ -371,17 +386,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let open = s.config.sidebar_visible;
     let drawer = el()
         .key("sidebar-drawer")
-        .w(if open { 261. } else { 0. })
+        .w(if open { drawer_w } else { 0. })
         .min_w(0.)
         .h_full()
         .clip_rounded(0.)
         .child(
             row()
                 .key("sidebar-track")
-                .absolute(if open { 0. } else { -261. }, 0.)
-                .w(261.)
+                .absolute(if open { 0. } else { -drawer_w }, 0.)
+                .w(drawer_w)
                 .h_full()
-                .child(col().w(260.).h_full().fill(c(SIDE)).child(sidebar(s)))
+                .child(
+                    col()
+                        .w(side_w)
+                        .h_full()
+                        .fill(c(SIDE))
+                        .child(sidebar(s, side_w)),
+                )
                 .child(el().w(1.).h_full().fill(c(0x282725))),
         );
     let mut root = row()

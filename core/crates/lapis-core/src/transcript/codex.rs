@@ -18,6 +18,60 @@ fn is_codex_boilerplate_user_text(text: &str) -> bool {
         || t.starts_with("<collaboration_mode>")
 }
 
+/// Parses standalone Codex internal commentary directives such as
+/// `::browser-complete{title="Encountered ChatGPT sidebar access restriction"}`
+/// so they fold cleanly into work steps instead of rendering raw directive syntax.
+fn parse_codex_directive(text: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix("::")?;
+    if trimmed.contains('\n') {
+        return None;
+    }
+    let brace = rest.find('{')?;
+    if !rest.ends_with('}') {
+        return None;
+    }
+    let name = rest[..brace].trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+    {
+        return None;
+    }
+    let body = &rest[brace + 1..rest.len() - 1];
+    let extract_attr = |key: &str| -> Option<String> {
+        let needle = format!("{key}=\"");
+        let start = body.find(&needle)? + needle.len();
+        let tail = &body[start..];
+        let mut out = String::new();
+        let mut escaped = false;
+        for ch in tail.chars() {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                return Some(out);
+            } else {
+                out.push(ch);
+            }
+        }
+        None
+    };
+    let headline = extract_attr("title")
+        .or_else(|| extract_attr("label"))
+        .or_else(|| extract_attr("message"))
+        .unwrap_or_default();
+    let label = if name.starts_with("browser") {
+        "Browser".to_string()
+    } else {
+        name.replace(['-', '_'], " ")
+    };
+    Some((label, headline))
+}
+
 fn handle_codex_collab_event(
     payload: &Value,
     out: &mut ParsedTranscript,
@@ -340,6 +394,19 @@ pub(super) fn parse_codex_record(
                     } else {
                         let reply_id = format!("{id}:{c_idx}");
                         let reply_text = text.trim().to_string();
+                        if let Some((tool_label, headline)) = parse_codex_directive(&reply_text) {
+                            let mut item = new_item(
+                                format!("{reply_id}:directive"),
+                                TranscriptKind::Tool,
+                                tool_label.clone(),
+                                headline,
+                                ts.clone(),
+                            );
+                            item.tool_name = tool_label;
+                            item.status = "done".into();
+                            push_item(out, state, item, ts_ms);
+                            continue;
+                        }
                         let item = new_item(
                             reply_id.clone(),
                             TranscriptKind::Reply,
@@ -353,5 +420,38 @@ pub(super) fn parse_codex_record(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn folds_codex_browser_complete_directive_into_tool_step() {
+        let mut out = ParsedTranscript::default();
+        let mut state = ParseState::default();
+        let record = json!({
+            "type": "response_item",
+            "timestamp": "2026-12-14T19:43:46.114Z",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "phase": "commentary",
+                "content": [{
+                    "type": "output_text",
+                    "text": "::browser-complete{title=\"Encountered ChatGPT sidebar access restriction\"}"
+                }]
+            }
+        });
+        parse_codex_record(&record, 50, &mut out, &mut state);
+        assert_eq!(out.items.len(), 1);
+        assert_eq!(out.items[0].kind, TranscriptKind::Tool);
+        assert_eq!(out.items[0].title, "Browser");
+        assert_eq!(
+            out.items[0].text,
+            "Encountered ChatGPT sidebar access restriction"
+        );
     }
 }

@@ -23,8 +23,111 @@ pub struct OptimisticPrompt {
     pub text: String,
     pub baseline_total: usize,
     pub baseline_prompts: usize,
+    pub queued: bool,
     pub sent_at: Instant,
     pub confirmed: bool,
+}
+
+/// Stabilizes PTY-extracted `live_reply` across 80 ms polls so transient PTY
+/// reflows or single-frame redraws never shrink or flash streaming text.
+#[derive(Default, Clone, Debug)]
+pub struct StreamStabilizer {
+    session_id: String,
+    shown: String,
+    pending_replace: String,
+    replace_hits: u8,
+    empty_hits: u8,
+    last_total: usize,
+    last_reply_count: usize,
+}
+
+impl StreamStabilizer {
+    pub fn reset(&mut self) {
+        self.shown.clear();
+        self.pending_replace.clear();
+        self.replace_hits = 0;
+        self.empty_hits = 0;
+    }
+
+    pub fn update(
+        &mut self,
+        session_id: &str,
+        working: bool,
+        items: &[lapis_core::TranscriptItem],
+        total_items: usize,
+        incoming: &str,
+    ) -> String {
+        let effective_total = total_items.max(items.len());
+        let reply_count = items
+            .iter()
+            .filter(|i| i.kind == lapis_core::TranscriptKind::Reply)
+            .count();
+        if self.session_id != session_id {
+            self.session_id = session_id.to_string();
+            self.reset();
+            self.last_total = effective_total;
+            self.last_reply_count = reply_count;
+        }
+        let reply_committed = reply_count > self.last_reply_count
+            || (effective_total > self.last_total
+                && matches!(
+                    items.last().map(|i| i.kind),
+                    Some(lapis_core::TranscriptKind::Reply)
+                ));
+        let step_appended = effective_total > self.last_total
+            && matches!(
+                items.last().map(|i| i.kind),
+                Some(lapis_core::TranscriptKind::Tool | lapis_core::TranscriptKind::Thinking)
+            );
+        self.last_total = effective_total;
+        self.last_reply_count = reply_count;
+
+        if reply_committed || !working {
+            self.reset();
+            return String::new();
+        }
+
+        let trimmed = incoming.trim();
+        if trimmed.is_empty() {
+            if step_appended {
+                self.reset();
+                return String::new();
+            }
+            if !self.shown.is_empty() {
+                self.empty_hits = self.empty_hits.saturating_add(1);
+                // Hold steady through brief PTY redraw frames (~320 ms) before clearing.
+                if self.empty_hits >= 4 {
+                    self.reset();
+                }
+            }
+            return self.shown.clone();
+        }
+
+        self.empty_hits = 0;
+        if self.shown.is_empty()
+            || trimmed.starts_with(&self.shown)
+            || trimmed.len() >= self.shown.len()
+        {
+            self.shown = trimmed.to_string();
+            self.pending_replace.clear();
+            self.replace_hits = 0;
+        } else {
+            // Incoming shrank (e.g. Codex TUI mid-stream reflow): hold current text
+            // unless the shorter screen persists across 3 consecutive polls (~240 ms).
+            if self.pending_replace == trimmed {
+                self.replace_hits = self.replace_hits.saturating_add(1);
+                if self.replace_hits >= 3 {
+                    self.shown = trimmed.to_string();
+                    self.pending_replace.clear();
+                    self.replace_hits = 0;
+                }
+            } else {
+                self.pending_replace = trimmed.to_string();
+                self.replace_hits = 1;
+            }
+        }
+        self.shown.clone()
+    }
 }
 
 pub fn fallback() -> Vec<Group> {
@@ -76,6 +179,8 @@ pub struct State {
     pub dismissed_offers: HashSet<String>,
     pub optimistic_prompts: HashMap<String, Vec<OptimisticPrompt>>,
     pub optimistic_working: HashMap<String, (Instant, usize)>,
+    pub stream: StreamStabilizer,
+    last_work_sec: u64,
     next_optimistic_id: u64,
     pub collapsed: HashSet<String>,
     drafts: HashMap<String, TextEdit>,
@@ -320,6 +425,7 @@ impl State {
         self.action(Q::FocusAgent { id: id.clone() });
         if self.data.selected != id {
             self.swap_editor(&id);
+            self.stream.reset();
             self.seen.insert(id.clone());
             self.data.selected = id;
             self.data.history = Default::default();
@@ -416,6 +522,7 @@ impl State {
                 .iter()
                 .filter(|i| i.kind == lapis_core::TranscriptKind::Reply)
                 .count();
+            let was_working = self.is_working();
             self.next_optimistic_id = self.next_optimistic_id.wrapping_add(1);
             self.optimistic_prompts
                 .entry(id.clone())
@@ -425,9 +532,13 @@ impl State {
                     text: text.trim().to_string(),
                     baseline_total,
                     baseline_prompts,
+                    queued: was_working && !now,
                     sent_at: Instant::now(),
                     confirmed: false,
                 });
+            if !was_working || now {
+                self.stream.reset();
+            }
             self.optimistic_working
                 .insert(id.clone(), (Instant::now(), reply_count));
             self.editor.replace_text("");
@@ -533,19 +644,57 @@ impl State {
                         }
                         return changed;
                     }
-                    Ok(data) if data.transcript_only => {
+                    Ok(mut data) if data.transcript_only => {
                         let selected = self.data.selected.clone();
                         self.reconcile_optimistic(
                             &selected,
                             &data.history.items,
                             data.history.total,
                         );
-                        let changed = self.data.history != data.history || self.is_working();
+                        let working_now = self.is_working()
+                            || self.current().is_some_and(|s| s.status == "working");
+                        data.history.live_reply = self.stream.update(
+                            &selected,
+                            working_now,
+                            &data.history.items,
+                            data.history.total,
+                            &data.history.live_reply,
+                        );
+                        let now_sec = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        let tick_sec = working_now && now_sec != self.last_work_sec;
+                        if tick_sec {
+                            self.last_work_sec = now_sec;
+                        }
+                        let changed = self.data.history != data.history || tick_sec;
                         self.data.history = data.history;
                         return changed;
                     }
-                    Ok(data) => {
-                        if self.offline.is_empty() && self.data == data && !self.is_working() {
+                    Ok(mut data) => {
+                        let selected = data.selected.clone();
+                        let daemon_working = data
+                            .sessions
+                            .iter()
+                            .any(|s| s.id == selected && s.status == "working")
+                            || self.optimistic_working.contains_key(&selected);
+                        data.history.live_reply = self.stream.update(
+                            &selected,
+                            daemon_working,
+                            &data.history.items,
+                            data.history.total,
+                            &data.history.live_reply,
+                        );
+                        let now_sec = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        let tick_sec = daemon_working && now_sec != self.last_work_sec;
+                        if tick_sec {
+                            self.last_work_sec = now_sec;
+                        }
+                        if self.offline.is_empty() && self.data == data && !tick_sec {
                             return false;
                         }
                         self.offline.clear();
@@ -585,7 +734,6 @@ impl State {
                                 .iter()
                                 .any(|s| &s.id == id && dims.unwrap_or((s.cols, s.rows)) != *size)
                         });
-                        let selected = data.selected.clone();
                         let items_clone = data.history.items.clone();
                         let total_items = data.history.total;
                         self.data = data;

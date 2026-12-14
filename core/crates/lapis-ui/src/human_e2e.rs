@@ -575,10 +575,23 @@ fn human_e2e_live_real_codex_and_agy() {
         "codex optimistic prompt did not appear instantly"
     );
 
-    // Must ACTUALLY submit, stream tokens live, and produce PONG_CODEX_42 in Thread mode!
+    // Must ACTUALLY submit, stream tokens live monotonically (no shrink, no cursor),
+    // and produce PONG_CODEX_42 in Thread mode!
     let mut saw_codex_stream = false;
+    let mut max_codex_stream_len = 0usize;
     let codex_replied = app.wait_until(Duration::from_secs(40), |a| {
-        if !a.rt.state.data.history.live_reply.is_empty() {
+        let lr = &a.rt.state.data.history.live_reply;
+        if !lr.is_empty() {
+            assert!(
+                !lr.contains('▍'),
+                "live_reply must not include cursor: {lr:?}"
+            );
+            assert!(
+                lr.len() >= max_codex_stream_len,
+                "codex live_reply shrank mid-stream ({max_codex_stream_len} -> {}): {lr:?}",
+                lr.len()
+            );
+            max_codex_stream_len = lr.len();
             saw_codex_stream = true;
         }
         a.rt.state
@@ -658,8 +671,20 @@ fn human_e2e_live_real_codex_and_agy() {
     assert!(app.rt.state.editor.text.is_empty());
 
     let mut saw_agy_stream = false;
+    let mut max_agy_stream_len = 0usize;
     let agy_replied = app.wait_until(Duration::from_secs(40), |a| {
-        if !a.rt.state.data.history.live_reply.is_empty() {
+        let lr = &a.rt.state.data.history.live_reply;
+        if !lr.is_empty() {
+            assert!(
+                !lr.contains('▍'),
+                "live_reply must not include cursor: {lr:?}"
+            );
+            assert!(
+                lr.len() >= max_agy_stream_len,
+                "agy live_reply shrank mid-stream ({max_agy_stream_len} -> {}): {lr:?}",
+                lr.len()
+            );
+            max_agy_stream_len = lr.len();
             saw_agy_stream = true;
         }
         a.rt.state
