@@ -410,9 +410,16 @@ impl State {
                             self.term.peer = None;
                         }
                         self.term.sent.retain(|id, size| {
+                            let dims = if id == &data.selected {
+                                data.history.terminal.as_ref().map(|f| (f.cols, f.rows))
+                            } else if self.term.peer.as_deref() == Some(id.as_str()) {
+                                data.peer.as_ref().map(|f| (f.cols, f.rows))
+                            } else {
+                                None
+                            };
                             data.sessions
                                 .iter()
-                                .any(|s| &s.id == id && (s.cols, s.rows) != *size)
+                                .any(|s| &s.id == id && dims.unwrap_or((s.cols, s.rows)) != *size)
                         });
                         self.data = data;
                         self.update_awake();

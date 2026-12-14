@@ -42,6 +42,9 @@ impl State {
         } else {
             &["readingSize"]
         });
+        if self.terminal {
+            self.sync_terminal_sizes();
+        }
     }
     pub fn setting_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         match e.key {
@@ -69,7 +72,7 @@ impl State {
                 cfg.terminal_font_size = cfg
                     .terminal_font_size
                     .saturating_add_signed(delta)
-                    .clamp(9, 32)
+                    .clamp(9, 32);
             }
             3 => {
                 cfg.reading_width = cfg
@@ -88,6 +91,9 @@ impl State {
             4 => &["finishSound"],
             _ => &["keepAwake"],
         });
+        if i == 2 {
+            self.sync_terminal_sizes();
+        }
     }
 }
 pub fn view(s: &State) -> El {

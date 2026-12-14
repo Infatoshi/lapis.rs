@@ -175,6 +175,7 @@ pub fn view(
     };
     let session = s.data.sessions.iter().find(|x| x.id == id);
     let base = s.config.terminal_font_size.clamp(9, 32) as f32;
+    let (base_cw, base_height) = measure_cell(base);
     let bounds = s.term.pane_size.get(id).copied().unwrap_or(fallback_bounds);
     let mirrored = session.is_some_and(|x| x.mirrored);
     let (size, height, cw) = fit_metrics(base, f.cols, f.rows, bounds, mirrored);
@@ -198,6 +199,7 @@ pub fn view(
     let mut hit = 0;
     let target = id.to_owned();
     let wheel = target.clone();
+    let bottom = target.clone();
     let select = target.clone();
     let focus = id.to_owned();
     let mut grid = col()
@@ -223,12 +225,12 @@ pub fn view(
                 if s.term.pane_size.get(&target).copied() != Some(rounded) {
                     s.term.pane_size.insert(target.clone(), rounded);
                 }
-                let cols = ((w / cw).floor() as u16).max(2);
-                let rows = ((h / height).floor() as u16).max(1);
+                let cols = ((w / base_cw).floor() as u16).max(10);
+                let rows = ((h / base_height).floor() as u16).max(3);
                 s.resize_pane(&target, cols, rows);
             }
         })
-        .on_wheel(move |s: &mut State, ev, _| {
+        .on_wheel(move |s: &mut State, ev, tx| {
             s.term.wheel -= ev.dy / height;
             let delta = s.term.wheel.trunc() as i32;
             if delta != 0 {
@@ -237,6 +239,7 @@ pub fn view(
                     id: wheel.clone(),
                     delta,
                 });
+                tx.wake_after(std::time::Duration::from_millis(1));
             }
             true
         });
@@ -322,20 +325,25 @@ pub fn view(
     let offset = f
         .scroll_total
         .saturating_sub(f.scroll_offset + f.scroll_len);
+    let scroll_badge = if offset == 0 {
+        label("At bottom", 12., DIM)
+    } else {
+        label(format!("{offset} lines above bottom"), 12., ACCENT).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.action(Q::Scroll {
+                    id: bottom.clone(),
+                    delta: offset.min(i32::MAX as u64) as i32,
+                });
+                tx.wake_after(std::time::Duration::from_millis(1));
+            },
+        )
+    };
     let status = row()
         .w_full()
         .h(31.)
         .center_y()
         .gap(10.)
-        .child(label(
-            if offset == 0 {
-                "At bottom".into()
-            } else {
-                format!("{offset} lines above bottom")
-            },
-            12.,
-            DIM,
-        ))
+        .child(scroll_badge)
         .child(gap())
         .child(label(format!("{} lines", f.scroll_total), 12., DIM));
     col()
@@ -356,21 +364,53 @@ pub fn view(
 }
 
 impl State {
+    pub(crate) fn sync_terminal_sizes(&mut self) {
+        let base = self.config.terminal_font_size.clamp(9, 32) as f32;
+        let (base_cw, base_height) = measure_cell(base);
+        let ids: Vec<String> = [
+            self.terminal.then(|| self.data.selected.clone()),
+            self.term.peer.clone().filter(|_| !self.term.zoom),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+        .collect();
+        for id in ids {
+            if let Some((w, h)) = self.term.pane_size.get(&id).copied()
+                && w > 1.
+                && h > 1.
+            {
+                let cols = ((w / base_cw).floor() as u16).max(10);
+                let rows = ((h / base_height).floor() as u16).max(3);
+                self.resize_pane(&id, cols, rows);
+            }
+        }
+    }
     pub(crate) fn resize_pane(&mut self, id: &str, cols: u16, rows: u16) {
-        let Some(session) = self
-            .data
-            .sessions
-            .iter()
-            .find(|a| a.id == id && !a.mirrored)
-        else {
+        let Some(session) = self.data.sessions.iter().find(|a| a.id == id) else {
             return;
         };
+        if session.mirrored && !session.remote_host.is_empty() {
+            return;
+        }
         let size = (cols, rows);
+        let frame_dims = if id == self.data.selected {
+            self.data
+                .history
+                .terminal
+                .as_ref()
+                .map(|f| (f.cols, f.rows))
+        } else if self.term.peer.as_deref() == Some(id) {
+            self.data.peer.as_ref().map(|f| (f.cols, f.rows))
+        } else {
+            None
+        };
         let previous = self
             .term
             .sent
             .get(id)
             .copied()
+            .or(frame_dims)
             .unwrap_or((session.cols, session.rows));
         if self.desktop.is_some()
             && previous != size

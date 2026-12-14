@@ -479,3 +479,51 @@ fn clicking_terminal_grid_closes_find_and_routes_keys() {
             .any(|a| matches!(a, Q::Send { text, .. } if text == "ls"))
     );
 }
+
+#[test]
+fn wheel_scrolls_terminal_and_mirrored_pane_resizes() {
+    let mut rt = app();
+    let (jobs, rx) = mpsc::channel();
+    let (_tx, events) = mpsc::channel();
+    rt.update(move |s, _| {
+        scenes::terminal(s);
+        s.data.sessions[0].mirrored = true;
+        if let Some(frame) = s.data.history.terminal.as_mut() {
+            let f = std::sync::Arc::make_mut(frame);
+            f.cols = 87;
+            f.rows = 29;
+        }
+        s.desktop = Some(Desktop { jobs, events });
+    });
+    rt.frame(0.01);
+    rt.frame(0.01);
+    let initial = actions(&rx);
+    assert!(
+        initial
+            .iter()
+            .any(|a| matches!(a, Q::Resize { id, cols, rows } if id == "lapis.rs" && *cols > 87 && *rows > 29)),
+        "expected local mirrored terminal to resize to pane bounds, got {initial:?}"
+    );
+    // Zooming in via Cmd+= immediately resizes the PTY to fewer cols/rows.
+    press(&mut rt, Key::Command('='));
+    let zoomed = actions(&rx);
+    assert!(
+        zoomed
+            .iter()
+            .any(|a| matches!(a, Q::Resize { id, .. } if id == "lapis.rs")),
+        "expected Cmd+= zoom to trigger Q::Resize, got {zoomed:?}"
+    );
+    let [x, y, w, h] = rt.presented("grid-lapis.rs").unwrap().0;
+    rt.wheel_event(
+        rune::WheelEvent::new(0., 80.)
+            .at(x + w * 0.5, y + h * 0.5)
+            .precise(true),
+    );
+    rt.frame(0.01);
+    let up = actions(&rx);
+    assert!(
+        up.iter()
+            .any(|a| matches!(a, Q::Scroll { id, delta } if id == "lapis.rs" && *delta < 0)),
+        "expected scroll-up wheel event to emit negative Q::Scroll delta, got {up:?}"
+    );
+}

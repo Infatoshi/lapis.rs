@@ -144,6 +144,19 @@ impl State {
             };
         }
         let frame = self.data.history.terminal.as_ref();
+        if e.mods.shift && !e.mods.cmd && !e.mods.ctrl && !e.mods.alt {
+            let page = frame
+                .map(|f| f.rows.saturating_sub(2).max(1) as i32)
+                .unwrap_or(20);
+            if matches!(e.key, Key::PageUp | Key::PageDown) {
+                self.action(Q::Scroll {
+                    id: self.data.selected.clone(),
+                    delta: if e.key == Key::PageUp { -page } else { page },
+                });
+                tx.wake_after(std::time::Duration::from_millis(1));
+                return true;
+            }
+        }
         let text = if e.mods.cmd && e.is_command('v') && self.desktop.is_some() && !cfg!(test) {
             arboard::Clipboard::new()
                 .and_then(|mut cb| cb.get_text())

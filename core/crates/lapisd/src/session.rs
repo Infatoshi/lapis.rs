@@ -80,6 +80,9 @@ pub(crate) struct SessionRecord {
     pub(crate) queue_mode: String,
     pub(crate) draft_text: String,
     pub(crate) mirror_tty_buf: String,
+    pub(crate) mirror_scroll_offset: u64,
+    pub(crate) mirror_max_scroll: u64,
+    pub(crate) mirror_accepts_wheel: bool,
     pub(crate) model_override: Option<(String, String, u64)>,
     pub(crate) suppressed_offer_key: Option<String>,
 }
@@ -134,6 +137,9 @@ impl SessionRecord {
             queue_mode,
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
+            mirror_scroll_offset: 0,
+            mirror_max_scroll: 0,
+            mirror_accepts_wheel: false,
             model_override: None,
             suppressed_offer_key: None,
         }
@@ -195,6 +201,9 @@ impl SessionRecord {
             queue_mode,
             draft_text: String::new(),
             mirror_tty_buf: String::new(),
+            mirror_scroll_offset: 0,
+            mirror_max_scroll: 0,
+            mirror_accepts_wheel: false,
             model_override: None,
             suppressed_offer_key: None,
         }

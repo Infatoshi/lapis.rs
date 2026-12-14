@@ -54,9 +54,13 @@ impl State {
                 }
             }
             R::Config { config } => {
+                let font_changed = self.config.terminal_font_size != config.terminal_font_size;
                 self.config = config.clone();
                 self.config_loaded = true;
                 self.update_awake();
+                if font_changed {
+                    self.sync_terminal_sizes();
+                }
             }
             R::SlashCommands { commands } => {
                 if let Q::ListSlashCommands { harness, cwd } = request
