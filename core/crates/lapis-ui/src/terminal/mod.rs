@@ -268,7 +268,12 @@ pub fn view(
     }
     let mut bar = row()
         .w_full()
-        .h(44.)
+        .h(42.)
+        .pl(if !s.config.sidebar_visible && !peer {
+            76.
+        } else {
+            0.
+        })
         .center_y()
         .gap(10.)
         .child(icon(&SHELL, 17.).color(c(ACCENT)))

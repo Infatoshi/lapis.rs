@@ -417,7 +417,7 @@ pub fn view(s: &State, width: f32) -> El {
         .grow(1.)
         .min_h(0.)
         .items_center()
-        .child(el().w_full().h(28.).window_drag())
+        .child(el().w_full().h(42.).window_drag())
         .child(scrollbar(
             col()
                 .key("thread")

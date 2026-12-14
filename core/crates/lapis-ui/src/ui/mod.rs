@@ -227,9 +227,9 @@ fn sidebar(s: &State) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
-    let sidebar_width = if s.config.sidebar_visible { 260. } else { 0. };
+    let sidebar_width = if s.config.sidebar_visible { 261. } else { 0. };
     let peer = s.term.peer.as_ref().filter(|_| !s.term.zoom);
-    let available = (w - sidebar_width - 14.)
+    let available = (w - sidebar_width)
         / if peer.is_some() && !s.term.down {
             2.
         } else {
@@ -244,21 +244,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .items_center()
         .fill(c(surface))
-        .radius(11.)
-        .border(0.8, c(0x302e2b))
-        .clip_rounded(11.)
         .pb(if s.terminal { 0. } else { 26. });
-    let stage_h = (h - 22. - if s.config.previews_visible { 48. } else { 0. }).max(200.);
+    let stage_h = (h - if s.config.previews_visible { 48. } else { 0. }).max(200.);
     let pane_h = if peer.is_some() && s.term.down {
-        (stage_h - 6.) / 2.
+        (stage_h - 1.) / 2.
     } else {
         stage_h
     };
     let main_bounds = (
         (available - 28.).max(100.),
-        (pane_h - 44. - 31. - 38.).max(100.),
+        (pane_h - 42. - 31. - 38.).max(100.),
     );
-    let peer_bounds = ((available - 28.).max(100.), (pane_h - 44. - 31.).max(100.));
+    let peer_bounds = ((available - 28.).max(100.), (pane_h - 42. - 31.).max(100.));
     if s.terminal {
         stage = stage
             .child(crate::terminal::view(
@@ -326,15 +323,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             })
             .w_full()
             .h_full()
-            .gap(6.);
-        let wrap = |tile: El| {
-            col()
-                .grow(1.)
-                .min_h(0.)
-                .min_w(0.)
-                .clip_rounded(10.)
-                .child(tile)
-        };
+            .gap(1.)
+            .fill(c(0x282725));
+        let wrap = |tile: El| col().grow(1.).min_h(0.).min_w(0.).child(tile);
         stage = if s.term.down {
             panes
                 .child(wrap(stage).key("first").h(0.))
@@ -377,26 +368,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         stage = col().h_full().child(stage.h(0.)).child(previews);
     }
-    let mut root = row()
-        .w_full()
-        .h_full()
-        .fill(c(SIDE))
-        .key("workspace")
-        .child(if s.config.sidebar_visible {
-            sidebar(s)
-        } else {
-            el()
-        })
-        .child(
-            col()
-                .grow(1.)
-                .h_full()
-                .min_w(0.)
-                .pt(14.)
-                .pr(8.)
-                .pb(8.)
-                .child(stage),
-        );
+    let mut root = row().w_full().h_full().fill(c(surface)).key("workspace");
+    if s.config.sidebar_visible {
+        root = root
+            .child(col().w(260.).h_full().fill(c(SIDE)).child(sidebar(s)))
+            .child(el().w(1.).h_full().fill(c(0x282725)));
+    }
+    root = root.child(col().grow(1.).h_full().min_w(0.).child(stage));
     if let Some(p) = &s.panel {
         root = root.child(panels::view(s, p, h))
     }
