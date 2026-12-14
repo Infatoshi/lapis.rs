@@ -138,7 +138,7 @@ struct TerminalFindBar: View {
 
             TextField("Find in terminal...", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: 14))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .focused($isFieldFocused)
                 .onKeyPress(keys: [.return]) { press in
@@ -156,7 +156,7 @@ struct TerminalFindBar: View {
 
             if !counterLabel.isEmpty {
                 Text(counterLabel)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(matchCount == 0 ? LapisTheme.fault : LapisTheme.textSecondary)
                     .fixedSize()
             }
@@ -343,13 +343,13 @@ struct TileStageView: View {
             )
 
             Text(session.map { store.displayTitle(for: $0) } ?? sessionId)
-                .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: .monospaced))
+                .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                 .lineLimit(1)
 
             if let host = session?.remoteHost, !host.isEmpty {
                 Text("ssh:\(host)")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(LapisTheme.accent)
                     .lineLimit(1)
             }
@@ -362,15 +362,15 @@ struct TileStageView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(LapisTheme.textTertiary)
-                    .frame(width: 18, height: 18)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Close split tile")
         }
         .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(isSelected ? LapisTheme.selectedBg : LapisTheme.cardBg)
+        .frame(height: 34)
+        .background(isSelected ? LapisTheme.selectedBg : LapisTheme.sidebarBg)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             store.selectedSessionId = sessionId
@@ -662,7 +662,7 @@ struct SideTerminalDrawer: View {
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(LapisTheme.accent)
                     Text("Side Terminal")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(LapisTheme.textPrimary)
                 }
 
@@ -700,7 +700,7 @@ struct SideTerminalDrawer: View {
                         Image(systemName: activeHost.isEmpty ? "desktopcomputer" : "network")
                             .font(.system(size: 9.5, weight: .medium))
                         Text(hostDisplayLabel)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .semibold))
                     }
@@ -737,7 +737,7 @@ struct SideTerminalDrawer: View {
                 .help("Close Side Terminal (⌘`)")
             }
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(height: 34)
             .background(LapisTheme.cardBg)
 
             Rectangle()

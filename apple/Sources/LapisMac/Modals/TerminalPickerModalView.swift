@@ -8,6 +8,7 @@ struct TerminalPickerModalView: View {
     var onDismiss: () -> Void = {}
 
     @State private var selectedIndex: Int = 0
+    @FocusState private var navigating: Bool
 
     private var machineOptions: [(label: String, remoteHost: String)] {
         [("This Mac", "")] + store.sshHosts.map { ($0, $0) }
@@ -17,10 +18,10 @@ struct TerminalPickerModalView: View {
         LapisModalShell(width: 400, height: 320, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "terminal")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accent)
                 Text("Side Terminal Machine")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
@@ -33,57 +34,47 @@ struct TerminalPickerModalView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: item.remoteHost.isEmpty ? "laptopcomputer" : "server.rack")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 15))
                                     .foregroundStyle(active ? LapisTheme.accent : LapisTheme.textSecondary)
                                     .frame(width: 20)
                                 Text(item.label)
-                                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 15, weight: active ? .semibold : .medium))
                                     .foregroundStyle(LapisTheme.textPrimary)
                                 Spacer()
                                 if !item.remoteHost.isEmpty {
                                     Text("SSH")
-                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                                         .foregroundStyle(LapisTheme.textTertiary)
                                 }
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(active ? LapisTheme.selectedBg : Color.clear)
-                            )
-                            .overlay(alignment: .leading) {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 1)
-                                        .fill(LapisTheme.accent)
-                                        .frame(width: 2, height: 18)
-                                        .padding(.leading, 2)
-                                }
-                            }
+                            .lapisRowSelection(active)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(idx)
                     }
                 }
                 .padding(12)
+                .quietScrollbars()
             }
+            .revealSelection(clampedIndex)
+            .focusable()
+            .focusEffectDisabled()
+            .focused($navigating)
         } footer: {
             HStack {
                 Text("↑↓ Select   ↵ Open   Esc Close")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
             }
         }
-        .onKeyPress(.upArrow) {
+        .onAppear { navigating = true }
+        .resultNavigation { delta in
             let count = machineOptions.count
-            selectedIndex = (clampedIndex - 1 + count) % count
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            let count = machineOptions.count
-            selectedIndex = (clampedIndex + 1) % count
-            return .handled
+            selectedIndex = (clampedIndex + delta + count) % count
         }
         .onKeyPress(.return) {
             pick(machineOptions[clampedIndex].remoteHost)

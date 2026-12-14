@@ -11,10 +11,10 @@ struct ToolsModalView: View {
         LapisModalShell(width: 640, height: 540, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accent)
                 Text("Known Agent Commands")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
@@ -22,7 +22,7 @@ struct ToolsModalView: View {
                 VStack(spacing: 8) {
                     if store.toolStatuses.isEmpty {
                         Text("Probing installed agent CLIs…")
-                            .font(.system(size: 13))
+                            .font(.system(size: 15))
                             .foregroundStyle(LapisTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 48)
@@ -37,14 +37,14 @@ struct ToolsModalView: View {
         } footer: {
             HStack {
                 Text("Esc Close")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Button {
                     store.probeTools(force: true)
                 } label: {
                     Text("Check all")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -73,13 +73,13 @@ struct ToolsModalView: View {
                     .frame(width: 22)
 
                 Text(tool.label.isEmpty ? tool.id : tool.label)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
 
                 Spacer()
 
                 Text(badge.label)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(badge.color)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -95,14 +95,14 @@ struct ToolsModalView: View {
 
             if !tool.detail.isEmpty {
                 Text(tool.detail)
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(LapisTheme.textSecondary)
                     .lineLimit(2)
             }
 
             if !tool.command.isEmpty {
                 Text(ModalFormatters.shortenedPath(tool.command))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                     .textSelection(.enabled)
                     .lineLimit(1)

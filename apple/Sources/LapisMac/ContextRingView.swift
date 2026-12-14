@@ -79,10 +79,10 @@ struct ContextRingView: View {
             .frame(width: 15, height: 15)
             .padding(4)
             .contentShape(Circle())
-            .overlay(alignment: .top) {
+            .overlay(alignment: .topTrailing) {
                 if isHovered {
                     Text(hoverReadout)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(LapisTheme.textPrimary)
                         .lineLimit(1)
@@ -97,8 +97,8 @@ struct ContextRingView: View {
                             Capsule(style: .continuous)
                                 .strokeBorder(LapisTheme.hairlineBright, lineWidth: 1)
                         )
-                        .shadow(color: Color.black.opacity(0.32), radius: 8, y: 3)
-                        .offset(y: -30)
+                        .shadow(color: Color.black.opacity(0.18), radius: 6, y: 2)
+                        .offset(x: 8, y: -32)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                 }

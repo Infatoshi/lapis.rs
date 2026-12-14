@@ -16,6 +16,8 @@ struct LiveWorkingSection: View {
     @Binding var expandedSteps: Set<String>
     @Binding var expandedTaskIds: Set<String>
 
+    @Environment(\.controlActiveState) private var windowState
+
     private var stepTotal: Int {
         max(Int(activeStepCount), trailingSteps.count)
     }
@@ -29,9 +31,9 @@ struct LiveWorkingSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
             if isWorking || !trailingSteps.isEmpty || !trimmedThought.isEmpty {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+                TimelineView(.animation(minimumInterval: 1, paused: !isWorking || workStartedAtMs == 0 || windowState == .inactive)) { context in
                     let elapsedSec = elapsedSeconds(sinceMs: workStartedAtMs, now: context.date)
                     Button {
                         if canExpandWork {
@@ -40,17 +42,17 @@ struct LiveWorkingSection: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 9) {
+                        HStack(spacing: 10) {
                             PulsingActivityDot(color: LapisTheme.activity, active: isWorking)
 
                             Text(workingHeadline(elapsedSec: elapsedSec, steps: stepTotal))
-                                .font(LapisTheme.readingFont(size: max(16.5, LapisTheme.store.effectiveReadingSize - 1.5), weight: .medium))
+                                .font(LapisTheme.readingFont(size: LapisTheme.store.workTitleSize, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(LapisTheme.textPrimary.opacity(0.88))
 
                             if canExpandWork {
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 11.5, weight: .medium))
                                     .rotationEffect(.degrees(isWorkExpanded ? 90 : 0))
                                     .foregroundStyle(LapisTheme.textSecondary)
                             }
@@ -62,15 +64,16 @@ struct LiveWorkingSection: View {
 
                 if !isWorkExpanded && !trimmedThought.isEmpty {
                     Text(trimmedThought)
-                        .font(LapisTheme.readingFont(size: max(15, LapisTheme.store.effectiveReadingSize - 2.5), weight: .regular))
-                        .foregroundStyle(LapisTheme.textSecondary.opacity(0.9))
+                        .font(LapisTheme.readingFont(size: LapisTheme.store.workDetailSize, weight: .regular))
+                        .foregroundStyle(LapisTheme.textSecondary)
                         .lineLimit(2)
-                        .lineSpacing(4)
-                        .padding(.leading, 16)
+                        .lineSpacing(6)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 18)
                 }
 
                 if isWorkExpanded {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 6) {
                         if !trimmedThought.isEmpty && !trailingSteps.contains(where: { $0.kind == .thinking }) {
                             HStack(alignment: .top, spacing: 8) {
                                 StepKindMark(category: .thinking)
@@ -187,6 +190,8 @@ struct RunningTaskStripRow: View {
     let isExpanded: Bool
     let onToggle: () -> Void
 
+    @Environment(\.controlActiveState) private var windowState
+
     private var kindLabel: String {
         switch task.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "subagent": return "Subagent"
@@ -204,7 +209,7 @@ struct RunningTaskStripRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.animation(minimumInterval: 1, paused: task.startedAtMs == 0 || windowState == .inactive)) { context in
                 let elapsedSec = elapsedSeconds(sinceMs: task.startedAtMs, now: context.date)
                 Button {
                     if hasDetail {
@@ -281,30 +286,18 @@ struct PulsingActivityDot: View {
     let color: Color
     let active: Bool
 
-    @State private var pulse = false
+    @Environment(\.controlActiveState) private var windowState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 8, height: 8)
-            .opacity(active ? (pulse ? 0.45 : 1.0) : 0.7)
-            .onAppear {
-                guard active else { return }
-                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
-            .onChange(of: active) { _, isActive in
-                if isActive {
-                    withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
-                        pulse = true
-                    }
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        pulse = false
-                    }
-                }
-            }
+        let paused = !active || reduceMotion || windowState == .inactive
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: paused)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * .pi
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+                .opacity(paused ? (active ? 1 : 0.7) : 0.84 + 0.16 * sin(phase))
+        }
     }
 }
 

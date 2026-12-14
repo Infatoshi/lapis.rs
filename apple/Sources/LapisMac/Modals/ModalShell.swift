@@ -54,7 +54,7 @@ enum ModalFormatters {
             var searchRange = attr.startIndex..<attr.endIndex
             while let found = attr[searchRange].range(of: term, options: [.caseInsensitive]) {
                 attr[found].foregroundColor = LapisTheme.accent
-                attr[found].font = .system(size: 11.5, weight: .semibold)
+                attr[found].font = .system(size: 13.5, weight: .semibold)
                 searchRange = found.upperBound..<attr.endIndex
             }
         }
@@ -104,6 +104,45 @@ struct ChipFlowLayout: Layout {
     }
 }
 
+struct PanelCloseButton: View {
+    let dismiss: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: dismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(hovered ? LapisTheme.hoverBg : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel("Close")
+        .help("Close (Esc)")
+    }
+}
+
+extension View {
+    /// Move the highlighted row without moving focus out of the search field or list.
+    func resultNavigation(move: @escaping (Int) -> Void) -> some View {
+        onKeyPress(.upArrow) {
+            move(-1)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            move(1)
+            return .handled
+        }
+        .onKeyPress(keys: [.tab]) { press in
+            guard press.modifiers.subtracting(.shift).isEmpty else { return .ignored }
+            move(press.modifiers.contains(.shift) ? -1 : 1)
+            return .handled
+        }
+    }
+}
+
 /// Calm matte modal shell shared across all Lapis dialogs.
 struct LapisModalShell<Header: View, Body: View, Footer: View>: View {
     let width: CGFloat
@@ -134,29 +173,15 @@ struct LapisModalShell<Header: View, Body: View, Footer: View>: View {
             HStack(spacing: 10) {
                 header()
                 Spacer(minLength: 8)
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(LapisTheme.cardBg)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(LapisTheme.hairline, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
+                PanelCloseButton(dismiss: onDismiss)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .background(LapisTheme.sidebarBg)
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
 
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -164,25 +189,19 @@ struct LapisModalShell<Header: View, Body: View, Footer: View>: View {
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
 
             footer()
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .padding(.vertical, 10)
                 .background(LapisTheme.sidebarBg)
         }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(LapisTheme.hairline, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
+        .frame(maxWidth: width, maxHeight: height)
+        .fixedSize(horizontal: false, vertical: height == nil)
+        .lapisPanelFrame()
         .onKeyPress(.escape) {
             onDismiss()
             return .handled
         }
     }
 }
-
-// MARK: - 1. NewAgentWizardView (⌘T, 500×440, 2-Phase)

@@ -16,22 +16,18 @@ extension ContentView {
 
             switch modal {
             case .commands:
-                VStack {
-                    CommandPaletteView(
-                        sessions: store.sessions.filter { $0.id != store.sideTerminalSessionId },
-                        onSelectSession: { id in
-                            store.selectedSessionId = id
-                            activeModal = nil
-                        },
-                        onAction: { action in
-                            activeModal = nil
-                            runPaletteAction(action)
-                        },
-                        onDismiss: { activeModal = nil }
-                    )
-                    .padding(.top, 64)
-                    Spacer()
-                }
+                CommandPaletteView(
+                    sessions: store.sessions.filter { $0.id != store.sideTerminalSessionId },
+                    onSelectSession: { id in
+                        store.selectedSessionId = id
+                        activeModal = nil
+                    },
+                    onAction: { action in
+                        activeModal = nil
+                        runPaletteAction(action)
+                    },
+                    onDismiss: { activeModal = nil }
+                )
             case .search:
                 SearchAgentsModalView(store: store, onDismiss: { activeModal = nil })
             case .resume:

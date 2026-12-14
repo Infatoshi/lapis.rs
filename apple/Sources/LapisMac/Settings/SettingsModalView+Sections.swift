@@ -209,7 +209,7 @@ extension SettingsModalView {
                     rowLabels("Thread theme", detail: "Surface and syntax palette for transcript reading view.")
 
                     Text("DARK")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(LapisTheme.textTertiary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 144, maximum: 180), spacing: 10)], spacing: 10) {
                         ForEach(Self.threadThemes.filter(\.isDark)) { theme in
@@ -218,7 +218,7 @@ extension SettingsModalView {
                     }
 
                     Text("LIGHT")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(LapisTheme.textTertiary)
                         .padding(.top, 2)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 144, maximum: 180), spacing: 10)], spacing: 10) {
@@ -572,17 +572,17 @@ extension SettingsModalView {
                     ForEach(Array(matchingRows.enumerated()), id: \.element.id) { idx, row in
                         HStack {
                             Text(row.action)
-                                .font(.system(size: 12.5))
+                                .font(.system(size: 14))
                                 .foregroundStyle(LapisTheme.textPrimary)
                             Spacer()
-                            readoutBadge(row.keys)
+                            ShortcutKeycap(label: row.keys)
                         }
                         .padding(.vertical, 7)
 
                         if idx < matchingRows.count - 1 {
                             Rectangle()
                                 .fill(LapisTheme.hairline)
-                                .frame(height: 1)
+                                .frame(height: 0.5)
                         }
                     }
                 }

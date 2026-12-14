@@ -290,7 +290,7 @@ func renderInlineMarkdown(_ text: String, baseSize: CGFloat? = nil) -> Attribute
         case .math(let formatted):
             var mathRun = AttributedString(formatted)
             mathRun.font = LapisTheme.codeFont(size: max(11, (readingSize * 0.86).rounded()), weight: .regular).italic()
-            mathRun.foregroundColor = inlineCodeInkColor()
+            mathRun.foregroundColor = tintedReadingInk(accentFraction: 0.28)
             combined.append(mathRun)
         }
     }
@@ -315,8 +315,8 @@ private func renderMarkdownRun(_ text: String, readingSize: CGFloat) -> Attribut
     autolinkBareURLs(in: &attributed)
 
     let codeSize = max(11, (readingSize * 0.86).rounded())
-    let codeInk = inlineCodeInkColor()
-    let linkInk = LapisTheme.accent
+    let codeInk = tintedReadingInk(accentFraction: 0.28)
+    let linkInk = tintedReadingInk(accentFraction: 0.76)
 
     for run in attributed.runs {
         let range = run.range
@@ -379,11 +379,10 @@ private func autolinkBareURLs(in attributed: inout AttributedString) {
 }
 
 @MainActor
-private func inlineCodeInkColor() -> Color {
+private func tintedReadingInk(accentFraction: CGFloat) -> Color {
     let baseNS = NSColor(LapisTheme.textPrimary).usingColorSpace(.sRGB) ?? NSColor.labelColor
     let accentNS = NSColor(LapisTheme.accent).usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
-    let fraction: CGFloat = LapisTheme.isLight ? 0.55 : 0.42
-    if let blended = baseNS.blended(withFraction: fraction, of: accentNS) {
+    if let blended = baseNS.blended(withFraction: accentFraction, of: accentNS) {
         return Color(nsColor: blended)
     }
     return LapisTheme.accent.opacity(0.9)

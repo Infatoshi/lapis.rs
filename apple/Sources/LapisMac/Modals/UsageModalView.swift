@@ -11,10 +11,10 @@ struct UsageModalView: View {
         LapisModalShell(width: 640, height: 580, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "chart.bar")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accent)
                 Text("Usage")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
@@ -35,7 +35,7 @@ struct UsageModalView: View {
                         }
                     } else {
                         Text("Loading local token usage…")
-                            .font(.system(size: 13))
+                            .font(.system(size: 15))
                             .foregroundStyle(LapisTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 64)
@@ -46,14 +46,14 @@ struct UsageModalView: View {
         } footer: {
             HStack {
                 Text("Esc Close")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Button {
                     store.refreshUsage()
                 } label: {
                     Text("Refresh")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -77,7 +77,7 @@ struct UsageModalView: View {
     private func totalTile(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(LapisTheme.textTertiary)
             Text(value)
                 .font(.system(size: 22, weight: .semibold, design: .monospaced))
@@ -102,17 +102,17 @@ struct UsageModalView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("30-DAY ACTIVITY")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Text("Peak \(ModalFormatters.formatTokens(maxTokens))/day")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
 
             if recent.isEmpty {
                 Text("No daily usage recorded yet")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                     .frame(height: 68)
                     .frame(maxWidth: .infinity)
@@ -140,7 +140,7 @@ struct UsageModalView: View {
                         Spacer()
                         Text(last.date)
                     }
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                 }
             }
@@ -162,11 +162,11 @@ struct UsageModalView: View {
             HStack(spacing: 8) {
                 HarnessMark(harness: harnessKey, size: 15, tint: LapisTheme.accent)
                 Text(provider.provider)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
 
                 Text("\(provider.sessionsCount) \(provider.sessionsCount == 1 ? "session" : "sessions")")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
 
                 Spacer()
@@ -176,7 +176,7 @@ struct UsageModalView: View {
                     Text("30d \(ModalFormatters.formatTokens(provider.monthTokens))")
                         .foregroundStyle(LapisTheme.textPrimary)
                 }
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: 13.5, design: .monospaced))
                 .foregroundStyle(LapisTheme.textSecondary)
             }
 
@@ -189,11 +189,11 @@ struct UsageModalView: View {
                     ForEach(Array(provider.topModels.prefix(4))) { row in
                         HStack {
                             Text(LapisTheme.displayModelName(row.model))
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(LapisTheme.textSecondary)
                             Spacer()
                             Text(ModalFormatters.formatTokens(row.tokens))
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .font(.system(size: 13.5, design: .monospaced))
                                 .foregroundStyle(LapisTheme.textPrimary)
                         }
                     }

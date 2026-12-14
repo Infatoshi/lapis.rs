@@ -73,7 +73,7 @@ extension SettingsModalView {
                 )
 
                 Text(theme.label)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                     .lineLimit(1)
             }
@@ -141,7 +141,7 @@ extension SettingsModalView {
                 )
 
                 Text(theme.label)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                     .lineLimit(1)
             }
@@ -151,22 +151,18 @@ extension SettingsModalView {
 
     func sectionSearchHeader(_ title: String) -> some View {
         Text(title.uppercased())
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
             .foregroundStyle(LapisTheme.textTertiary)
             .padding(.top, 4)
     }
 
     func settingCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .padding(12)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(LapisTheme.cardBg)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(LapisTheme.hairline, lineWidth: 1)
             )
     }
 
@@ -184,12 +180,12 @@ extension SettingsModalView {
     }
 
     func rowLabels(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(LapisTheme.textPrimary)
             Text(detail)
-                .font(.system(size: 11.5))
+                .font(.system(size: 13))
                 .foregroundStyle(LapisTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -207,7 +203,7 @@ extension SettingsModalView {
                     onSelect(opt.id)
                 } label: {
                     Text(opt.label)
-                        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                        .font(.system(size: 13, weight: active ? .semibold : .regular))
                         .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -251,7 +247,7 @@ extension SettingsModalView {
     func actionButton(_ label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(enabled ? LapisTheme.textPrimary : LapisTheme.textTertiary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -270,7 +266,7 @@ extension SettingsModalView {
 
     func readoutBadge(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 13, weight: .medium, design: .monospaced))
             .foregroundStyle(LapisTheme.textPrimary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

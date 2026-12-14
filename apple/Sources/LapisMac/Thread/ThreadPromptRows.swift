@@ -4,6 +4,22 @@ import SwiftUI
 
 // MARK: - User Prompt Bubble
 
+private struct PromptCard: View {
+    let text: String
+    var queued = false
+
+    var body: some View {
+        Text(text)
+            .font(LapisTheme.readingFont())
+            .foregroundStyle(queued ? LapisTheme.textSecondary : LapisTheme.textPrimary)
+            .lineSpacing(LapisTheme.store.paragraphLeading)
+            .textSelection(.enabled)
+            .padding(.horizontal, 19)
+            .padding(.vertical, 14)
+            .background(LapisTheme.cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+}
+
 struct UserPromptBubble: View {
     let text: String
     let steered: Bool
@@ -13,54 +29,28 @@ struct UserPromptBubble: View {
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
-    private var fontSize: CGFloat {
-        LapisThemeStore.shared.effectiveReadingSize
-    }
-
     var body: some View {
-        HStack {
-            Spacer(minLength: 32)
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
 
             VStack(alignment: .trailing, spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Text(text)
-                        .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
-                        .foregroundStyle(LapisTheme.textPrimary)
-                        .lineSpacing(6)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(LapisTheme.cardBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 15))
-                        .frame(maxWidth: maxWidth, alignment: .trailing)
-
-                    if isHovered || copied {
-                        Button {
-                            copyText()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 9.5, weight: .medium))
-                                if copied {
-                                    Text("Copied")
-                                        .font(.system(size: 10, weight: .medium))
-                                }
-                            }
+                HStack(alignment: .top, spacing: 6) {
+                    Button(action: copyText) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(copied ? LapisTheme.added : LapisTheme.textSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(LapisTheme.stageBg.opacity(0.9))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .stroke(LapisTheme.hairline, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .offset(x: -6, y: 6)
-                        .transition(.opacity)
+                            .frame(width: 26, height: 28)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(copied ? "Copied" : "Copy prompt")
+                    .padding(.top, 10)
+                    .opacity(isHovered || copied ? 1 : 0)
+
+                    PromptCard(text: text)
                 }
+                .frame(maxWidth: maxWidth + 32, alignment: .trailing)
+                .contentShape(Rectangle())
                 .onHover { hovering in
                     withAnimation(.easeInOut(duration: 0.14)) {
                         isHovered = hovering
@@ -100,32 +90,19 @@ struct QueuedPromptRow: View {
     let maxBubbleWidth: CGFloat
     let onSendNow: () -> Void
 
-    private var fontSize: CGFloat {
-        LapisThemeStore.shared.effectiveReadingSize
-    }
-
     var body: some View {
         HStack {
             Spacer(minLength: 32)
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(text)
-                    .font(LapisTheme.readingFont(size: fontSize, weight: .regular))
-                    .foregroundStyle(LapisTheme.textPrimary)
-                    .lineSpacing(6)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(LapisTheme.cardBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 15))
-                    .opacity(0.6)
+                PromptCard(text: text, queued: true)
                     .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
 
                 Button {
                     onSendNow()
                 } label: {
                     Text("Queued · Send now")
-                        .font(LapisTheme.readingFont(size: 13.5, weight: .medium))
+                        .font(LapisTheme.readingFont(size: 15, weight: .medium))
                         .foregroundStyle(LapisTheme.accent)
                 }
                 .buttonStyle(.plain)
@@ -154,7 +131,7 @@ struct PeerTurnFoldView: View {
             Button(action: onToggle) {
                 HStack(spacing: 6) {
                     Text("From \(group.from)")
-                        .font(LapisTheme.readingFont(size: 14.5, weight: .medium))
+                        .font(LapisTheme.readingFont(size: LapisTheme.store.workDetailSize, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     Image(systemName: "chevron.right")

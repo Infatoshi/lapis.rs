@@ -15,21 +15,21 @@ struct ResumeModalView: View {
         LapisModalShell(width: 680, height: 520, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accent)
                 Text("Resume a Conversation")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundStyle(LapisTheme.textTertiary)
-                    TextField("Filter by title, folder, or CLI…", text: $query)
+                    TextField(lapisPlaceholder: "Filter by title, folder, or CLI…", text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .focused($isSearchFocused)
                         .onSubmit {
@@ -38,7 +38,7 @@ struct ResumeModalView: View {
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                         .buttonStyle(.plain)
@@ -50,7 +50,7 @@ struct ResumeModalView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(LapisTheme.hairline, lineWidth: 1)
+                        .strokeBorder(isSearchFocused ? LapisTheme.accent.opacity(0.72) : LapisTheme.hairline, lineWidth: 1)
                 )
                 .padding(14)
 
@@ -59,7 +59,7 @@ struct ResumeModalView: View {
                         LazyVStack(spacing: 3) {
                             if store.conversations.isEmpty {
                                 Text("No matching conversations")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 15))
                                     .foregroundStyle(LapisTheme.textTertiary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 44)
@@ -79,12 +79,12 @@ struct ResumeModalView: View {
 
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(conv.title.isEmpty ? (conv.cwd as NSString).lastPathComponent : conv.title)
-                                                    .font(.system(size: 13, weight: .medium))
+                                                    .font(.system(size: 15, weight: .medium))
                                                     .foregroundStyle(LapisTheme.textPrimary)
                                                     .lineLimit(1)
 
                                                 Text(ModalFormatters.shortenedPath(conv.cwd))
-                                                    .font(.system(size: 11, design: .monospaced))
+                                                    .font(.system(size: 12.5, design: .monospaced))
                                                     .foregroundStyle(LapisTheme.textSecondary)
                                                     .lineLimit(1)
                                             }
@@ -93,33 +93,19 @@ struct ResumeModalView: View {
 
                                             if !conv.model.isEmpty {
                                                 Text(LapisTheme.displayModelName(conv.model))
-                                                    .font(.system(size: 10.5, weight: .medium))
+                                                    .font(.system(size: 12, weight: .medium))
                                                     .foregroundStyle(LapisTheme.textSecondary)
-                                                    .padding(.horizontal, 7)
-                                                    .padding(.vertical, 2)
-                                                    .background(Capsule().fill(LapisTheme.cardBg))
-                                                    .overlay(Capsule().stroke(LapisTheme.hairline, lineWidth: 1))
+                                                    .lineLimit(1)
                                             }
 
                                             Text(ModalFormatters.relativeTime(fromMs: conv.updatedAtMs))
-                                                .font(.system(size: 11, design: .monospaced))
+                                                .font(.system(size: 12.5, design: .monospaced))
                                                 .foregroundStyle(LapisTheme.textTertiary)
-                                                .frame(width: 56, alignment: .trailing)
+                                                .fixedSize()
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(active ? LapisTheme.selectedBg : Color.clear)
-                                        )
-                                        .overlay(alignment: .leading) {
-                                            if active {
-                                                RoundedRectangle(cornerRadius: 1)
-                                                    .fill(LapisTheme.accent)
-                                                    .frame(width: 2, height: 20)
-                                                    .padding(.leading, 2)
-                                            }
-                                        }
+                                        .lapisRowSelection(active)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -129,10 +115,11 @@ struct ResumeModalView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
+                        .quietScrollbars()
                     }
                     .onChange(of: selectedIndex) { _, _ in
                         if !store.conversations.isEmpty {
-                            proxy.scrollTo(store.conversations[clampedIndex].id, anchor: .center)
+                            proxy.scrollTo(store.conversations[clampedIndex].id)
                         }
                     }
                 }
@@ -140,11 +127,11 @@ struct ResumeModalView: View {
         } footer: {
             HStack {
                 Text("↑↓ Navigate   ↵ Resume   Esc Close")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Text("\(store.conversations.count) conversations")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
         }
@@ -157,14 +144,7 @@ struct ResumeModalView: View {
             selectedIndex = 0
             store.refreshConversations(query: next)
         }
-        .onKeyPress(.upArrow) {
-            moveSelection(-1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            moveSelection(1)
-            return .handled
-        }
+        .resultNavigation(move: moveSelection)
     }
 
     private var clampedIndex: Int {

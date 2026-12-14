@@ -372,11 +372,11 @@ private struct SyntaxColors {
         }
         return SyntaxColors(
             plain: LapisTheme.textPrimary,
-            keyword: LapisTheme.color(hex: "#D98A6C"),
-            string: LapisTheme.color(hex: "#98B88C"),
+            keyword: LapisTheme.color(hex: "#E39C7E"),
+            string: LapisTheme.color(hex: "#A6BE93"),
             comment: LapisTheme.textTertiary,
             number: LapisTheme.color(hex: "#DEC078"),
-            type: LapisTheme.color(hex: "#8BB2C9")
+            type: LapisTheme.color(hex: "#A4B9C4")
         )
     }
 }

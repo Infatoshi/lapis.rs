@@ -15,6 +15,25 @@ final class QuietScroller: NSScroller {
 
     private var isHovered = false
     private var isDragging = false
+    private var isScrolling = false
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        let notifications = NotificationCenter.default
+        notifications.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: nil)
+        notifications.removeObserver(self, name: NSScrollView.didEndLiveScrollNotification, object: nil)
+        isScrolling = false
+        guard let scroll = enclosingScrollView else { return }
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didEndLiveScrollNotification] {
+            notifications.addObserver(self, selector: #selector(liveScrollChanged(_:)), name: name, object: scroll)
+        }
+    }
+
+    @objc private func liveScrollChanged(_ notification: Notification) {
+        isScrolling = notification.name == NSScrollView.willStartLiveScrollNotification
+        needsDisplay = true
+    }
+
     private var hoverArea: NSTrackingArea?
 
     override class var isCompatibleWithOverlayScrollers: Bool {
@@ -72,7 +91,7 @@ final class QuietScroller: NSScroller {
         guard knob.width > 0, knob.height > 0 else { return }
 
         let active = isHovered || isDragging
-        let thickness: CGFloat = active ? 5.5 : 3.5
+        let thickness: CGFloat = active ? 5 : (isScrolling ? 3.5 : 2.5)
         let isVertical = bounds.height >= bounds.width
 
         let pill: NSRect
@@ -88,11 +107,8 @@ final class QuietScroller: NSScroller {
             pill = NSRect(x: knob.minX + padX, y: y, width: w, height: thickness)
         }
 
-        let baseColor: NSColor = active
-            ? NSColor(LapisTheme.textSecondary).withAlphaComponent(isLightTheme ? 0.42 : 0.46)
-            : NSColor(LapisTheme.textTertiary).withAlphaComponent(isLightTheme ? 0.22 : 0.24)
-
-        baseColor.setFill()
+        let alpha: CGFloat = active ? 0.55 : (isScrolling ? 0.34 : 0.085)
+        NSColor(LapisTheme.textSecondary).withAlphaComponent(alpha).setFill()
         NSBezierPath(
             roundedRect: pill,
             xRadius: thickness / 2,
@@ -215,6 +231,15 @@ private struct EnclosingScrollViewStyler: NSViewRepresentable {
 }
 
 extension View {
+    /// Scroll just enough to keep the keyboard selection visible, including the initial item.
+    func revealSelection<ID: Hashable>(_ selection: ID) -> some View {
+        ScrollViewReader { proxy in
+            self.onChange(of: selection, initial: true) { _, id in
+                proxy.scrollTo(id)
+            }
+        }
+    }
+
     /// Forces the enclosing SwiftUI ScrollView to use Lapis's ultra-thin transparent-track overlay scrollbar.
     func quietScrollbars() -> some View {
         background(EnclosingScrollViewStyler(isLight: LapisTheme.isLight))

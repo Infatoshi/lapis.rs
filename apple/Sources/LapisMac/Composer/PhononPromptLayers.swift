@@ -14,7 +14,7 @@ struct PhononPromptAuraBackground: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 13)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .fill(baseFill)
 
             if voiceLive, let voice = phononVoice {
@@ -27,12 +27,12 @@ struct PhononPromptAuraBackground: View {
 
                     ZStack(alignment: .bottom) {
                         // Subtle obsidian-to-ember wash: stays calm dark at silence, warms gently with voice RMS.
-                        RoundedRectangle(cornerRadius: 13)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .fill(
                                 LinearGradient(
                                     stops: [
                                         .init(color: Color.black.opacity(0.10 + 0.08 * boost), location: 0),
-                                        .init(color: emberCore.opacity(0.05 + 0.24 * boost), location: 0.5),
+                                        .init(color: emberCore.opacity(0.075 + 0.14 * boost), location: 0.5),
                                         .init(color: Color.black.opacity(0.10 + 0.08 * boost), location: 1),
                                     ],
                                     startPoint: .leading,
@@ -48,7 +48,7 @@ struct PhononPromptAuraBackground: View {
                                     LinearGradient(
                                         stops: [
                                             .init(color: .clear, location: 0),
-                                            .init(color: emberGlow.opacity(0.24 + 0.52 * boost), location: 0.5),
+                                            .init(color: emberGlow.opacity(0.18 + 0.38 * boost), location: 0.5),
                                             .init(color: .clear, location: 1),
                                         ],
                                         startPoint: .leading,
@@ -59,7 +59,7 @@ struct PhononPromptAuraBackground: View {
                                 .blur(radius: 1.5 + 2.5 * boost)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
                     .allowsHitTesting(false)
                 }
@@ -83,29 +83,24 @@ struct PhononPromptAuraBorder: View {
                 let isCommand = voice.isCommandTint
                 let emberGlow = PhononPillTint.glow(command: isCommand)
 
-                RoundedRectangle(cornerRadius: 13)
-                    .stroke(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(
                         LinearGradient(
                             stops: [
                                 .init(color: defaultBorder.opacity(0.75), location: 0),
-                                .init(color: emberGlow.opacity(0.24 + 0.48 * boost), location: 0.5),
+                                .init(color: emberGlow.opacity(0.30 + 0.34 * boost), location: 0.5),
                                 .init(color: defaultBorder.opacity(0.75), location: 1),
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
                         ),
-                        lineWidth: 1.0 + 0.35 * boost
-                    )
-                    .shadow(
-                        color: emberGlow.opacity(0.08 + 0.20 * boost),
-                        radius: 4 + 6 * boost,
-                        y: 1
+                        lineWidth: 1
                     )
                     .allowsHitTesting(false)
             }
         } else {
-            RoundedRectangle(cornerRadius: 13)
-                .stroke(defaultBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(defaultBorder, lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
     }

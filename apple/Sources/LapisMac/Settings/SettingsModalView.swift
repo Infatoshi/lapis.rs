@@ -217,10 +217,12 @@ struct SettingsModalView: View {
         ShortcutRow("Zoom terminal tile", "⌘⇧Return"),
         ShortcutRow("Close session", "⌘W"),
         ShortcutRow("Reopen closed session", "⌘⇧T"),
-        ShortcutRow("Jump to next attention", "⌘J"),
-        ShortcutRow("Previous / Next session", "⌘[ / ⌘]"),
-        ShortcutRow("Switch to session 1–9", "⌘1..9"),
-        ShortcutRow("Text size bigger / smaller / reset", "⌘+ / ⌘- / ⌘0"),
+        ShortcutRow("Switch model and thinking", "⌘J"),
+        ShortcutRow("Jump to next attention", "⌘⌥J"),
+        ShortcutRow("Previous / next category", "⌘[ / ⌘]"),
+        ShortcutRow("Previous / next agent", "⌘⇧[ / ⌘⇧]"),
+        ShortcutRow("Switch to category 1–9", "⌘1…9"),
+        ShortcutRow("Text size bigger / smaller / reset", "⌘= / ⌘- / ⌘0"),
         ShortcutRow("Toggle thread / terminal or close dialog", "Esc"),
     ]
 
@@ -255,19 +257,14 @@ struct SettingsModalView: View {
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(width: 1)
+                .frame(width: 0.5)
 
             contentColumn
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(LapisTheme.stageBg)
         }
-        .frame(width: 740, height: 560)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(LapisTheme.hairline, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
+        .frame(maxWidth: 780, maxHeight: 580)
+        .lapisPanelFrame()
         .onAppear {
             draft = store.config
             isSearchFocused = true
@@ -298,19 +295,27 @@ struct SettingsModalView: View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(LapisTheme.textTertiary)
-                TextField("Search settings…", text: $searchQuery)
+                TextField(lapisPlaceholder: "Search settings…", text: $searchQuery)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14.5))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .focused($isSearchFocused)
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        guard !isSearching, press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty else { return .ignored }
+                        let sections = SettingsSection.allCases
+                        let index = sections.firstIndex(of: selectedSection) ?? 0
+                        let delta = press.key == .downArrow ? 1 : -1
+                        selectedSection = sections[(index + delta + sections.count) % sections.count]
+                        return .handled
+                    }
                 if !searchQuery.isEmpty {
                     Button {
                         searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 13))
                             .foregroundStyle(LapisTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
@@ -324,7 +329,7 @@ struct SettingsModalView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(LapisTheme.hairline, lineWidth: 1)
+                    .strokeBorder(isSearchFocused ? LapisTheme.accent.opacity(0.72) : LapisTheme.hairline, lineWidth: 1)
             )
             .padding(.horizontal, 12)
             .padding(.top, 14)
@@ -339,45 +344,37 @@ struct SettingsModalView: View {
                         } label: {
                             HStack(spacing: 9) {
                                 Image(systemName: section.symbolName)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(active ? LapisTheme.accent : LapisTheme.textSecondary)
                                     .frame(width: 16)
                                 Text(section.title)
-                                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                                    .font(.system(size: 14.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(active ? LapisTheme.selectedBg : Color.clear)
-                            )
-                            .overlay(alignment: .leading) {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 1)
-                                        .fill(LapisTheme.accent)
-                                        .frame(width: 2, height: 14)
-                                        .padding(.leading, 2)
-                                }
-                            }
+                            .lapisRowSelection(active)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(section)
                     }
                 }
                 .padding(.horizontal, 10)
+                .quietScrollbars()
             }
+            .revealSelection(selectedSection)
 
             Spacer()
 
             HStack {
                 Text("⌘,")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Text("Esc to close")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
             .padding(.horizontal, 14)
@@ -391,24 +388,10 @@ struct SettingsModalView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(isSearching ? "Search Results" : selectedSection.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
                 Spacer()
-                Button(action: closeModal) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(LapisTheme.textSecondary)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(LapisTheme.cardBg)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(LapisTheme.hairline, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
+                PanelCloseButton(dismiss: closeModal)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -416,7 +399,7 @@ struct SettingsModalView: View {
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -434,7 +417,7 @@ struct SettingsModalView: View {
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(LapisTheme.textSecondary)
                             Text("Try searching for theme, font, chime, folder, or shortcut.")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 13))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                         .frame(maxWidth: .infinity)
@@ -442,7 +425,9 @@ struct SettingsModalView: View {
                     }
                 }
                 .padding(20)
+                .quietScrollbars()
             }
+            .id(selectedSection)
         }
     }
 
@@ -478,6 +463,7 @@ struct SettingsModalView: View {
             "advanced config file path reveal finder reset defaults",
         ]
         return candidates.contains { matchesSearch($0) }
+            || Self.shortcutRows.contains { matchesSearch("keys keyboard shortcuts \($0.action) \($0.keys)") }
     }
 
 }

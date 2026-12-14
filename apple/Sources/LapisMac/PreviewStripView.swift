@@ -46,11 +46,6 @@ struct PreviewStripView: View {
         .frame(height: 120)
         .frame(maxWidth: .infinity)
         .background(LapisTheme.stageBg)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(LapisTheme.hairline)
-                .frame(height: 1)
-        }
     }
 }
 
@@ -67,7 +62,7 @@ private struct PreviewSessionCard: View {
     @State private var isHovered = false
 
     private var borderColor: Color {
-        if isSelected { return LapisTheme.accent }
+        if isSelected { return LapisTheme.accent.opacity(0.72) }
         if isHovered { return LapisTheme.textTertiary.opacity(0.6) }
         return LapisTheme.hairline
     }
@@ -86,19 +81,19 @@ private struct PreviewSessionCard: View {
                     PreviewStatusMark(session: session)
 
                     Text(title)
-                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 2)
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 24)
+                .frame(height: 27)
                 .background(isSelected ? LapisTheme.selectedBg : LapisTheme.cardBg)
 
                 Rectangle()
                     .fill(LapisTheme.hairline)
-                    .frame(height: 1)
+                    .frame(height: 0.5)
 
                 // Miniature preview body
                 miniatureBody
@@ -107,12 +102,12 @@ private struct PreviewSessionCard: View {
                     .padding(.vertical, 5)
                     .background(LapisTheme.codeBg)
             }
-            .frame(width: 220, height: 104)
+            .frame(width: 236, height: 104)
             .background(LapisTheme.cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: LapisTheme.chromeRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: max(8, LapisTheme.chromeRadius), style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: LapisTheme.chromeRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: isSelected ? 2 : 1)
+                RoundedRectangle(cornerRadius: max(8, LapisTheme.chromeRadius), style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: isSelected ? 1 : 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -132,34 +127,34 @@ private struct PreviewSessionCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if !session.model.isEmpty {
                         Text(session.model)
-                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(LapisTheme.accent)
                             .lineLimit(1)
                     }
                     let summary = session.judgeReason.isEmpty ? "Thread active" : session.judgeReason
                     Text(summary)
-                        .font(.system(size: 8.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(LapisTheme.textSecondary)
-                        .lineLimit(3)
+                        .lineLimit(2)
                     if !session.cwd.isEmpty {
                         Text((session.cwd as NSString).lastPathComponent)
-                            .font(.system(size: 8, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(LapisTheme.textTertiary)
                             .lineLimit(1)
                     }
                 }
             }
         } else if let frame {
-            let previewLines = tailPreviewLines(from: frame, maxCount: 7)
+            let previewLines = tailPreviewLines(from: frame, maxCount: 5)
             if previewLines.isEmpty {
                 Text("Shell ready")
-                    .font(.system(size: 8, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(previewLines.enumerated()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.system(size: 6.8, design: .monospaced))
+                            .font(.system(size: 9.5, design: .monospaced))
                             .lineLimit(1)
                     }
                 }
@@ -167,12 +162,12 @@ private struct PreviewSessionCard: View {
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.cwd.isEmpty ? "Terminal" : (session.cwd as NSString).lastPathComponent)
-                    .font(.system(size: 8.5, design: .monospaced))
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
                     .lineLimit(1)
                 if !session.judgeReason.isEmpty {
                     Text(session.judgeReason)
-                        .font(.system(size: 8))
+                        .font(.system(size: 11))
                         .foregroundStyle(LapisTheme.textSecondary)
                         .lineLimit(2)
                 }
@@ -187,7 +182,7 @@ private struct PreviewSessionCard: View {
         switch item.kind {
         case .prompt:
             Text(label)
-                .font(.system(size: 8, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 5)
@@ -198,19 +193,19 @@ private struct PreviewSessionCard: View {
                 )
         case .tool:
             Text(item.toolName.isEmpty ? label : "\(item.toolName): \(label)")
-                .font(.system(size: 7.5, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(LapisTheme.textTertiary)
                 .lineLimit(1)
         case .error:
             Text(label)
-                .font(.system(size: 8))
+                .font(.system(size: 11))
                 .foregroundStyle(LapisTheme.fault)
                 .lineLimit(1)
         default:
             Text(label)
-                .font(.system(size: 8))
+                .font(.system(size: 11))
                 .foregroundStyle(LapisTheme.textSecondary)
-                .lineLimit(2)
+                .lineLimit(1)
         }
     }
 
@@ -257,21 +252,13 @@ private struct PreviewStatusMark: View {
                 .frame(width: 5.5, height: 5.5)
                 .rotationEffect(.degrees(45))
                 .help(session.judgeReason.isEmpty ? "Needs attention" : session.judgeReason)
-        } else if session.status == "working" {
-            Circle()
-                .stroke(LapisTheme.activity, lineWidth: 1.5)
-                .frame(width: 6.5, height: 6.5)
-                .help("Working")
         } else if !session.alive {
             Circle()
                 .fill(LapisTheme.fault)
                 .frame(width: 5.5, height: 5.5)
                 .help("Exited")
-        } else if session.unseen || session.needsMe {
-            Circle()
-                .fill(LapisTheme.activity)
-                .frame(width: 5.5, height: 5.5)
-                .help("Unread update")
+        } else if session.status == "working" || session.unseen || session.needsMe {
+            SessionActivityMark(working: session.status == "working", unread: session.unseen || session.needsMe)
         } else {
             Circle()
                 .fill(LapisTheme.textTertiary.opacity(0.55))
@@ -295,11 +282,11 @@ private struct PreviewNewAgentButton: View {
             }
             .frame(width: 46, height: 104)
             .background(
-                RoundedRectangle(cornerRadius: LapisTheme.chromeRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: max(8, LapisTheme.chromeRadius), style: .continuous)
                     .fill(isHovered ? LapisTheme.hoverBg : LapisTheme.cardBg)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: LapisTheme.chromeRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: max(8, LapisTheme.chromeRadius), style: .continuous)
                     .strokeBorder(
                         isHovered ? LapisTheme.accent.opacity(0.6) : LapisTheme.hairline,
                         lineWidth: 1
@@ -308,6 +295,6 @@ private struct PreviewNewAgentButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("New Agent (⌘N)")
+        .help("New Agent (⌘T)")
     }
 }

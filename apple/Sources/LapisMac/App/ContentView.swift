@@ -99,11 +99,7 @@ struct ContentView: View {
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(LapisTheme.stageBg)
-                                .clipShape(RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous)
-                                        .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-                                )
+                                .lapisStageFrame()
 
                                 if isBrowserOpen {
                                     DraggableBarrier(
@@ -124,11 +120,7 @@ struct ContentView: View {
                                         onClose: { store.openBrowser("") }
                                     )
                                     .frame(width: browserWidth)
-                                    .clipShape(RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous)
-                                            .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-                                    )
+                                    .lapisStageFrame()
                                 }
                             }
 
@@ -138,11 +130,7 @@ struct ContentView: View {
                                     stageWidth: stageGeo.size.width,
                                     onClose: { store.toggleSideTerminal() }
                                 )
-                                .clipShape(RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous)
-                                        .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-                                )
+                                .lapisStageFrame()
                                 .transition(.move(edge: .trailing))
                                 .zIndex(30)
                             }
@@ -158,11 +146,7 @@ struct ContentView: View {
                             onSelectSession: { id in store.selectedSessionId = id },
                             onNewAgent: { activeModal = .newAgent(category: store.activeCategoryName) }
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: max(4, LapisTheme.chromeRadius), style: .continuous)
-                                .strokeBorder(LapisTheme.hairline, lineWidth: 1)
-                        )
+                        .lapisStageFrame()
                         .padding(.trailing, 8)
                         .padding(.leading, showSidebar ? 0 : 8)
                         .padding(.bottom, 8)
@@ -195,7 +179,7 @@ struct ContentView: View {
                         onSwitchHarness: { h, m, e in store.switchHarness(id: session.id, harness: h, model: m, effort: e) },
                         onDismiss: { showTerminalModelPicker = false }
                     )
-                    .shadow(color: Color.black.opacity(0.42), radius: 18, y: 8)
+                    .shadow(color: Color.black.opacity(0.26), radius: 18, y: 8)
                     .padding(.leading, showSidebar ? sidebarWidth + 16 : 20)
                     .padding(.bottom, store.config.previewsVisible ? 88 : 24)
                 }
@@ -285,7 +269,7 @@ struct ContentView: View {
     var emptyHomePanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Start a session")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(LapisTheme.textPrimary)
 
             VStack(spacing: 4) {
@@ -319,22 +303,16 @@ struct ContentView: View {
                     .foregroundStyle(LapisTheme.accent)
                     .frame(width: 18)
                 Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.textPrimary)
                 Spacer()
-                Text(shortcut)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textTertiary)
+                ShortcutKeycap(label: shortcut)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(LapisTheme.cardBg)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(LapisTheme.hairline, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -346,7 +324,7 @@ struct ContentView: View {
                 .fill(LapisTheme.fault)
                 .frame(width: 2, height: 14)
             Text(err)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(LapisTheme.fault)
                 .lineLimit(1)
             Spacer()

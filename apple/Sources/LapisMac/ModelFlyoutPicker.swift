@@ -6,44 +6,6 @@ extension Notification.Name {
     static let lapisToggleModelPicker = Notification.Name("lapis.toggleModelPicker")
 }
 
-/// Four-bar stepped thinking-depth meter matching Codex's compact brightness indicator.
-struct EffortBarsMeter: View {
-    let effort: String
-    var barWidth: CGFloat = 2
-    var spacing: CGFloat = 1.5
-
-    private var activeCount: Int {
-        switch EffortTone.from(effort) {
-        case .low: return 1
-        case .medium: return 2
-        case .high: return 3
-        case .xhigh, .max: return 4
-        case .none: return 0
-        }
-    }
-
-    private var activeColor: Color {
-        LapisTheme.effortColor(effort)
-    }
-
-    var body: some View {
-        let count = activeCount
-        HStack(alignment: .bottom, spacing: spacing) {
-            ForEach(0..<4, id: \.self) { idx in
-                let lit = idx < count
-                RoundedRectangle(cornerRadius: 0.9)
-                    .fill(lit ? activeColor : LapisTheme.textTertiary.opacity(0.26))
-                    .frame(width: barWidth, height: CGFloat(4 + idx * 2))
-                    .shadow(
-                        color: (lit && count >= 3) ? activeColor.opacity(count == 4 ? 0.45 : 0.25) : .clear,
-                        radius: count == 4 ? 3 : 2
-                    )
-            }
-        }
-        .frame(height: 11, alignment: .bottom)
-    }
-}
-
 /// Shared data model + catalog helpers for `ModelFlyoutPicker` and terminal overlay.
 enum HierarchicalModelCatalog {
     struct ModelOption: Identifiable, Equatable {
@@ -265,21 +227,13 @@ struct ModelFlyoutPicker: View {
                 EffortAuraText(
                     displayModelName,
                     effort: currentEffort,
-                    fontSize: 15,
+                    fontSize: 16,
                     weight: .medium
                 )
                 .brightness(HierarchicalModelCatalog.effortBrightness(currentEffort))
                 .lineLimit(1)
 
-                Text("⌘J")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textTertiary)
-                    .padding(.horizontal, 4.5)
-                    .frame(height: 15)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 3.5)
-                            .stroke(LapisTheme.hairline, lineWidth: 1)
-                    )
+                ShortcutKeycap(label: "⌘J")
 
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
@@ -309,7 +263,6 @@ struct ModelFlyoutPicker: View {
                 onSwitchHarness: onSwitchHarness,
                 onDismiss: {
                     isOpen = false
-                    onDismissRestoreFocus?()
                 }
             )
             .preferredColorScheme(LapisTheme.isLight ? .light : .dark)
@@ -426,7 +379,13 @@ struct HierarchicalModelPickerPanel: View {
             switch level {
             case .models:
                 modelsHeader
-                modelsList
+                ScrollView {
+                    modelsList.quietScrollbars()
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 264)
+                .fixedSize(horizontal: false, vertical: true)
+                .revealSelection(highlightedModelIndex)
                 if catalog.count > 1 {
                     dividerLine
                     switchHarnessRow
@@ -435,15 +394,21 @@ struct HierarchicalModelPickerPanel: View {
                 thinkingSliderSection
             case .harnesses:
                 harnessesHeader
-                harnessesList
+                ScrollView {
+                    harnessesList.quietScrollbars()
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 330)
+                .fixedSize(horizontal: false, vertical: true)
+                .revealSelection(highlightedHarnessIndex)
             }
         }
-        .frame(width: 264)
-        .background(LapisTheme.cardBg)
+        .frame(width: 310)
+        .background(LapisTheme.stageBg)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(LapisTheme.hairline, lineWidth: 1)
+                .strokeBorder(LapisTheme.hairline, lineWidth: 0.5)
         )
         .onAppear {
             initializeState()
@@ -468,7 +433,7 @@ struct HierarchicalModelPickerPanel: View {
                     }
                     HarnessMark(harness: group.id, size: 11, tint: LapisTheme.textSecondary)
                     Text(group.displayName.uppercased())
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .tracking(0.55)
                         .foregroundStyle(LapisTheme.textSecondary)
                 }
@@ -478,7 +443,7 @@ struct HierarchicalModelPickerPanel: View {
             Spacer()
 
             Text("↑↓ · ↩")
-                .font(.system(size: 9.5, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(LapisTheme.textTertiary)
         }
         .padding(.horizontal, 10)
@@ -515,7 +480,7 @@ struct HierarchicalModelPickerPanel: View {
                         EffortAuraText(
                             model.label,
                             effort: isHighlighted ? selectedEffort : (isCurrentSessionModel ? currentEffort : ""),
-                            fontSize: 12.5,
+                            fontSize: 15,
                             weight: isHighlighted || isCurrentSessionModel ? .medium : .regular
                         )
                         .brightness(isHighlighted ? HierarchicalModelCatalog.effortBrightness(selectedEffort) : 0)
@@ -524,27 +489,21 @@ struct HierarchicalModelPickerPanel: View {
                         Spacer(minLength: 6)
 
                         Text(HierarchicalModelCatalog.shortEffortLabel(previewEff))
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(
                                 isHighlighted
                                     ? LapisTheme.effortColor(selectedEffort)
                                     : LapisTheme.textTertiary
                             )
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(
-                                isHighlighted
-                                    ? LapisTheme.hoverBg
-                                    : (hoveredRowKey == rowKey ? LapisTheme.hoverBg.opacity(0.6) : .clear)
-                            )
-                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .lapisRowSelection(isHighlighted, hovered: hoveredRowKey == rowKey)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
+                .id(idx)
                 .onHover { hovering in
                     hoveredRowKey = hovering ? rowKey : (hoveredRowKey == rowKey ? nil : hoveredRowKey)
                     if hovering {
@@ -568,25 +527,22 @@ struct HierarchicalModelPickerPanel: View {
                     .frame(width: 14)
 
                 Text("Switch Harness")
-                    .font(.system(size: 12, weight: isOnSwitchHarnessRow ? .medium : .regular))
+                    .font(.system(size: 14, weight: isOnSwitchHarnessRow ? .medium : .regular))
                     .foregroundStyle(isOnSwitchHarnessRow ? LapisTheme.textPrimary : LapisTheme.textSecondary)
 
                 Spacer()
 
                 Text("Tab")
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
 
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(isOnSwitchHarnessRow ? LapisTheme.textPrimary : LapisTheme.textTertiary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isOnSwitchHarnessRow || hoveredRowKey == rowKey ? LapisTheme.hoverBg : .clear)
-            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .lapisRowSelection(isOnSwitchHarnessRow, hovered: hoveredRowKey == rowKey)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -610,7 +566,7 @@ struct HierarchicalModelPickerPanel: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("THINKING")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .tracking(0.55)
                     .foregroundStyle(LapisTheme.textTertiary)
 
@@ -619,12 +575,12 @@ struct HierarchicalModelPickerPanel: View {
                 EffortAuraText(
                     HierarchicalModelCatalog.shortEffortLabel(clamped),
                     effort: clamped,
-                    fontSize: 11,
+                    fontSize: 13,
                     weight: .semibold
                 )
 
                 Text("← →")
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
 
@@ -642,7 +598,6 @@ struct HierarchicalModelPickerPanel: View {
                     Capsule()
                         .fill(toneColor)
                         .frame(width: max(6, thumbX + knobSize * 0.5), height: 3.5)
-                        .shadow(color: toneColor.opacity(0.45), radius: 3)
 
                     ForEach(Array(efforts.enumerated()), id: \.offset) { idx, eff in
                         let stopFrac = efforts.count > 1 ? CGFloat(idx) / CGFloat(efforts.count - 1) : 1
@@ -660,7 +615,7 @@ struct HierarchicalModelPickerPanel: View {
                             Circle()
                                 .stroke(LapisTheme.cardBg, lineWidth: 1.5)
                         )
-                        .shadow(color: toneColor.opacity(0.65), radius: 4)
+                        .shadow(color: toneColor.opacity(0.22), radius: 3)
                         .position(x: thumbX + knobSize * 0.5, y: geo.size.height * 0.5)
                 }
                 .contentShape(Rectangle())
@@ -687,7 +642,7 @@ struct HierarchicalModelPickerPanel: View {
                         selectedEffort = eff
                     } label: {
                         Text(HierarchicalModelCatalog.shortEffortLabel(eff))
-                            .font(.system(size: 9.5, weight: idx == activeIdx ? .semibold : .regular))
+                            .font(.system(size: 12, weight: idx == activeIdx ? .semibold : .regular))
                             .foregroundStyle(idx == activeIdx ? toneColor : LapisTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
@@ -711,7 +666,7 @@ struct HierarchicalModelPickerPanel: View {
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(LapisTheme.textSecondary)
                     Text("HARNESSES")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .tracking(0.55)
                         .foregroundStyle(LapisTheme.textSecondary)
                 }
@@ -721,7 +676,7 @@ struct HierarchicalModelPickerPanel: View {
             Spacer()
 
             Text("← / ↩")
-                .font(.system(size: 9.5, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(LapisTheme.textTertiary)
         }
         .padding(.horizontal, 10)
@@ -748,7 +703,7 @@ struct HierarchicalModelPickerPanel: View {
                         .frame(width: 15)
 
                         Text(group.displayName)
-                            .font(.system(size: 12.5, weight: isHighlighted || isCurrent ? .medium : .regular))
+                            .font(.system(size: 15, weight: isHighlighted || isCurrent ? .medium : .regular))
                             .foregroundStyle(isHighlighted || isCurrent ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                             .lineLimit(1)
 
@@ -764,16 +719,14 @@ struct HierarchicalModelPickerPanel: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(isHighlighted ? LapisTheme.textPrimary : LapisTheme.textTertiary)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(isHighlighted || hoveredRowKey == rowKey ? LapisTheme.hoverBg : .clear)
-                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .lapisRowSelection(isHighlighted, hovered: hoveredRowKey == rowKey)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
+                .id(idx)
                 .onHover { hovering in
                     hoveredRowKey = hovering ? rowKey : (hoveredRowKey == rowKey ? nil : hoveredRowKey)
                     if hovering {
@@ -788,7 +741,7 @@ struct HierarchicalModelPickerPanel: View {
     private var dividerLine: some View {
         Rectangle()
             .fill(LapisTheme.hairline)
-            .frame(height: 1)
+            .frame(height: 0.5)
             .padding(.horizontal, 8)
     }
 

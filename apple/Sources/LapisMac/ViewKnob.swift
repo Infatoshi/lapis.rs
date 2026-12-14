@@ -4,6 +4,7 @@ import SwiftUI
 struct ViewKnob: View {
     let isThread: Bool
     var floatingStyle: Bool = false
+    var compact = false
     let onToggle: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,7 +30,7 @@ struct ViewKnob: View {
                         .fill(isThread ? ink.opacity(0.24) : .clear)
                         .overlay(
                             Capsule()
-                                .stroke(ink.opacity(isThread ? 0.24 : 0.70), lineWidth: 1)
+                                .strokeBorder(ink.opacity(isThread ? 0.24 : 0.70), lineWidth: 0.75)
                         )
 
                     Circle()
@@ -40,12 +41,14 @@ struct ViewKnob: View {
                 }
                 .frame(width: 22, height: 12)
 
-                Text("Thread")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
+                if !compact {
+                    Text("Thread")
+                        .font(.system(size: 15))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                }
             }
-            .padding(.horizontal, floatingStyle ? 9 : 8)
+            .padding(.horizontal, compact ? 4 : 8)
             .padding(.vertical, floatingStyle ? 5 : 4)
             .background(
                 RoundedRectangle(cornerRadius: 8)

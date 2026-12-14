@@ -55,12 +55,12 @@ struct BrowserPaneView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "globe")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(LapisTheme.accentTeal)
 
                 TextField("https://localhost:3000", text: $addressDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 13.5, design: .monospaced))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .onSubmit {
                         urlString = addressDraft
@@ -70,9 +70,9 @@ struct BrowserPaneView: View {
                     reloadToken += 1
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
                 .help("Reload")
@@ -81,9 +81,9 @@ struct BrowserPaneView: View {
                     onClose()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
                 .help("Close Browser Pane")
@@ -94,7 +94,7 @@ struct BrowserPaneView: View {
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
 
             WebViewBox(urlString: urlString, reloadToken: reloadToken)
                 .background(LapisTheme.stageBg)

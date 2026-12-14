@@ -17,11 +17,12 @@ struct ComposerView: View {
     let onSwitchHarness: (String, String, String) -> Void
     let onStop: () -> Void
     var isActiveSession: Bool = true
+    var compactToolbar = false
     var externalDroppedPaths: [String] = []
     var onConsumeExternalDroppedPaths: (() -> Void)? = nil
 
     @Environment(PhononVoiceController.self) private var phononVoice: PhononVoiceController?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var windowState
 
     @State var draft: String = ""
     @State var filledOfferText: String?
@@ -30,7 +31,6 @@ struct ComposerView: View {
     @State var isDropTargeted: Bool = false
     @State var editorHeight: CGFloat = 40
     @State var isAttachHovered: Bool = false
-    @State var isOfferTagHovered: Bool = false
     @State var isActionHovered: Bool = false
     @State var completionSelectedIndex: Int = 0
     @State var completionDismissed: Bool = false
@@ -149,19 +149,14 @@ struct ComposerView: View {
     }
 
     private var cardBorderColor: Color {
-        if isFocused || isAgentBusy || isDropTargeted {
-            return LapisTheme.accent.opacity(0.65)
-        }
-        if hasUnreadOfferReady {
-            return LapisTheme.accent.opacity(0.40)
-        }
-        return LapisTheme.hairline
+        if isDropTargeted { return LapisTheme.accent }
+        if isFocused { return LapisTheme.accent.opacity(0.64) }
+        if hasUnreadOfferReady { return LapisTheme.accent.opacity(0.38) }
+        return LapisTheme.hairlineBright.opacity(0.72)
     }
 
     private var placeholderColor: Color {
-        LapisTheme.isLight
-            ? LapisTheme.textTertiary.opacity(0.75)
-            : LapisTheme.color(hex: "#A6A39A").opacity(0.60)
+        LapisTheme.textTertiary
     }
 
     private var invertedInk: Color {
@@ -169,7 +164,7 @@ struct ComposerView: View {
     }
 
     private var activePhononPhase: PhononPillPhase {
-        guard isActiveSession, let voice = phononVoice else { return .idle }
+        guard isActiveSession, windowState == .key, let voice = phononVoice else { return .idle }
         return voice.phase
     }
 
@@ -225,7 +220,6 @@ struct ComposerView: View {
         .onChange(of: session.id) { _, _ in
             draft = ""
             filledOfferText = nil
-            isOfferTagHovered = false
             attachments = []
             completionSelectedIndex = 0
             completionDismissed = false
@@ -248,7 +242,6 @@ struct ComposerView: View {
         .onChange(of: session.offer?.key) { _, _ in
             if session.offer == nil {
                 filledOfferText = nil
-                isOfferTagHovered = false
             }
         }
         .onChange(of: externalDroppedPaths) { _, paths in
@@ -312,7 +305,8 @@ struct ComposerView: View {
                             text: offer.text,
                             author: offer.author,
                             fontSize: LapisTheme.store.composerFontSize,
-                            baseColor: placeholderColor
+                            baseColor: LapisTheme.textSecondary,
+                            isActiveSession: isActiveSession
                         )
                         .padding(.horizontal, 5)
                         .padding(.vertical, 4)
@@ -353,11 +347,11 @@ struct ComposerView: View {
                 .frame(height: editorHeight)
             }
 
-            bottomToolbar(voiceLive: voiceLive)
+            bottomToolbar
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
         .background(
             PhononPromptAuraBackground(
                 baseFill: cardFillColor,
@@ -376,7 +370,6 @@ struct ComposerView: View {
             handleSwiftUIDrop(providers)
         }
         .animation(.easeOut(duration: 0.12), value: isFocused)
-        .animation(.easeOut(duration: 0.12), value: isAgentBusy)
         .animation(.easeOut(duration: 0.12), value: hasUnreadOfferReady)
         .animation(.easeOut(duration: 0.12), value: isDropTargeted)
         .animation(.spring(response: 0.22, dampingFraction: 0.86), value: voiceLive)
@@ -420,7 +413,7 @@ struct ComposerView: View {
             }
 
             Text(url.lastPathComponent)
-                .font(.system(size: 12.5))
+                .font(.system(size: 14))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -449,8 +442,8 @@ struct ComposerView: View {
         .help(path)
     }
 
-    private func bottomToolbar(voiceLive: Bool) -> some View {
-        HStack(spacing: 10) {
+    private var bottomToolbar: some View {
+        HStack(spacing: compactToolbar ? 5 : 10) {
             attachButton
 
             ModelFlyoutPicker(
@@ -468,6 +461,7 @@ struct ComposerView: View {
 
             ViewKnob(
                 isThread: session.viewMode == "thread",
+                compact: compactToolbar,
                 onToggle: onToggleView
             )
 
@@ -486,7 +480,7 @@ struct ComposerView: View {
             Image(systemName: "plus")
                 .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(isAttachHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
                         .fill(isAttachHovered ? LapisTheme.textPrimary.opacity(0.08) : .clear)
@@ -513,7 +507,7 @@ struct ComposerView: View {
                             .fill(invertedInk)
                             .frame(width: 8.5, height: 8.5)
                     }
-                    .frame(width: 26, height: 26)
+                    .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -535,7 +529,7 @@ struct ComposerView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(hasPayload ? invertedInk : LapisTheme.textTertiary)
                     }
-                    .frame(width: 26, height: 26)
+                    .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasPayload)
@@ -559,36 +553,29 @@ struct ComposerView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Text(item.command)
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(LapisTheme.accent)
                                     .frame(minWidth: 82, alignment: .leading)
 
                                 Text(item.description)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 13.5))
                                     .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                     .lineLimit(1)
 
                                 Spacer(minLength: 8)
 
                                 Text(item.source)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(LapisTheme.textTertiary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(LapisTheme.textPrimary.opacity(0.06))
-                                    )
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(isSelected ? LapisTheme.hoverBg : .clear)
-                            )
+                            .lapisRowSelection(isSelected)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(idx)
                     }
 
                 case .file(_, let paths):
@@ -602,7 +589,7 @@ struct ComposerView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(LapisTheme.textSecondary)
                                 Text(path)
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .font(.system(size: 13.5, design: .monospaced))
                                     .foregroundStyle(isSelected ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -610,21 +597,20 @@ struct ComposerView: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(isSelected ? LapisTheme.hoverBg : .clear)
-                            )
+                            .lapisRowSelection(isSelected)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(idx)
                     }
                 }
             }
             .padding(5)
         }
-        .frame(minWidth: 340, maxWidth: 520, maxHeight: 220)
+        .frame(maxWidth: 520, maxHeight: 220)
         .fixedSize(horizontal: false, vertical: true)
-        .background(LapisTheme.cardBg)
+        .revealSelection(completionSelectedIndex)
+        .background(LapisTheme.stageBg)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)

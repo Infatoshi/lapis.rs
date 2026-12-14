@@ -104,7 +104,7 @@ extension LapisThemeStore {
             code: "#1f1e1d",
             border: "#3e3e38",
             text: "#e8e6dc",
-            muted: "#a6a39a",
+            muted: "#b1aea4",
             accent: "#d97757",
             added: "#7fa86a",
             removed: "#c46a5b",

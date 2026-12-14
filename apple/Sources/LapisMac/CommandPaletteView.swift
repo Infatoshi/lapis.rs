@@ -219,37 +219,18 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.45)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    onDismiss()
-                }
-
-            VStack(spacing: 0) {
-                searchHeader
-                Rectangle()
-                    .fill(LapisTheme.hairline)
-                    .frame(height: 1)
-                resultsList
-                Rectangle()
-                    .fill(LapisTheme.hairline)
-                    .frame(height: 1)
-                footerBar
-            }
-            .frame(width: 580)
-            .frame(maxHeight: 460)
-            .background(LapisTheme.sidebarBg)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(LapisTheme.hairline, lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 12)
-            .padding(.top, 72)
-            .frame(maxHeight: .infinity, alignment: .top)
+        VStack(spacing: 0) {
+            searchHeader
+            LapisTheme.hairline.frame(height: 0.5)
+            resultsList
+            LapisTheme.hairline.frame(height: 0.5)
+            footerBar
         }
+        .frame(maxWidth: 610, maxHeight: 480)
+        .background(LapisTheme.sidebarBg)
+        .lapisPanelFrame()
+        .padding(.top, 72)
+        .frame(maxHeight: .infinity, alignment: .top)
         .onAppear {
             selectedIndex = 0
             isSearchFocused = true
@@ -257,14 +238,7 @@ struct CommandPaletteView: View {
         .onChange(of: query) { _, _ in
             selectedIndex = 0
         }
-        .onKeyPress(.upArrow) {
-            moveSelection(-1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            moveSelection(1)
-            return .handled
-        }
+        .resultNavigation(move: moveSelection)
         .onKeyPress(.escape) {
             onDismiss()
             return .handled
@@ -277,25 +251,13 @@ struct CommandPaletteView: View {
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(LapisTheme.textSecondary)
 
-            TextField("Run command or jump to agent…", text: $query)
+            TextField(lapisPlaceholder: "Run command or jump to agent…", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.system(size: 17))
                 .foregroundStyle(LapisTheme.textPrimary)
                 .focused($isSearchFocused)
                 .onSubmit {
                     executeSelected()
-                }
-                .onKeyPress(.upArrow) {
-                    moveSelection(-1)
-                    return .handled
-                }
-                .onKeyPress(.downArrow) {
-                    moveSelection(1)
-                    return .handled
-                }
-                .onKeyPress(.escape) {
-                    onDismiss()
-                    return .handled
                 }
 
             if !query.isEmpty {
@@ -309,10 +271,10 @@ struct CommandPaletteView: View {
                 .buttonStyle(.plain)
             }
 
-            keycapBadge("ESC")
+            ShortcutKeycap(label: "esc")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 15)
         .background(LapisTheme.cardBg)
     }
 
@@ -343,13 +305,14 @@ struct CommandPaletteView: View {
                         }
                     }
                 }
-                .padding(6)
+                .padding(8)
+                .quietScrollbars()
             }
             .background(LapisTheme.stageBg)
             .onChange(of: selectedIndex) { _, _ in
                 let idx = clampedIndex(entries.count)
                 if idx >= 0 && idx < entries.count {
-                    proxy.scrollTo(entries[idx].id, anchor: .center)
+                    proxy.scrollTo(entries[idx].id)
                 }
             }
         }
@@ -358,7 +321,6 @@ struct CommandPaletteView: View {
     @ViewBuilder
     private func entryRow(_ entry: PaletteEntry, isSelected: Bool) -> some View {
         let isHovered = hoveredId == entry.id
-        let rowBg: Color = isSelected ? LapisTheme.selectedBg : (isHovered ? LapisTheme.hoverBg : .clear)
 
         HStack(spacing: 10) {
             switch entry {
@@ -369,14 +331,14 @@ struct CommandPaletteView: View {
                     .frame(width: 18)
 
                 Text(action.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
 
                 if let shortcut = action.shortcut {
-                    keycapBadge(shortcut)
+                    ShortcutKeycap(label: shortcut)
                 }
 
             case .session(let session):
@@ -388,22 +350,18 @@ struct CommandPaletteView: View {
                 .frame(width: 18)
 
                 Text(session.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .lineLimit(1)
 
                 Text(session.category)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 13))
                     .foregroundStyle(LapisTheme.textSecondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(LapisTheme.cardBg)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(LapisTheme.hairline, lineWidth: 1))
+                    .lineLimit(1)
 
                 if !session.remoteHost.isEmpty {
                     Text(session.remoteHost)
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(LapisTheme.textTertiary)
                         .lineLimit(1)
                 }
@@ -414,7 +372,7 @@ struct CommandPaletteView: View {
                     let display = LapisTheme.displayModelName(session.model)
                     let subtitle = session.effort.isEmpty ? display : "\(display) · \(session.effort)"
                     Text(subtitle)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(LapisTheme.effortColor(session.effort))
                         .lineLimit(1)
                 }
@@ -428,48 +386,25 @@ struct CommandPaletteView: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 10)
-        .padding(.vertical, 7)
-        .background(rowBg)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(alignment: .leading) {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(LapisTheme.accent)
-                    .frame(width: 2, height: 18)
-                    .padding(.leading, 2)
-            }
-        }
+        .padding(.vertical, 9)
+        .lapisRowSelection(isSelected, hovered: isHovered)
         .contentShape(Rectangle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var footerBar: some View {
         let count = filteredEntries.count
         return HStack(spacing: 14) {
-            Text("↑↓ Navigate")
+            Text("↑↓ or Tab to navigate")
             Text("↵ Execute")
-            Text("Esc Close")
             Spacer()
             Text("\(count) \(count == 1 ? "result" : "results")")
         }
-        .font(.system(size: 11))
+        .font(.system(size: 13))
         .foregroundStyle(LapisTheme.textTertiary)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(LapisTheme.cardBg)
-    }
-
-    private func keycapBadge(_ label: String) -> some View {
-        Text(label)
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(LapisTheme.textSecondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(LapisTheme.cardBg)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(LapisTheme.hairline, lineWidth: 1)
-            )
     }
 
     private func clampedIndex(_ count: Int) -> Int {

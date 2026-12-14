@@ -169,30 +169,18 @@ extension LapisMacApp {
             samplePhonon.activeTrigger = .fnKey
 
             let preview = HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 16) {
                     ForEach(["apps", "infinity", "minecraft", "quick Qs"], id: \.self) { cat in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(cat)
-                                .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: .semibold))
-                                .foregroundStyle(LapisTheme.textTertiary)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 2)
+                        VStack(alignment: .leading, spacing: 0) {
+                            SidebarCategoryLabel(title: cat, color: LapisTheme.textSecondary)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 6)
                             ForEach(sidebarSessions.filter { $0.0 == cat }, id: \.1) { row in
-                                HStack(spacing: 8) {
-                                    HarnessMark(harness: "agy", size: 15.5, tint: row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
+                                SidebarSessionLabel(harness: "agy", selected: row.3) {
                                     Text(row.1)
-                                        .font(.system(size: LapisTheme.store.sidebarFontSize, weight: row.3 ? .medium : .regular))
-                                        .foregroundStyle(row.3 ? LapisTheme.textPrimary : LapisTheme.textSecondary)
-                                    Spacer()
-                                    if row.2 == "working" {
-                                        Circle().fill(LapisTheme.activity).frame(width: 5.5, height: 5.5)
-                                    } else if row.4 {
-                                        Circle().fill(LapisTheme.accent).frame(width: 5.5, height: 5.5)
-                                    }
+                                } status: {
+                                    SessionActivityMark(working: row.2 == "working", unread: row.4)
                                 }
-                                .padding(.horizontal, 10)
-                                .frame(height: LapisTheme.store.sidebarRowHeight)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(row.3 ? LapisTheme.selectedBg : .clear))
                                 .padding(.horizontal, 8)
                             }
                         }
@@ -204,15 +192,9 @@ extension LapisMacApp {
                 .background(LapisTheme.sidebarBg)
 
                 VStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 28) {
-                        Text("How clean is the updated Lapis layout with hover-only context and flowing Tab?")
-                            .font(.system(size: 19))
-                            .lineSpacing(6)
-                            .foregroundStyle(LapisTheme.textPrimary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(LapisTheme.cardBg))
-                        VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: theme.turnSpacing) {
+                        UserPromptBubble(text: "How clean is the updated Lapis layout with hover-only context and flowing Tab?", steered: false, maxWidth: 740 * 0.8)
+                        VStack(alignment: .leading, spacing: theme.turnSpacing) {
                             WorkBlockFoldView(
                                 group: WorkBlockGroup(
                                     id: "snap-wb-1",
@@ -227,10 +209,7 @@ extension LapisMacApp {
                                 expandedSteps: .constant([]),
                                 onToggle: {}
                             )
-                            Text("Sidebar text is larger, viewer spacing gives paragraphs and turns room to breathe, and the hollow tab keycap flows across the full predicted prompt with inline italic model credit.")
-                                .font(.system(size: 19))
-                                .lineSpacing(7.5)
-                                .foregroundStyle(LapisTheme.textPrimary)
+                            MarkdownContentView(text: "Sidebar text is larger, viewer spacing gives paragraphs and turns room to breathe, and the hollow tab keycap flows across the full predicted prompt with inline italic model credit.")
                             LiveWorkingSection(
                                 isWorking: true,
                                 workStartedAtMs: UInt64(max(0, (Date().timeIntervalSince1970 - 18) * 1000)),
@@ -280,14 +259,14 @@ extension LapisMacApp {
                             onStop: {}
                         )
                         .environment(samplePhonon)
+                        .environment(\.controlActiveState, .key)
                         .frame(maxWidth: 740)
                     }
                     .padding(.bottom, 26)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(LapisTheme.stageBg)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(LapisTheme.hairline, lineWidth: 1))
+                .lapisStageFrame()
                 .padding(EdgeInsets(top: 14, leading: 0, bottom: 8, trailing: 8))
                 .background(LapisTheme.sidebarBg)
             }
@@ -297,6 +276,13 @@ extension LapisMacApp {
             let host = NSHostingView(rootView: preview)
             host.appearance = NSAppearance(named: .darkAqua)
             host.frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+            // Attach a backing store like the session renderer so glyphs rasterize at Retina scale.
+            let offscreenWindow = NSWindow(
+                contentRect: NSRect(x: -10000, y: -10000, width: 1440, height: 900),
+                styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            offscreenWindow.appearance = NSAppearance(named: .darkAqua)
+            offscreenWindow.contentView = host
             host.layoutSubtreeIfNeeded()
             if let rep = NSBitmapImageRep(
                 bitmapDataPlanes: nil,

@@ -2,7 +2,7 @@ import AppKit
 import LapisKit
 import SwiftUI
 
-/// Keyboard-first two-phase Lapis agent launch wizard (`⌘N`):
+/// Keyboard-first two-phase Lapis agent launch wizard (`⌘T`):
 /// mirrors `ModelFlyoutPicker`'s zero-mouse arrow + Return + Backspace + Esc navigation.
 struct NewAgentWizardView: View {
     @Bindable var store: WorkspaceStore
@@ -171,7 +171,7 @@ struct NewAgentWizardView: View {
     }
 
     var body: some View {
-        LapisModalShell(width: 520, height: 470, onDismiss: closeModal) {
+        LapisModalShell(width: 568, height: phase == 0 ? 496 : 620, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 if phase == 1 {
                     Button {
@@ -179,9 +179,9 @@ struct NewAgentWizardView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                             Text("Back")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 14, weight: .medium))
                         }
                         .foregroundStyle(LapisTheme.textSecondary)
                         .padding(.horizontal, 8)
@@ -199,19 +199,17 @@ struct NewAgentWizardView: View {
 
                     HarnessMark(harness: selectedHarness, size: 15, tint: LapisTheme.accent)
                     Text(activeHarnessChoice.label)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(LapisTheme.textPrimary)
 
                     Text(selectedMachine.isEmpty ? "This Mac" : selectedMachine)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(LapisTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(LapisTheme.cardBg))
-                        .overlay(Capsule().stroke(LapisTheme.hairline, lineWidth: 1))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 } else {
                     Text("New Agent")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(LapisTheme.textPrimary)
                 }
             }
@@ -225,21 +223,21 @@ struct NewAgentWizardView: View {
             HStack {
                 if phase == 0 {
                     Text(machineOptions.count > 1 ? "↑↓ Harness   ←→ Machine   ↵ Next   ⌘↵ Start   Esc Close" : "↑↓ Harness   ↵ Next   ⌘↵ Start   Esc Close")
-                        .font(.system(size: 11))
+                        .font(.system(size: 13))
                         .foregroundStyle(LapisTheme.textTertiary)
                     Spacer()
                     Button("Cancel", action: closeModal)
                         .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(LapisTheme.textSecondary)
                 } else {
-                    Text(focusedTextField != nil ? "↵ Done editing   ⌘↵ Start   Esc Back" : "↑↓ Row   ←→ Pick   E Edit text   ↵ Start   ⌫ Back")
-                        .font(.system(size: 11))
+                    Text(focusedTextField != nil ? "↵ Done editing   ⌘↵ Start   Esc Back" : "↑↓ or Tab   ←→ Pick   E Edit   ⌫ Back")
+                        .font(.system(size: 13))
                         .foregroundStyle(LapisTheme.textTertiary)
                     Spacer()
                     Button(action: launchAgent) {
                         Text("Start ↵")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.black)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
@@ -284,6 +282,7 @@ struct NewAgentWizardView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
             }
+            .revealSelection(selectedMachine)
 
             ScrollView {
                 VStack(spacing: 3) {
@@ -302,53 +301,35 @@ struct NewAgentWizardView: View {
                                 .frame(width: 24)
 
                                 Text(item.label)
-                                    .font(.system(size: 13.5, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 15.5, weight: active ? .semibold : .medium))
                                     .foregroundStyle(LapisTheme.textPrimary)
 
                                 Spacer()
 
                                 if !item.installed {
                                     Text("Not installed")
-                                        .font(.system(size: 10.5, weight: .medium))
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(LapisTheme.textTertiary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .fill(LapisTheme.cardBg)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .stroke(LapisTheme.hairline, lineWidth: 1)
-                                        )
                                 }
 
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(LapisTheme.textTertiary)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(active ? LapisTheme.selectedBg : Color.clear)
-                            )
-                            .overlay(alignment: .leading) {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 1)
-                                        .fill(LapisTheme.accent)
-                                        .frame(width: 2, height: 18)
-                                        .padding(.leading, 2)
-                                }
-                            }
+                            .lapisRowSelection(active)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(idx)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
+                .quietScrollbars()
             }
+            .revealSelection(selectedHarnessIndex)
         }
     }
 
@@ -370,7 +351,7 @@ struct NewAgentWizardView: View {
                                     }
                                 } label: {
                                     Text(model.label.isEmpty ? LapisTheme.displayModelName(model.id) : model.label)
-                                        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                        .font(.system(size: 13.5, weight: active ? .semibold : .regular))
                                         .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
@@ -380,7 +361,7 @@ struct NewAgentWizardView: View {
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(active ? LapisTheme.accent : LapisTheme.hairline, lineWidth: 1)
+                                                .strokeBorder(active ? LapisTheme.accent.opacity(0.8) : .clear, lineWidth: 1)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -402,7 +383,7 @@ struct NewAgentWizardView: View {
                                     selectedEffort = level
                                 } label: {
                                     Text(level)
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .foregroundStyle(active ? color : LapisTheme.textSecondary)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 4)
@@ -412,7 +393,7 @@ struct NewAgentWizardView: View {
                                         )
                                         .overlay(
                                             Capsule(style: .continuous)
-                                                .stroke(active ? color.opacity(0.55) : LapisTheme.hairline, lineWidth: 1)
+                                                .strokeBorder(active ? color.opacity(0.55) : .clear, lineWidth: 1)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -431,7 +412,7 @@ struct NewAgentWizardView: View {
                                     selectedMode = opt.id
                                 } label: {
                                     Text(opt.label)
-                                        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                        .font(.system(size: 13.5, weight: active ? .semibold : .regular))
                                         .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 5)
@@ -465,15 +446,15 @@ struct NewAgentWizardView: View {
                         Spacer()
                         if activeSection == .directory && focusedTextField != .directory {
                             Text("←→ Cycle · E Type")
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                     }
                     HStack(spacing: 6) {
-                        TextField("~/dev/project", text: $directory)
+                        TextField(lapisPlaceholder: "~/dev/project", text: $directory)
                             .textFieldStyle(.plain)
                             .focused($focusedTextField, equals: .directory)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.system(size: 14, design: .monospaced))
                             .foregroundStyle(LapisTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -529,7 +510,7 @@ struct NewAgentWizardView: View {
                                     directory = folder
                                 } label: {
                                     Text(ModalFormatters.shortenedPath(folder))
-                                        .font(.system(size: 10.5, weight: active ? .semibold : .regular, design: .monospaced))
+                                        .font(.system(size: 12, weight: active ? .semibold : .regular, design: .monospaced))
                                         .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
@@ -539,7 +520,7 @@ struct NewAgentWizardView: View {
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                .stroke(active ? LapisTheme.accent : LapisTheme.hairline, lineWidth: 1)
+                                                .strokeBorder(active ? LapisTheme.accent.opacity(0.8) : .clear, lineWidth: 1)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -554,7 +535,7 @@ struct NewAgentWizardView: View {
                         Spacer()
                         if activeSection == .category && focusedTextField != .category {
                             Text("←→ Cycle · E Type")
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                     }
@@ -567,7 +548,7 @@ struct NewAgentWizardView: View {
                                 category = cat
                             } label: {
                                 Text(cat)
-                                    .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
@@ -577,17 +558,17 @@ struct NewAgentWizardView: View {
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .stroke(active ? LapisTheme.accent : LapisTheme.hairline, lineWidth: 1)
+                                            .strokeBorder(active ? LapisTheme.accent.opacity(0.8) : .clear, lineWidth: 1)
                                     )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     if focusedTextField == .category {
-                        TextField("category name", text: $category)
+                        TextField(lapisPlaceholder: "category name", text: $category)
                             .textFieldStyle(.plain)
                             .focused($focusedTextField, equals: .category)
-                            .font(.system(size: 12))
+                            .font(.system(size: 14))
                             .foregroundStyle(LapisTheme.textPrimary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
@@ -602,14 +583,14 @@ struct NewAgentWizardView: View {
                         Spacer()
                         if activeSection == .title && focusedTextField != .title {
                             Text("E Type · ↵ Start")
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                     }
-                    TextField("optional", text: $title)
+                    TextField(lapisPlaceholder: "optional", text: $title)
                         .textFieldStyle(.plain)
                         .focused($focusedTextField, equals: .title)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 15))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -628,7 +609,9 @@ struct NewAgentWizardView: View {
                 }
             }
             .padding(14)
+            .quietScrollbars()
         }
+        .revealSelection(activeSection)
     }
 
     private func sectionContainer<Content: View>(
@@ -639,25 +622,26 @@ struct NewAgentWizardView: View {
         return VStack(alignment: .leading, spacing: 6) {
             content()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(focused ? LapisTheme.selectedBg.opacity(0.45) : Color.clear)
+                .fill(focused ? LapisTheme.selectedBg.opacity(0.72) : Color.clear)
         )
         .overlay(alignment: .leading) {
             if focused {
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(LapisTheme.accent)
-                    .frame(width: 2)
-                    .padding(.vertical, 6)
+                    .fill(LapisTheme.accent.opacity(0.85))
+                    .frame(width: 2, height: 22)
+                    .padding(.leading, 2)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture {
             activeSection = section
         }
+        .id(section)
     }
 
     private func machineChip(label: String, host: String) -> some View {
@@ -667,9 +651,9 @@ struct NewAgentWizardView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: host.isEmpty ? "laptopcomputer" : "server.rack")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                 Text(label)
-                    .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
             }
             .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
             .padding(.horizontal, 10)
@@ -680,16 +664,17 @@ struct NewAgentWizardView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(active ? LapisTheme.accent : LapisTheme.hairline, lineWidth: 1)
+                    .strokeBorder(active ? LapisTheme.accent.opacity(0.8) : .clear, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
+        .id(host)
     }
 
     private func fieldLabel(_ text: String, active: Bool = false) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .foregroundStyle(active ? LapisTheme.accent : LapisTheme.textTertiary)
+        Text(text.capitalized)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(active ? LapisTheme.textPrimary : LapisTheme.textSecondary)
     }
 
     // MARK: - Keyboard Navigation (ModelFlyoutPicker Parity)

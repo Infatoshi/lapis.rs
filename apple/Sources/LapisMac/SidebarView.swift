@@ -31,7 +31,7 @@ struct SidebarView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 16) {
                 ForEach(store.categories, id: \.self) { category in
                     categorySection(category: category)
                 }
@@ -58,8 +58,7 @@ struct SidebarView: View {
         let catHex = store.categoryColorHex(for: category)
         let isActive = category == activeCategoryName
         let isDropTarget = targetedCategory == category
-        let fullColor = LapisTheme.categoryColor(hex: catHex)
-        let headerColor = isActive ? fullColor : LapisTheme.mutedCategoryColor(hex: catHex)
+        let headerColor = isActive ? LapisTheme.categoryColor(hex: catHex) : LapisTheme.mutedCategoryColor(hex: catHex)
         let isRenamingCategory = renameTarget == .category(category)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -67,7 +66,6 @@ struct SidebarView: View {
                 category: category,
                 sessions: sessions,
                 catHex: catHex,
-                isActive: isActive,
                 headerColor: headerColor,
                 isRenaming: isRenamingCategory,
                 isDropTarget: isDropTarget
@@ -117,21 +115,12 @@ struct SidebarView: View {
                 )
             }
         }
-        .overlay(alignment: .leading) {
-            if isActive {
-                Rectangle()
-                    .fill(fullColor)
-                    .frame(width: 2)
-                    .padding(.vertical, 2)
-            }
-        }
     }
 
     private func categoryHeader(
         category: String,
         sessions: [SessionInfo],
         catHex: String,
-        isActive: Bool,
         headerColor: Color,
         isRenaming: Bool,
         isDropTarget: Bool
@@ -140,23 +129,19 @@ struct SidebarView: View {
             if isRenaming {
                 TextField("Category", text: $renameDraft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: isActive ? .bold : .semibold))
+                    .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .focused($focusedRename, equals: .category(category))
                     .onSubmit { commitCategoryRename(category) }
                     .onExitCommand { cancelRename() }
             } else {
-                Text(category.uppercased())
-                    .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: isActive ? .bold : .semibold))
-                    .tracking(0.7)
-                    .foregroundStyle(headerColor)
-                    .lineLimit(1)
+                SidebarCategoryLabel(title: category, color: headerColor)
             }
 
             Spacer(minLength: 0)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -209,7 +194,7 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Bottom "+ ⌘N" Action
+    // MARK: - New agent and unread actions
 
     private var unreadSessionCount: Int {
         store.sessions.filter {
@@ -228,12 +213,11 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
                         .font(.system(size: 12.5, weight: .medium))
-                    Text("⌘N")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    ShortcutKeycap(label: "⌘T")
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
-                .padding(.leading, 14)
+                .padding(.leading, 20)
                 .padding(.trailing, 8)
                 .padding(.vertical, 6)
                 .background(
@@ -244,6 +228,7 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("New Agent (⌘T)")
 
             if unreadSessionCount > 0 {
                 Button {
@@ -487,6 +472,46 @@ extension SidebarView {
     }
 }
 
+struct SidebarCategoryLabel: View {
+    let title: String
+    let color: Color
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: LapisTheme.store.sidebarCategoryFontSize, weight: .semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+}
+
+struct SidebarSessionLabel<Title: View, Status: View>: View {
+    let harness: String
+    let selected: Bool
+    var hovered = false
+    var alive = true
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let status: () -> Status
+
+    var body: some View {
+        let ink = selected || hovered ? LapisTheme.textPrimary :
+            (alive ? LapisTheme.textSecondary : LapisTheme.textTertiary)
+        HStack(spacing: 10) {
+            HarnessMark(harness: harness, size: 16, tint: ink)
+            title()
+                .font(.system(size: LapisTheme.store.sidebarFontSize, weight: selected ? .medium : .regular))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            status()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: LapisTheme.store.sidebarRowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lapisRowSelection(selected, hovered: hovered)
+        .contentShape(Rectangle())
+    }
+}
+
 // MARK: - Session Row
 
 struct SessionSidebarRow: View {
@@ -514,35 +539,14 @@ struct SessionSidebarRow: View {
 
     @State private var isHovered: Bool = false
 
-    private var rowBackground: Color {
-        if isSelected || isMultiSelected {
-            return LapisTheme.selectedBg
-        }
-        if isHovered {
-            return LapisTheme.hoverBg
-        }
-        return .clear
-    }
-
-    private var iconTint: Color {
-        if isSelected {
-            return LapisTheme.textPrimary
-        }
-        return session.alive ? LapisTheme.textSecondary : LapisTheme.textTertiary
-    }
-
-    private var titleTint: Color {
-        if isSelected {
-            return LapisTheme.textPrimary
-        }
-        return session.alive ? LapisTheme.textSecondary : LapisTheme.textTertiary
-    }
-
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
-                HarnessMark(harness: session.harness, size: 15.5, tint: iconTint)
-
+            SidebarSessionLabel(
+                harness: session.harness,
+                selected: isSelected || isMultiSelected,
+                hovered: isHovered,
+                alive: session.alive
+            ) {
                 if isRenaming {
                     TextField("Session title", text: $renameDraft)
                         .textFieldStyle(.plain)
@@ -553,24 +557,10 @@ struct SessionSidebarRow: View {
                         .onExitCommand { onCancelRename() }
                 } else {
                     Text(displayTitle)
-                        .font(.system(size: LapisTheme.store.sidebarFontSize, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(titleTint)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
-
-                Spacer(minLength: 4)
-
+            } status: {
                 statusIndicator
             }
-            .padding(.horizontal, 10)
-            .frame(height: LapisTheme.store.sidebarRowHeight)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(rowBackground)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
@@ -638,16 +628,29 @@ struct SessionSidebarRow: View {
                 .fill(LapisTheme.textTertiary)
                 .frame(width: 7, height: 2)
                 .frame(width: 9, height: 9)
-        } else if session.status == "working" {
+        } else {
+            SessionActivityMark(working: session.status == "working", unread: !isSelected && (session.needsMe || session.unseen))
+        }
+    }
+}
+
+struct SessionActivityMark: View {
+    let working: Bool
+    let unread: Bool
+
+    var body: some View {
+        if working {
             Circle()
                 .fill(LapisTheme.activity)
                 .frame(width: 5.5, height: 5.5)
                 .frame(width: 9, height: 9)
-        } else if !isSelected && (session.needsMe || session.unseen) {
+                .help("Working")
+        } else if unread {
             Circle()
-                .fill(LapisTheme.accent)
-                .frame(width: 5.5, height: 5.5)
+                .strokeBorder(LapisTheme.accent, lineWidth: 1.25)
+                .frame(width: 6.5, height: 6.5)
                 .frame(width: 9, height: 9)
+                .help("Unread update")
         }
     }
 }

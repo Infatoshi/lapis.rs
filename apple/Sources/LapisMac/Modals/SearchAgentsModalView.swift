@@ -15,21 +15,21 @@ struct SearchAgentsModalView: View {
         LapisModalShell(width: 640, height: 480, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accent)
                 Text("Search Agents & Transcripts")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundStyle(LapisTheme.textTertiary)
-                    TextField("Search titles, folders, categories, terminal & transcript output…", text: $query)
+                    TextField(lapisPlaceholder: "Search titles, folders, categories, terminal & transcript output…", text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .foregroundStyle(LapisTheme.textPrimary)
                         .focused($isSearchFocused)
                         .onSubmit {
@@ -38,7 +38,7 @@ struct SearchAgentsModalView: View {
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(LapisTheme.textTertiary)
                         }
                         .buttonStyle(.plain)
@@ -50,7 +50,7 @@ struct SearchAgentsModalView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(LapisTheme.hairline, lineWidth: 1)
+                        .strokeBorder(isSearchFocused ? LapisTheme.accent.opacity(0.72) : LapisTheme.hairline, lineWidth: 1)
                 )
                 .padding(14)
 
@@ -59,7 +59,7 @@ struct SearchAgentsModalView: View {
                         LazyVStack(spacing: 4) {
                             if store.searchHits.isEmpty {
                                 Text("No matching sessions or transcripts")
-                                    .font(.system(size: 13))
+                                    .font(.system(size: 15))
                                     .foregroundStyle(LapisTheme.textTertiary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 44)
@@ -77,12 +77,12 @@ struct SearchAgentsModalView: View {
                                                     tint: active ? LapisTheme.accent : LapisTheme.textSecondary
                                                 )
                                                 Text(hit.title)
-                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .font(.system(size: 15, weight: .semibold))
                                                     .foregroundStyle(LapisTheme.textPrimary)
                                                     .lineLimit(1)
 
                                                 Text("\(hit.category) · \(ModalFormatters.shortenedPath(hit.cwd))")
-                                                    .font(.system(size: 11, design: .monospaced))
+                                                    .font(.system(size: 12.5, design: .monospaced))
                                                     .foregroundStyle(LapisTheme.textSecondary)
                                                     .lineLimit(1)
 
@@ -90,24 +90,15 @@ struct SearchAgentsModalView: View {
 
                                                 if !hit.matchSource.isEmpty {
                                                     Text(hit.matchSource)
-                                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                                                         .foregroundStyle(LapisTheme.textTertiary)
-                                                        .padding(.horizontal, 6)
-                                                        .padding(.vertical, 2)
-                                                        .background(
-                                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                                .fill(LapisTheme.cardBg)
-                                                        )
-                                                        .overlay(
-                                                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                                .stroke(LapisTheme.hairline, lineWidth: 1)
-                                                        )
+                                                        .lineLimit(1)
                                                 }
                                             }
 
                                             if !hit.snippet.isEmpty {
                                                 Text(ModalFormatters.highlightedSnippet(hit.snippet, query: query))
-                                                    .font(.system(size: 11.5))
+                                                    .font(.system(size: 13.5))
                                                     .foregroundStyle(LapisTheme.textSecondary)
                                                     .lineLimit(2)
                                                     .padding(.leading, 23)
@@ -115,18 +106,7 @@ struct SearchAgentsModalView: View {
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(active ? LapisTheme.selectedBg : Color.clear)
-                                        )
-                                        .overlay(alignment: .leading) {
-                                            if active {
-                                                RoundedRectangle(cornerRadius: 1)
-                                                    .fill(LapisTheme.accent)
-                                                    .frame(width: 2, height: 24)
-                                                    .padding(.leading, 2)
-                                            }
-                                        }
+                                        .lapisRowSelection(active)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -136,10 +116,11 @@ struct SearchAgentsModalView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
+                        .quietScrollbars()
                     }
                     .onChange(of: selectedIndex) { _, _ in
                         if !store.searchHits.isEmpty {
-                            proxy.scrollTo(store.searchHits[clampedIndex].id, anchor: .center)
+                            proxy.scrollTo(store.searchHits[clampedIndex].id)
                         }
                     }
                 }
@@ -147,11 +128,11 @@ struct SearchAgentsModalView: View {
         } footer: {
             HStack {
                 Text("↑↓ Navigate   ↵ Jump to Session   Esc Close")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Text("\(store.searchHits.count) hits")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
             }
         }
@@ -164,14 +145,7 @@ struct SearchAgentsModalView: View {
             selectedIndex = 0
             store.searchAllSessions(query: next)
         }
-        .onKeyPress(.upArrow) {
-            moveSelection(-1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            moveSelection(1)
-            return .handled
-        }
+        .resultNavigation(move: moveSelection)
     }
 
     private var clampedIndex: Int {

@@ -49,29 +49,34 @@ final class LapisThemeStore {
         max(14, (effectiveReadingSize * 0.80).rounded())
     }
 
+    var workTitleSize: CGFloat { max(17, effectiveReadingSize - 1) }
+    var workDetailSize: CGFloat { max(15.5, effectiveReadingSize - 2) }
+    var paragraphLeading: CGFloat { max(6, (effectiveReadingSize * 0.42).rounded()) }
+    var turnSpacing: CGFloat { max(30, (effectiveReadingSize * 1.8).rounded()) }
+
     var composerFontSize: CGFloat {
-        max(15.5, (effectiveReadingSize * 0.90).rounded())
+        max(16, (effectiveReadingSize * 0.94).rounded())
     }
 
     var sidebarFontSize: CGFloat {
         switch density.lowercased() {
         case "minimal": return 16
         case "compact": return 16.5
-        case "spacious": return 18.5
-        default: return 17.5
+        case "spacious": return 19
+        default: return 18
         }
     }
 
     var sidebarCategoryFontSize: CGFloat {
-        max(13.5, sidebarFontSize - 3.0)
+        max(14, sidebarFontSize - 2.5)
     }
 
     var sidebarRowHeight: CGFloat {
         switch density.lowercased() {
         case "minimal": return 35
         case "compact": return 38
-        case "spacious": return 46
-        default: return 42
+        case "spacious": return 48
+        default: return 44
         }
     }
 
@@ -263,11 +268,12 @@ final class LapisThemeStore {
     static func threadTones(_ c: LapisThreadTheme, chromeRadius: CGFloat = 2) -> LapisPalette {
         let hoverHex = c.isLight
             ? LapisTheme.mixHex(c.background, "#000000", fraction: 0.045)
-            : LapisTheme.mixHex(c.background, "#ffffff", fraction: 0.055)
+            : LapisTheme.mixHex(c.background, "#ffffff", fraction: 0.035)
         let borderBrightHex = c.isLight
             ? LapisTheme.mixHex(c.border, "#000000", fraction: 0.14)
             : LapisTheme.mixHex(c.border, "#ffffff", fraction: 0.12)
-        let tertiaryHex = LapisTheme.mixHex(c.muted, c.background, fraction: 0.36)
+        let tertiaryHex = LapisTheme.mixHex(c.muted, c.background, fraction: 0.12)
+        let selectionHex = LapisTheme.mixHex(c.raised, c.text, fraction: 0.035)
         let attentionHex = c.isLight ? "#b45309" : "#e59b4b"
 
         return LapisPalette(
@@ -278,7 +284,7 @@ final class LapisThemeStore {
             cardElevated: LapisTheme.color(hex: c.raised),
             codeBg: LapisTheme.color(hex: c.code),
             hoverBg: LapisTheme.color(hex: hoverHex),
-            selectedBg: LapisTheme.color(hex: c.raised),
+            selectedBg: LapisTheme.color(hex: selectionHex),
             hairline: LapisTheme.color(hex: c.border),
             hairlineBright: LapisTheme.color(hex: borderBrightHex),
             textPrimary: LapisTheme.color(hex: c.text),

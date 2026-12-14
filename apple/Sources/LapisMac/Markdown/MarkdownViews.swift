@@ -17,12 +17,13 @@ struct MarkdownContentView: View {
 
     var body: some View {
         let blocks = parseMarkdownBlocks(text)
-        VStack(alignment: .leading, spacing: max(18, (readingSize * 1.05).rounded())) {
+        VStack(alignment: .leading, spacing: max(20, (readingSize * 1.25).rounded())) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .environment(\.openURL, OpenURLAction(handler: openLapisURL))
     }
 
@@ -68,7 +69,7 @@ struct MarkdownContentView: View {
             .padding(.vertical, 6)
 
         case .list(let items):
-            VStack(alignment: .leading, spacing: max(13, (readingSize * 0.72).rounded())) {
+            VStack(alignment: .leading, spacing: max(14, (readingSize * 0.84).rounded())) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     switch item {
                     case .bullet(let indent, let itemText):
@@ -76,10 +77,11 @@ struct MarkdownContentView: View {
                             Text(indent > 0 ? "◦" : "•")
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textTertiary)
+                                .frame(width: 14)
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
+                                .lineSpacing(themeStore.paragraphLeading)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -91,11 +93,12 @@ struct MarkdownContentView: View {
                                 .font(LapisTheme.readingFont(size: max(12.5, readingSize - 0.5), weight: .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(LapisTheme.textTertiary)
-                                .frame(minWidth: 20, alignment: .trailing)
+                                .frame(minWidth: readingSize * 1.5, alignment: .trailing)
+                                .fixedSize()
                             Text(renderInlineMarkdown(itemText, baseSize: readingSize))
                                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                                 .foregroundStyle(LapisTheme.textPrimary)
-                                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
+                                .lineSpacing(themeStore.paragraphLeading)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -107,14 +110,14 @@ struct MarkdownContentView: View {
         case .divider:
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
                 .padding(.vertical, 10)
 
         case .paragraph(let paraText):
             Text(renderInlineMarkdown(paraText, baseSize: readingSize))
                 .font(LapisTheme.readingFont(size: readingSize, weight: .regular))
                 .foregroundStyle(LapisTheme.textPrimary)
-                .lineSpacing(max(6.5, (readingSize * 0.40).rounded()))
+                .lineSpacing(themeStore.paragraphLeading)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -135,7 +138,7 @@ struct MarkdownContentView: View {
             .foregroundStyle(LapisTheme.textPrimary)
             .lineSpacing(5)
             .textSelection(.enabled)
-            .padding(.top, level <= 2 ? 14 : 8)
+            .padding(.top, level <= 2 ? 8 : 4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -144,71 +147,45 @@ struct CodeBlockCard: View {
     let language: String
     let code: String
 
-    @State private var isHovered = false
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
     private var codeSize: CGFloat {
-        max(11, (LapisThemeStore.shared.effectiveReadingSize * 0.86).rounded())
+        max(14, (LapisThemeStore.shared.effectiveReadingSize * 0.90).rounded())
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(language.lowercased())
+                    .font(LapisTheme.codeFont(size: 13, weight: .medium))
+                    .foregroundStyle(LapisTheme.textTertiary)
+                    .lineLimit(1)
+                Spacer()
+                Button(action: copyCode) {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(copied ? LapisTheme.added : LapisTheme.textSecondary)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(highlightCode(code, language: language))
-                    .font(LapisTheme.codeFont(size: codeSize, weight: .regular))
-                    .lineSpacing(5)
+                    .font(LapisTheme.codeFont(size: codeSize))
+                    .lineSpacing(6)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
                     .quietScrollbars()
             }
-
-            if isHovered || copied {
-                HStack(spacing: 6) {
-                    if !language.isEmpty {
-                        Text(language.lowercased())
-                            .font(LapisTheme.codeFont(size: 10.5, weight: .regular))
-                            .foregroundStyle(LapisTheme.textTertiary)
-                    }
-
-                    Button {
-                        copyCode()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10, weight: .medium))
-                            Text(copied ? "Copied" : "Copy")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(copied ? LapisTheme.added : LapisTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(LapisTheme.cardBg.opacity(0.92))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(LapisTheme.hairline, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(7)
-                .transition(.opacity)
-            }
         }
-        .background(LapisTheme.codeBg)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(LapisTheme.hairline, lineWidth: 1)
-        )
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.14)) {
-                isHovered = hovering
-            }
-        }
+        .background(LapisTheme.codeBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func copyCode() {
@@ -245,7 +222,7 @@ struct MarkdownTableCard: View {
     }
 
     private var cellFontSize: CGFloat {
-        max(12, LapisThemeStore.shared.readingSize - 2.0)
+        max(14, LapisThemeStore.shared.effectiveReadingSize - 1)
     }
 
     private func alignmentFor(column: Int) -> Alignment {
@@ -260,37 +237,38 @@ struct MarkdownTableCard: View {
     var body: some View {
         Group {
             if headers.count <= 4 {
-                borderedCard(tableGrid(wrapCells: true))
+                borderedCard(tableGrid)
             } else {
                 borderedCard(
                     ScrollView(.horizontal, showsIndicators: true) {
-                        tableGrid(wrapCells: true)
+                        tableGrid
                             .quietScrollbars()
                     }
                 )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func borderedCard<Content: View>(_ content: Content) -> some View {
         content
             .background(LapisTheme.stageBg)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(LapisTheme.hairline, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(LapisTheme.hairline, lineWidth: 0.5)
             )
     }
 
     @ViewBuilder
-    private func tableGrid(wrapCells: Bool) -> some View {
+    private var tableGrid: some View {
         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
             GridRow {
                 ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
-                    cellText(header, weight: .semibold, color: LapisTheme.textPrimary, wrap: wrapCells)
+                    cellText(header, weight: .semibold, color: LapisTheme.textPrimary, column: colIndex)
                         .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 11)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
                         .background(LapisTheme.cardBg)
                 }
@@ -298,16 +276,16 @@ struct MarkdownTableCard: View {
 
             Rectangle()
                 .fill(LapisTheme.hairline)
-                .frame(height: 1)
+                .frame(height: 0.5)
                 .gridCellUnsizedAxes(.horizontal)
 
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                 GridRow {
                     ForEach(Array(headers.indices), id: \.self) { colIndex in
                         let cell = colIndex < row.count ? row[colIndex] : ""
-                        cellText(cell, weight: .regular, color: LapisTheme.textPrimary.opacity(0.88), wrap: wrapCells)
+                        cellText(cell, weight: .regular, color: LapisTheme.textPrimary.opacity(0.88), column: colIndex)
                             .padding(.horizontal, 13)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignmentFor(column: colIndex))
                     }
                 }
@@ -315,7 +293,7 @@ struct MarkdownTableCard: View {
                 if rowIndex < rows.count - 1 {
                     Rectangle()
                         .fill(LapisTheme.hairline.opacity(0.65))
-                        .frame(height: 1)
+                        .frame(height: 0.5)
                         .gridCellUnsizedAxes(.horizontal)
                 }
             }
@@ -323,20 +301,16 @@ struct MarkdownTableCard: View {
     }
 
     @ViewBuilder
-    private func cellText(_ text: String, weight: Font.Weight, color: Color, wrap: Bool) -> some View {
-        let base = Text(renderInlineMarkdown(text, baseSize: cellFontSize))
+    private func cellText(_ text: String, weight: Font.Weight, color: Color, column: Int) -> some View {
+        let alignment = alignmentFor(column: column)
+        Text(renderInlineMarkdown(text, baseSize: cellFontSize))
             .font(LapisTheme.readingFont(size: cellFontSize, weight: weight))
             .foregroundStyle(color)
             .monospacedDigit()
+            .lineSpacing(4)
+            .multilineTextAlignment(alignment == .trailing ? .trailing : (alignment == .center ? .center : .leading))
             .textSelection(.enabled)
-
-        if wrap {
-            base
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 320, alignment: .leading)
-        } else {
-            base
-                .fixedSize(horizontal: true, vertical: false)
-        }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 320, alignment: alignment)
     }
 }

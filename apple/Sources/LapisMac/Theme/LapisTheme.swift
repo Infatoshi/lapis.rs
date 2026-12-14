@@ -176,6 +176,60 @@ enum LapisTheme {
     }
 }
 
+extension TextField where Label == Text {
+    @MainActor init(lapisPlaceholder title: String, text: Binding<String>) {
+        self.init(title, text: text, prompt: Text(title).foregroundColor(LapisTheme.textTertiary))
+    }
+}
+
+extension View {
+    func lapisStageFrame() -> some View {
+        let shape = RoundedRectangle(cornerRadius: max(10, LapisTheme.chromeRadius), style: .continuous)
+        return clipShape(shape)
+            .overlay(shape.strokeBorder(LapisTheme.hairline.opacity(0.8), lineWidth: 0.5))
+    }
+
+    func lapisPanelFrame() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return clipShape(shape)
+            .overlay(shape.strokeBorder(LapisTheme.hairlineBright.opacity(0.7), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.26), radius: 20, y: 9)
+    }
+
+    func lapisRowSelection(_ selected: Bool, hovered: Bool = false) -> some View {
+        background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? LapisTheme.selectedBg : (hovered ? LapisTheme.hoverBg : .clear))
+        )
+        .overlay(alignment: .leading) {
+            if selected {
+                Capsule()
+                    .fill(LapisTheme.accent.opacity(0.85))
+                    .frame(width: 2, height: 18)
+                    .padding(.leading, 3)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+struct ShortcutKeycap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(LapisTheme.textSecondary)
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .overlay(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .strokeBorder(LapisTheme.textSecondary.opacity(0.48), lineWidth: 0.5)
+            )
+            .fixedSize()
+    }
+}
+
 // MARK: - Effort Aura Text
 
 /// Renders a model tag with Moonshot `ModelTones.js` colors and subtle dual-layer thinking-depth bloom.
@@ -220,7 +274,7 @@ struct EffortAuraText: View {
     }
 
     private var auraSpec: (innerOpacity: Double, innerRadius: CGFloat, outerOpacity: Double, outerRadius: CGFloat) {
-        let lightScale = LapisTheme.isLight ? 0.28 : 1.0
+        let lightScale = LapisTheme.isLight ? 0.12 : 0.4
         switch tone {
         case .low, .none:
             return (0, 0, 0, 0)

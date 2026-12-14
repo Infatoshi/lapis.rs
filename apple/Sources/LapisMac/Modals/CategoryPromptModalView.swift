@@ -53,13 +53,13 @@ struct CategoryPromptModalView: View {
     var body: some View {
         LapisModalShell(width: 400, height: nil, onDismiss: closeModal) {
             Text(modalTitle)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(LapisTheme.textPrimary)
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-                TextField(fieldPlaceholder, text: $text)
+                TextField(lapisPlaceholder: fieldPlaceholder, text: $text)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: 15))
                     .foregroundStyle(LapisTheme.textPrimary)
                     .focused($isFieldFocused)
                     .padding(.horizontal, 10)
@@ -70,16 +70,23 @@ struct CategoryPromptModalView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(LapisTheme.hairline, lineWidth: 1)
+                            .strokeBorder(isFieldFocused ? LapisTheme.accent.opacity(0.72) : LapisTheme.hairline, lineWidth: 1)
                     )
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                        guard case .createCategory = mode, press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty else { return .ignored }
+                        let colors = Self.colorSwatches
+                        let index = colors.firstIndex(of: selectedColor) ?? 0
+                        selectedColor = colors[(index + (press.key == .downArrow ? 1 : -1) + colors.count) % colors.count]
+                        return .handled
+                    }
                     .onSubmit {
                         submit()
                     }
 
                 if case .createCategory(let agentIds) = mode {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("COLOR")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        Text("Color   ↑↓")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .foregroundStyle(LapisTheme.textTertiary)
 
                         HStack(spacing: 10) {
@@ -104,7 +111,7 @@ struct CategoryPromptModalView: View {
 
                     if !agentIds.isEmpty {
                         Text("\(agentIds.count) selected \(agentIds.count == 1 ? "agent" : "agents") will move into this category.")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(LapisTheme.textSecondary)
                     }
                 }
@@ -115,13 +122,13 @@ struct CategoryPromptModalView: View {
                 Spacer()
                 Button("Cancel", action: closeModal)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(LapisTheme.textSecondary)
                     .padding(.horizontal, 10)
 
                 Button(action: submit) {
                     Text(confirmTitle)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(canSubmit ? Color.black : LapisTheme.textTertiary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 5)

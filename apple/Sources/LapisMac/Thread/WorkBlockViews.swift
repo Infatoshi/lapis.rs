@@ -22,17 +22,19 @@ struct WorkBlockFoldView: View {
             Button(action: onToggle) {
                 HStack(spacing: 8) {
                     Text(headerTitle)
-                        .font(LapisTheme.readingFont(size: max(16.5, LapisTheme.store.effectiveReadingSize - 1.5), weight: .medium))
-                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.84))
+                        .font(LapisTheme.readingFont(size: LapisTheme.store.workTitleSize, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(LapisTheme.textPrimary.opacity(0.9))
+                        .layoutPriority(1)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .medium))
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .foregroundStyle(LapisTheme.textSecondary)
 
                     if !group.summary.isEmpty {
                         Text(group.summary)
-                            .font(LapisTheme.readingFont(size: max(15.5, LapisTheme.store.effectiveReadingSize - 2.0), weight: .regular))
+                            .font(LapisTheme.readingFont(size: LapisTheme.store.workDetailSize, weight: .regular))
                             .foregroundStyle(LapisTheme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -162,7 +164,7 @@ struct StepRowView: View {
                             .foregroundStyle(LapisTheme.textTertiary)
                     }
                 }
-                .frame(minHeight: 24)
+                .frame(minHeight: 28)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -7,6 +7,9 @@ struct AttentionModalView: View {
     @Bindable var store: WorkspaceStore
     var onDismiss: () -> Void = {}
 
+    @FocusState private var navigating: Bool
+    @State private var selectedIndex = 0
+
     private var flaggedSessions: [SessionInfo] {
         store.sessions.filter { session in
             session.id != store.sideTerminalSessionId && (!session.attentionRequests.isEmpty || session.needsMe)
@@ -17,10 +20,10 @@ struct AttentionModalView: View {
         LapisModalShell(width: 640, height: 520, onDismiss: closeModal) {
             HStack(spacing: 8) {
                 Image(systemName: "bell.badge")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(LapisTheme.accentAmber)
                 Text("Attention Requests")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(LapisTheme.textPrimary)
             }
         } content: {
@@ -29,33 +32,61 @@ struct AttentionModalView: View {
                     if flaggedSessions.isEmpty {
                         VStack(spacing: 6) {
                             Text("All clear")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(LapisTheme.textPrimary)
                             Text("No agents are waiting for approval or input right now.")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(LapisTheme.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 64)
                     } else {
-                        ForEach(flaggedSessions) { session in
+                        ForEach(Array(flaggedSessions.enumerated()), id: \.element.id) { index, session in
                             attentionSessionCard(session)
+                                .overlay {
+                                    if index == selectedIndex {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .strokeBorder(LapisTheme.accent.opacity(0.68), lineWidth: 1)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                                .id(index)
                         }
                     }
                 }
                 .padding(16)
+                .quietScrollbars()
             }
+            .revealSelection(selectedIndex)
+            .focusable()
+            .focusEffectDisabled()
+            .focused($navigating)
         } footer: {
             HStack {
                 Text("\(flaggedSessions.count) \(flaggedSessions.count == 1 ? "session" : "sessions") needing attention")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(LapisTheme.textTertiary)
                 Spacer()
                 Button("Close", action: closeModal)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(LapisTheme.textSecondary)
             }
+        }
+        .onAppear { navigating = true }
+        .onChange(of: flaggedSessions.map(\.id)) { _, ids in
+            selectedIndex = min(selectedIndex, max(0, ids.count - 1))
+        }
+        .resultNavigation { delta in
+            let count = flaggedSessions.count
+            guard count > 0 else { return }
+            selectedIndex = (selectedIndex + delta + count) % count
+        }
+        .onKeyPress(.return) {
+            guard flaggedSessions.indices.contains(selectedIndex) else { return .ignored }
+            store.selectedSessionId = flaggedSessions[selectedIndex].id
+            closeModal()
+            return .handled
         }
     }
 
@@ -66,10 +97,10 @@ struct AttentionModalView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.displayTitle(for: session))
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(LapisTheme.textPrimary)
                     Text(session.category)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(LapisTheme.textTertiary)
                 }
 
@@ -80,7 +111,7 @@ struct AttentionModalView: View {
                     closeModal()
                 } label: {
                     Text("Jump to Session")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
@@ -94,7 +125,7 @@ struct AttentionModalView: View {
 
             if !session.judgeReason.isEmpty {
                 Text(session.judgeReason)
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(LapisTheme.textSecondary)
             }
 
@@ -102,12 +133,12 @@ struct AttentionModalView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if !req.summary.isEmpty {
                         Text(req.summary)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(LapisTheme.textPrimary)
                     }
                     if !req.command.isEmpty {
                         Text(req.command)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 13.5, design: .monospaced))
                             .foregroundStyle(LapisTheme.textPrimary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,12 +156,12 @@ struct AttentionModalView: View {
                         HStack(spacing: 8) {
                             if !req.cwd.isEmpty {
                                 Text(ModalFormatters.shortenedPath(req.cwd))
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(LapisTheme.textTertiary)
                             }
                             if !req.reason.isEmpty {
                                 Text(req.reason)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 12.5))
                                     .foregroundStyle(LapisTheme.textSecondary)
                             }
                         }
@@ -139,7 +170,7 @@ struct AttentionModalView: View {
                         ChipFlowLayout(spacing: 5) {
                             ForEach(req.options, id: \.self) { opt in
                                 Text(opt)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(LapisTheme.textSecondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)

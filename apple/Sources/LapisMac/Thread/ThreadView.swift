@@ -105,7 +105,7 @@ struct ThreadView: View {
                                 .frame(maxWidth: .infinity)
                                 .quietScrollbars()
                         } else {
-                            VStack(alignment: .leading, spacing: 28) {
+                            VStack(alignment: .leading, spacing: themeStore.turnSpacing) {
                                 if hasMoreEarlier {
                                     earlierHistoryBanner(
                                         hiddenRows: windowed.hiddenRowCount,
@@ -171,7 +171,7 @@ struct ThreadView: View {
 
                                 Color.clear
                                     .frame(height: 1)
-                                    .padding(.top, 24)
+                                    .padding(.top, 10)
                                     .id(ThreadAnchor.bottom)
                                     .background(
                                         GeometryReader { geo in
@@ -182,7 +182,7 @@ struct ThreadView: View {
                                         }
                                     )
                             }
-                            .padding(.top, 28)
+                            .padding(.top, themeStore.turnSpacing)
                             .frame(width: colWidth, alignment: .leading)
                             .frame(maxWidth: .infinity)
                             .quietScrollbars()
@@ -235,6 +235,18 @@ struct ThreadView: View {
                                 proxy.scrollTo(ThreadAnchor.bottom, anchor: .bottom)
                             }
                         }
+                    }
+                    .overlay(alignment: .top) {
+                        LinearGradient(
+                            stops: [
+                                .init(color: LapisTheme.stageBg, location: 0.32),
+                                .init(color: LapisTheme.stageBg.opacity(0), location: 1)
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 22)
+                        .padding(.trailing, 10)
+                        .allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottom) {
                         scrollBottomFade(proxy: proxy)
@@ -352,6 +364,7 @@ struct ThreadView: View {
             onSwitchHarness: onSwitchHarness,
             onStop: onStop,
             isActiveSession: isActiveSession,
+            compactToolbar: colWidth < 425,
             externalDroppedPaths: stageDroppedPaths,
             onConsumeExternalDroppedPaths: {
                 stageDroppedPaths.removeAll()
@@ -359,7 +372,7 @@ struct ThreadView: View {
         )
         .frame(width: colWidth)
         .padding(.top, 4)
-        .padding(.bottom, 10)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
         .background(LapisTheme.stageBg)
     }
