@@ -931,3 +931,158 @@ fn half_size_window_uses_wide_stage_no_ms_counter_and_distinguishes_processing_v
         }
     }
 }
+
+#[test]
+fn switching_sessions_lands_at_bottom_and_scroll_bottom_button_works() {
+    use crate::daemon::{History, Selection, Snapshot};
+    let (mut rt, _rx, tx) = mock();
+    let template = rt.state.data.history.items[0].clone();
+    let make_tall_items = |prefix: &str| -> Vec<lapis_core::TranscriptItem> {
+        (0..40)
+            .map(|i| lapis_core::TranscriptItem {
+                id: format!("{prefix}-{i}"),
+                kind: if i % 2 == 0 {
+                    lapis_core::TranscriptKind::Prompt
+                } else {
+                    lapis_core::TranscriptKind::Reply
+                },
+                title: if i % 2 == 0 { "You" } else { "Assistant" }.into(),
+                text: format!(
+                    "{prefix} turn {i}: Detailed multi-line paragraph so the thread viewport has substantial scrollable height across many turns."
+                ),
+                ..template.clone()
+            })
+            .collect()
+    };
+
+    let items_a = make_tall_items("alpha");
+    rt.update(move |s, tx| {
+        s.data.history.items = items_a;
+        s.data.history.total = 40;
+        tx.scroll_to_bottom_instant(s.thread_scroll_key());
+    });
+    rt.frame(0.01);
+    rt.frame(0.02);
+
+    // At bottom initially: floating scroll-to-bottom button must stay hidden.
+    assert!(
+        rt.find("scroll-bottom").is_none(),
+        "scroll-bottom button should be hidden when already at bottom"
+    );
+
+    // Scroll up inside the thread viewport: scroll-bottom button must appear.
+    let (tx_x, tx_y) = rt
+        .find("thread-lapis.rs")
+        .expect("per-session thread scroller key present");
+    for step in 0..12 {
+        rt.wheel(tx_x, tx_y, 160.);
+        rt.frame(0.05 + step as f64 * 0.02);
+    }
+    rt.frame(0.35);
+    assert!(
+        rt.state
+            .scrolled_up
+            .load(std::sync::atomic::Ordering::Acquire),
+        "scrolled_up flag should flip true after scrolling up"
+    );
+    assert!(
+        rt.find("scroll-bottom").is_some(),
+        "scroll-bottom button should appear when scrolled up"
+    );
+
+    // Optional visual snapshot of the scroll-to-bottom button in place.
+    if let Ok(path) = std::env::var("LAPIS_TEST_SCROLL_BTN_SNAP") {
+        let mut snap_state = State::new();
+        scenes::showcase(&mut snap_state);
+        snap_state.data.history.items = make_tall_items("alpha");
+        snap_state.data.history.total = 40;
+        snap_state
+            .scrolled_up
+            .store(true, std::sync::atomic::Ordering::Release);
+        let cfg = rune::tooling::HeadlessStepperConfig {
+            size: Some((1120., 840.)),
+            scale: 2.0,
+            dark: true,
+            ..Default::default()
+        };
+        if let Ok(mut stepper) = application().with_state(snap_state).headless_stepper(cfg)
+            && let Ok((frame, _)) = stepper.step_and_read_rgba()
+            && let Ok(file) = std::fs::File::create(&path)
+        {
+            let mut enc = png::Encoder::new(file, frame.width, frame.height);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            if let Ok(mut w) = enc.write_header() {
+                let _ = w.write_image_data(&frame.bytes);
+            }
+        }
+    }
+
+    // Clicking scroll-bottom jumps back to the bottom and hides the button.
+    click(&mut rt, "scroll-bottom");
+    for step in 0..25 {
+        rt.frame(0.08 + step as f64 * 0.03);
+    }
+    assert!(
+        !rt.state
+            .scrolled_up
+            .load(std::sync::atomic::Ordering::Acquire),
+        "clicking scroll-bottom must return to bottom"
+    );
+    assert!(
+        rt.find("scroll-bottom").is_none(),
+        "scroll-bottom button must hide once back at bottom"
+    );
+
+    // Scroll Session A back into the middle, then switch to Session B and deliver
+    // Session B's tall history: Session B must land at its bottom, never Session A's offset.
+    for step in 0..10 {
+        rt.wheel(tx_x, tx_y, 140.);
+        rt.frame(1.2 + step as f64 * 0.02);
+    }
+    rt.frame(1.5);
+    assert!(
+        rt.state
+            .scrolled_up
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    click(&mut rt, "session-phonon");
+    assert_eq!(rt.state.data.selected, "phonon");
+    assert!(rt.state.pin_bottom);
+
+    let items_b = make_tall_items("beta");
+    let sel_b = Selection {
+        prefer_working: false,
+        id: "phonon".into(),
+        terminal: false,
+        streaming: false,
+        limit: 128,
+        peer: None,
+    };
+    let sessions_clone = rt.state.data.sessions.clone();
+    let cats_clone = rt.state.data.categories.clone();
+    tx.send(Event::Refresh(
+        sel_b,
+        Box::new(Ok(Snapshot {
+            selected: "phonon".into(),
+            sessions: sessions_clone,
+            categories: cats_clone,
+            history: History {
+                items: items_b,
+                total: 40,
+                ..History::default()
+            },
+            ..Snapshot::default()
+        })),
+    ))
+    .unwrap();
+    rt.frame(1.8);
+    rt.frame(1.9);
+    assert!(
+        !rt.state
+            .scrolled_up
+            .load(std::sync::atomic::Ordering::Acquire),
+        "switching to Session B must land cleanly at the bottom, not a random middle section"
+    );
+    assert!(rt.find("scroll-bottom").is_none());
+}

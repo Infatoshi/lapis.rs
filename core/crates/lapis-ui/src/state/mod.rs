@@ -153,6 +153,9 @@ pub struct State {
     pub open: HashSet<String>,
     pub terminal: bool,
     pub focused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub scrolled_up: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    last_scrolled_up: bool,
+    pub pin_bottom: bool,
     pub voice: Option<f32>,
     pub level: Option<rune::Live<f32>>,
     pub files: crate::ui::media::Files,
@@ -197,8 +200,24 @@ impl State {
             groups: fallback(),
             machines: vec!["This Mac".into()],
             limit: 128,
+            pin_bottom: true,
             ..Self::default()
         }
+    }
+
+    pub fn thread_scroll_key(&self) -> String {
+        if self.data.selected.is_empty() {
+            "thread".into()
+        } else {
+            format!("thread-{}", self.data.selected)
+        }
+    }
+
+    pub fn scroll_thread_to_bottom(&mut self, tx: &mut Tx) {
+        self.scrolled_up
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.pin_bottom = false;
+        tx.scroll_to_bottom(self.thread_scroll_key());
     }
 
     pub fn current(&self) -> Option<&SessionInfo> {
@@ -426,6 +445,9 @@ impl State {
         if self.data.selected != id {
             self.swap_editor(&id);
             self.stream.reset();
+            self.scrolled_up
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.pin_bottom = true;
             self.seen.insert(id.clone());
             self.data.selected = id;
             self.data.history = Default::default();
@@ -439,6 +461,7 @@ impl State {
             tx.blur()
         } else {
             tx.focus_when_shown("composer", false);
+            tx.scroll_to_bottom_instant(self.thread_scroll_key());
         }
         tx.scroll_into_view(format!("session-{}", self.data.selected));
         tx.wake_after(Duration::from_millis(1));
@@ -461,7 +484,11 @@ impl State {
         if self.terminal {
             tx.blur();
         } else {
+            self.scrolled_up
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.pin_bottom = true;
             tx.focus_when_shown("composer", false);
+            tx.scroll_to_bottom_instant(self.thread_scroll_key());
         }
         self.next_read = 0.;
         tx.wake_after(Duration::from_millis(1));
@@ -547,7 +574,9 @@ impl State {
             self.slash_hidden = false;
             self.pending.insert(id);
             self.next_read = 0.;
-            tx.scroll_to_bottom("thread");
+            self.scrolled_up
+                .store(false, std::sync::atomic::Ordering::Release);
+            tx.scroll_to_bottom(self.thread_scroll_key());
             tx.wake_after(Duration::from_millis(1));
         }
     }
@@ -669,7 +698,19 @@ impl State {
                             self.last_work_sec = now_sec;
                         }
                         let changed = self.data.history != data.history || tick_sec;
+                        let had_items = !self.data.history.items.is_empty();
                         self.data.history = data.history;
+                        if self.pin_bottom
+                            && !self.terminal
+                            && (!self.data.history.items.is_empty() || !had_items)
+                        {
+                            self.scrolled_up
+                                .store(false, std::sync::atomic::Ordering::Release);
+                            tx.scroll_to_bottom_instant(self.thread_scroll_key());
+                            if !self.data.history.items.is_empty() {
+                                self.pin_bottom = false;
+                            }
+                        }
                         return changed;
                     }
                     Ok(mut data) => {
@@ -698,11 +739,15 @@ impl State {
                             return false;
                         }
                         self.offline.clear();
-                        if self.data.selected != data.selected {
+                        let session_changed = self.data.selected != data.selected;
+                        if session_changed {
                             if self.panel.as_ref().is_some_and(|p| !p.launcher) {
                                 self.dismiss(tx)
                             }
                             self.swap_editor(&data.selected);
+                            self.scrolled_up
+                                .store(false, std::sync::atomic::Ordering::Release);
+                            self.pin_bottom = true;
                             self.terminal = data.sessions.iter().any(|a| {
                                 a.id == data.selected
                                     && (a.harness == "shell" || a.view_mode == "terminal")
@@ -738,6 +783,13 @@ impl State {
                         let total_items = data.history.total;
                         self.data = data;
                         self.reconcile_optimistic(&selected, &items_clone, total_items);
+                        if self.pin_bottom && !self.terminal && !self.data.history.items.is_empty()
+                        {
+                            self.scrolled_up
+                                .store(false, std::sync::atomic::Ordering::Release);
+                            tx.scroll_to_bottom_instant(self.thread_scroll_key());
+                            self.pin_bottom = false;
+                        }
                         self.update_awake();
                     }
                     Err(e) => {
@@ -799,10 +851,13 @@ impl State {
         true
     }
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let away = self.scrolled_up.load(std::sync::atomic::Ordering::Acquire);
+        let mut changed = away != self.last_scrolled_up;
+        self.last_scrolled_up = away;
         if self.desktop.is_none() {
-            return false;
+            return changed;
         }
-        let mut changed = self.player.as_ref().is_some_and(|(_, p)| p.is_playing());
+        changed |= self.player.as_ref().is_some_and(|(_, p)| p.is_playing());
         while let Some(event) = self.desktop.as_ref().and_then(|d| d.events.try_recv().ok()) {
             changed |= self.apply(event, tx);
         }

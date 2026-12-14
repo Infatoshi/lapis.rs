@@ -47,16 +47,26 @@ pub(super) fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-fn strip_tag_block(input: &str, tag: &str) -> String {
+pub(super) fn strip_tag_block(input: &str, tag: &str) -> String {
     let mut out = input.to_string();
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
-    while let (Some(s), Some(e)) = (out.find(&open), out.find(&close)) {
-        if e + close.len() <= out.len() && s < e {
-            out.replace_range(s..e + close.len(), "");
+    while let Some(s) = out.find(&open) {
+        if let Some(rel_e) = out[s + open.len()..].find(&close) {
+            let end = s + open.len() + rel_e + close.len();
+            out.replace_range(s..end, "");
         } else {
             break;
         }
+    }
+    out
+}
+
+fn strip_tag_block_or_tail(input: &str, tag: &str) -> String {
+    let mut out = strip_tag_block(input, tag);
+    let open = format!("<{tag}>");
+    if let Some(s) = out.find(&open) {
+        out.truncate(s);
     }
     out
 }
@@ -180,12 +190,19 @@ pub(super) fn extract_agy_user_input(content: &str) -> (String, bool, String) {
     }
 
     let mut out = content.to_string();
+    if let Some(s) = out.find("<USER_REQUEST>") {
+        // Truncated before `</USER_REQUEST>`: keep body after the opening tag.
+        out = out[s + "<USER_REQUEST>".len()..].to_string();
+        if let Some(e) = out.find("</USER_REQUEST>") {
+            out.truncate(e);
+        }
+    }
     for tag in [
         "ADDITIONAL_METADATA",
         "USER_SETTINGS_CHANGE",
         "SYSTEM_MESSAGE",
     ] {
-        out = strip_tag_block(&out, tag);
+        out = strip_tag_block_or_tail(&out, tag);
     }
     let cleaned = out.trim().to_string();
     let (is_peer, peer_from, body) = detect_peer_message(&cleaned);
@@ -194,6 +211,84 @@ pub(super) fn extract_agy_user_input(content: &str) -> (String, bool, String) {
     } else {
         (cleaned, false, String::new())
     }
+}
+
+/// Cleans Claude Code / OMP user transcript entries by stripping injected
+/// `<system-reminder>`, `<local-command-caveat>`, and `<local-command-stdout>`
+/// blocks, formatting `<command-name>` slash commands cleanly, and summarizing
+/// `<task-notification>` / `<teammate-message>` payloads without leaking raw XML.
+pub(super) fn clean_claude_user_text(raw: &str) -> Option<(String, bool, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Format Claude slash-command records (`<command-name>/effort</command-name>...`).
+    if let Some(cmd) = extract_tag_inner(trimmed, "command-name") {
+        let args = extract_tag_inner(trimmed, "command-args").unwrap_or("");
+        let formatted = if args.is_empty() {
+            cmd.to_string()
+        } else {
+            format!("{cmd} {args}")
+        };
+        let cleaned = formatted.trim().to_string();
+        return (!cleaned.is_empty()).then_some((cleaned, false, String::new()));
+    }
+
+    // Summarize `<task-notification>` XML cleanly as a peer/subagent notice.
+    if trimmed.contains("<task-notification>") {
+        let sender = extract_tag_inner(trimmed, "task-id")
+            .map(clean_sender_token)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "subagent".into());
+        let summary = extract_tag_inner(trimmed, "summary")
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or_else(|| {
+                extract_tag_inner(trimmed, "status")
+                    .filter(|s| !s.is_empty())
+                    .map(|st| format!("Task {sender}: {st}"))
+            })
+            .unwrap_or_else(|| format!("Background task {sender} finished"));
+        return Some((summary, true, sender));
+    }
+
+    // Unwrap `<teammate-message teammate_id="...">body</teammate-message>`.
+    if let Some(start) = trimmed.find("<teammate-message")
+        && let Some(gt) = trimmed[start..].find('>')
+        && let Some(end) = trimmed[start + gt + 1..].find("</teammate-message>")
+    {
+        let header = &trimmed[start..start + gt];
+        let body = trimmed[start + gt + 1..start + gt + 1 + end].trim();
+        let sender = header
+            .find("teammate_id=\"")
+            .map(|p| {
+                let rest = &header[p + "teammate_id=\"".len()..];
+                rest.split('"').next().unwrap_or("teammate").to_string()
+            })
+            .unwrap_or_else(|| "teammate".into());
+        if !body.is_empty() {
+            return Some((body.to_string(), true, sender));
+        }
+        return None;
+    }
+
+    let mut out = trimmed.to_string();
+    for tag in [
+        "system-reminder",
+        "local-command-caveat",
+        "local-command-stdout",
+        "local-command-stderr",
+    ] {
+        out = strip_tag_block(&out, tag);
+    }
+    let cleaned = out.trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (is_peer, peer_from, body) = detect_peer_message(cleaned);
+    let final_text = body.trim().to_string();
+    (!final_text.is_empty()).then_some((final_text, is_peer, peer_from))
 }
 
 pub(super) fn parse_args_value(raw: Option<&Value>) -> Option<Value> {

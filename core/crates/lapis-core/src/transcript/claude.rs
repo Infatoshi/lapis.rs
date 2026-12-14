@@ -5,7 +5,7 @@ use super::tasks::{
     complete_task_by_stop_tool, finish_tool_call, is_background_command_tool,
     register_running_task_if_applicable,
 };
-use super::text::{detect_peer_message, parse_args_value, summarize_tool_call};
+use super::text::{clean_claude_user_text, parse_args_value, summarize_tool_call};
 use super::time::{extract_explicit_duration_ms, extract_record_timestamp};
 use super::{ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item, push_item};
 use serde_json::Value;
@@ -97,20 +97,21 @@ pub(super) fn parse_claude_or_omp_record(
 
     if role == "user" || rec_type == "user" {
         if let Some(text) = content.and_then(Value::as_str) {
-            let (is_peer, peer_from, cleaned) = detect_peer_message(text);
-            let explicit_steered = val.get("steered").and_then(Value::as_bool).unwrap_or(false)
-                || msg.get("attribution").and_then(Value::as_str) == Some("steer");
-            emit_prompt_item(
-                out,
-                state,
-                id,
-                cleaned,
-                is_peer,
-                peer_from,
-                explicit_steered,
-                ts,
-                ts_ms,
-            );
+            if let Some((cleaned, is_peer, peer_from)) = clean_claude_user_text(text) {
+                let explicit_steered = val.get("steered").and_then(Value::as_bool).unwrap_or(false)
+                    || msg.get("attribution").and_then(Value::as_str) == Some("steer");
+                emit_prompt_item(
+                    out,
+                    state,
+                    id,
+                    cleaned,
+                    is_peer,
+                    peer_from,
+                    explicit_steered,
+                    ts,
+                    ts_ms,
+                );
+            }
         } else if let Some(arr) = content.and_then(Value::as_array) {
             let mut prompt_parts: Vec<String> = Vec::new();
             for block in arr {
@@ -146,20 +147,22 @@ pub(super) fn parse_claude_or_omp_record(
             }
             if !prompt_parts.is_empty() {
                 let joined = prompt_parts.join("\n");
-                let (is_peer, peer_from, cleaned) = detect_peer_message(&joined);
-                let explicit_steered = val.get("steered").and_then(Value::as_bool).unwrap_or(false)
-                    || msg.get("attribution").and_then(Value::as_str) == Some("steer");
-                emit_prompt_item(
-                    out,
-                    state,
-                    id,
-                    cleaned,
-                    is_peer,
-                    peer_from,
-                    explicit_steered,
-                    ts,
-                    ts_ms,
-                );
+                if let Some((cleaned, is_peer, peer_from)) = clean_claude_user_text(&joined) {
+                    let explicit_steered =
+                        val.get("steered").and_then(Value::as_bool).unwrap_or(false)
+                            || msg.get("attribution").and_then(Value::as_str) == Some("steer");
+                    emit_prompt_item(
+                        out,
+                        state,
+                        id,
+                        cleaned,
+                        is_peer,
+                        peer_from,
+                        explicit_steered,
+                        ts,
+                        ts_ms,
+                    );
+                }
             }
         }
         return;

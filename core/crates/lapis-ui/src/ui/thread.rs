@@ -583,25 +583,36 @@ pub fn view(s: &State, width: f32) -> El {
     if !h.error.is_empty() {
         content = content.child(label(&h.error, 16., ACCENT).wrap().wrap_anywhere())
     }
+    let scroll_key = s.thread_scroll_key();
+    let scrolled_up_flag = s.scrolled_up.clone();
+    let wake = s.wake.clone();
+    let scroller = scrollbar(
+        col()
+            .key(scroll_key)
+            .grow(1.)
+            .w_full()
+            .min_h(0.)
+            .items_center()
+            .scroll(ScrollSpec { stick_bottom: true })
+            .chain_scroll_offset(move |pos: rune::ScrollPos| {
+                let dist = (pos.max[1] - pos.offset[1]).max(0.);
+                let away = pos.max[1] > 80. && dist > 140.;
+                if scrolled_up_flag.swap(away, std::sync::atomic::Ordering::AcqRel) != away
+                    && let Some(w) = &wake
+                {
+                    w();
+                }
+            })
+            .scroll_fade(rune::ScrollFade::feather(44.).with_end(rune::ScrollFade::feather(20.)))
+            .child(content),
+    );
     col()
         .w_full()
         .grow(1.)
         .min_h(0.)
         .items_center()
         .child(el().w_full().h(42.).window_drag())
-        .child(scrollbar(
-            col()
-                .key("thread")
-                .grow(1.)
-                .w_full()
-                .min_h(0.)
-                .items_center()
-                .scroll(ScrollSpec { stick_bottom: true })
-                .scroll_fade(
-                    rune::ScrollFade::feather(44.).with_end(rune::ScrollFade::feather(20.)),
-                )
-                .child(content),
-        ))
+        .child(scroller)
 }
 #[test]
 fn keyboard_chords_use_keycaps_and_inline_code_stays_whole() {

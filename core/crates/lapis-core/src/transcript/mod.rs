@@ -890,4 +890,202 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn strips_claude_xml_codex_directives_and_truncated_agy_tags() {
+        let dir =
+            std::env::temp_dir().join(format!("lapis_core_harness_clean_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // Claude: <system-reminder>, <local-command-caveat>, <command-name>, <task-notification>.
+        let claude_path = dir.join("claude.jsonl");
+        {
+            let mut f = File::create(&claude_path).unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"uuid":"u1","type":"user","message":{"role":"user","content":"<system-reminder>\nInternal instructions\n</system-reminder>"}})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"uuid":"u2","type":"user","message":{"role":"user","content":"<local-command-caveat>ignore me</local-command-caveat>"}})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"uuid":"u3","type":"user","message":{"role":"user","content":"<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>medium</command-args>"}})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"uuid":"u4","type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b3427upgn</task-id>\n<status>completed</status>\n<summary>Build finished cleanly</summary>\n</task-notification>"}})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"uuid":"u5","type":"user","message":{"role":"user","content":"<system-reminder>ctx</system-reminder>\nActual question"}})
+            )
+            .unwrap();
+        }
+        let claude = parse_transcript_file(&claude_path, Some("claude"), 50).unwrap();
+        assert_eq!(claude.items.len(), 3, "got: {:?}", claude.items);
+        assert_eq!(claude.items[0].text, "/effort medium");
+        assert_eq!(claude.items[1].text, "Build finished cleanly");
+        assert!(claude.items[1].is_peer);
+        assert_eq!(claude.items[2].text, "Actual question");
+
+        // Agy: unclosed <USER_REQUEST> + <ADDITIONAL_METADATA> + transient ERROR_MESSAGE retry.
+        let agy_path = dir.join("agy.jsonl");
+        {
+            let mut f = File::create(&agy_path).unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\nTruncated prompt body\n<ADDITIONAL_METADATA>\nlocal time"})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"step_index":1,"type":"ERROR_MESSAGE","error":"API error (attempt 1): HTTP 503 Unavailable"})
+            )
+            .unwrap();
+        }
+        let agy = parse_transcript_file(&agy_path, Some("agy"), 50).unwrap();
+        assert_eq!(agy.items.len(), 2, "got: {:?}", agy.items);
+        assert_eq!(agy.items[0].text, "Truncated prompt body");
+        assert_eq!(agy.items[1].kind, TranscriptKind::Tool);
+        assert_eq!(agy.items[1].title, "API Retry");
+
+        // Codex: prepended <environment_context> + embedded multi-line ::browser-complete directive.
+        let codex_path = dir.join("codex.jsonl");
+        {
+            let mut f = File::create(&codex_path).unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"id":"m1","type":"response_item","payload":{"role":"user","content":[{"text":"<environment_context><cwd>/tmp</cwd></environment_context>\nCheck sidebar"}]}})
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"id":"m2","type":"response_item","payload":{"role":"assistant","content":[{"text":"::browser-complete{title=\"Checked sidebar\"}\nDone checking."}]}})
+            )
+            .unwrap();
+        }
+        let codex = parse_transcript_file(&codex_path, Some("codex"), 50).unwrap();
+        assert_eq!(codex.items.len(), 3, "got: {:?}", codex.items);
+        assert_eq!(codex.items[0].text, "Check sidebar");
+        assert_eq!(codex.items[1].kind, TranscriptKind::Tool);
+        assert_eq!(codex.items[1].text, "Checked sidebar");
+        assert_eq!(codex.items[2].kind, TranscriptKind::Reply);
+        assert_eq!(codex.items[2].text, "Done checking.");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Scans the user's actual latest Codex, Agy, and Claude transcripts on disk
+    /// and fails if raw internal harness markup leaks into any Prompt or Reply.
+    /// Run via `./scripts/human_verify.sh`.
+    #[test]
+    #[ignore]
+    fn live_corpus_has_zero_leaked_harness_markup() {
+        use std::path::PathBuf;
+        fn collect_recent(
+            root: &Path,
+            max_depth: usize,
+            out: &mut Vec<(std::time::SystemTime, PathBuf)>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(root) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("jsonl") {
+                    if let Ok(m) = std::fs::metadata(&p)
+                        && let Ok(t) = m.modified()
+                    {
+                        out.push((t, p));
+                    }
+                } else if p.is_dir() && max_depth > 0 {
+                    collect_recent(&p, max_depth - 1, out);
+                }
+            }
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .expect("HOME set");
+        let suites: [(&str, PathBuf, usize); 3] = [
+            ("codex", home.join(".codex/sessions"), 4),
+            ("agy", home.join(".gemini/antigravity-cli/brain"), 4),
+            ("claude", home.join(".claude/projects"), 3),
+        ];
+        const FORBIDDEN: &[&str] = &[
+            "<system-reminder>",
+            "<local-command-caveat>",
+            "<command-name>",
+            "<USER_REQUEST>",
+            "<ADDITIONAL_METADATA>",
+            "<USER_SETTINGS_CHANGE>",
+            "<environment_context>",
+            "::browser-complete{",
+        ];
+        let mut checked = 0usize;
+        let mut leaks: Vec<String> = Vec::new();
+        for (harness, root, depth) in suites {
+            let mut files = Vec::new();
+            collect_recent(&root, depth, &mut files);
+            files.sort_by_key(|a| std::cmp::Reverse(a.0));
+            for (_, path) in files.into_iter().take(15) {
+                if harness == "agy"
+                    && path.file_name().and_then(|s| s.to_str()) != Some("transcript.jsonl")
+                {
+                    continue;
+                }
+                if let Ok(parsed) = parse_transcript_file(&path, Some(harness), 120) {
+                    checked += 1;
+                    for item in &parsed.items {
+                        if !matches!(item.kind, TranscriptKind::Prompt | TranscriptKind::Reply) {
+                            continue;
+                        }
+                        for needle in FORBIDDEN {
+                            if item.text.starts_with(needle)
+                                || (matches!(
+                                    *needle,
+                                    "<system-reminder>"
+                                        | "<local-command-caveat>"
+                                        | "::browser-complete{"
+                                ) && item.text.contains(needle)
+                                    && !item.text.contains("```")
+                                    && !item.text.contains('`'))
+                            {
+                                leaks.push(format!(
+                                    "{harness} {:?} item={} kind={:?} leaked={needle} snippet={:?}",
+                                    path.file_name().unwrap_or_default(),
+                                    item.id,
+                                    item.kind,
+                                    item.text.chars().take(120).collect::<String>()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "[corpus_audit] scanned {checked} real transcripts across codex/agy/claude, leaks={}",
+            leaks.len()
+        );
+        assert!(
+            leaks.is_empty(),
+            "leaked harness markup found:\n{}",
+            leaks.join("\n")
+        );
+    }
 }

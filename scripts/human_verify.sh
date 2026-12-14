@@ -11,6 +11,9 @@ cargo build --manifest-path "$ROOT/core/Cargo.toml" --bin lapisd
 echo "==> Running deterministic workspace + full-stack human E2E suite..."
 cargo test --manifest-path "$ROOT/core/Cargo.toml" --workspace
 
+echo "==> Auditing real Codex/Agy/Claude transcripts for leaked harness markup..."
+cargo test --manifest-path "$ROOT/core/Cargo.toml" -p lapis-core live_corpus_has_zero_leaked_harness_markup -- --ignored --nocapture
+
 echo "==> Running live real-harness human E2E (real Codex + real Agy)..."
 LAPIS_DAEMON_BIN="$ROOT/core/target/debug/lapisd" \
 LAPIS_E2E_SNAP_DIR="$SNAP_DIR" \

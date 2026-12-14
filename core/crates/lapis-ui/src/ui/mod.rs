@@ -460,6 +460,26 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
         root = root.child(list);
+    } else if !s.terminal
+        && s.panel.is_none()
+        && s.dialog.kind == crate::modals::Modal::Closed
+        && s.scrolled_up.load(std::sync::atomic::Ordering::Acquire)
+    {
+        let jump = row()
+            .key("scroll-bottom")
+            .role("button")
+            .label("Scroll to bottom")
+            .center()
+            .size(36., 36.)
+            .radius(18.)
+            .fill(c(0x2b2927))
+            .hover_fill(c(0x3a3733))
+            .border(0.9, c(0x524e48))
+            .shadow(0., 4., c(0x000000).alpha(0.38))
+            .anchored("compose-frame", rune::Side::Top, rune::Align::Center, 12.)
+            .child(icon(&DOWN, 18.).color(c(TEXT)))
+            .on_press(State::scroll_thread_to_bottom);
+        root = root.child(jump);
     }
     root
 }

@@ -245,7 +245,7 @@ pub(super) fn parse_agy_record(
         return;
     }
 
-    if kind == "ERROR" || kind == "error" {
+    if matches!(kind, "ERROR" | "error" | "ERROR_MESSAGE") {
         let msg = val
             .get("content")
             .or_else(|| val.get("message"))
@@ -254,15 +254,32 @@ pub(super) fn parse_agy_record(
             .unwrap_or("")
             .trim();
         if !msg.is_empty() {
-            let mut item = new_item(
-                format!("{step_id}:err"),
-                TranscriptKind::Error,
-                "Error".into(),
-                msg.to_string(),
-                ts,
-            );
-            item.status = "error".into();
-            push_item(out, state, item, ts_ms);
+            let lower = msg.to_ascii_lowercase();
+            let is_transient_retry = lower.contains("(attempt ")
+                || lower.contains("http 503")
+                || lower.contains("unavailable");
+            if is_transient_retry {
+                let mut item = new_item(
+                    format!("{step_id}:retry"),
+                    TranscriptKind::Tool,
+                    "API Retry".into(),
+                    msg.chars().take(180).collect(),
+                    ts,
+                );
+                item.tool_name = "retry".into();
+                item.status = "error".into();
+                push_item(out, state, item, ts_ms);
+            } else {
+                let mut item = new_item(
+                    format!("{step_id}:err"),
+                    TranscriptKind::Error,
+                    "Error".into(),
+                    msg.to_string(),
+                    ts,
+                );
+                item.status = "error".into();
+                push_item(out, state, item, ts_ms);
+            }
         }
     }
 }

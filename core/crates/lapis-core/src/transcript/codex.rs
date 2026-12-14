@@ -5,17 +5,40 @@ use super::tasks::{
     complete_task_by_stop_tool, finish_tool_call, is_background_command_tool,
     register_running_task_if_applicable, task_matches_id,
 };
-use super::text::{detect_peer_message, parse_args_value, summarize_tool_call, truncate_chars};
+use super::text::{
+    detect_peer_message, parse_args_value, strip_tag_block, summarize_tool_call, truncate_chars,
+};
 use super::time::{extract_explicit_duration_ms, extract_record_timestamp};
 use super::{ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item, push_item};
 use serde_json::Value;
 
-fn is_codex_boilerplate_user_text(text: &str) -> bool {
+fn clean_codex_user_text(text: &str) -> String {
     let t = text.trim_start();
-    t.starts_with("# AGENTS.md instructions")
-        || t.starts_with("<environment_context>")
-        || t.starts_with("<permissions instructions>")
-        || t.starts_with("<collaboration_mode>")
+    if t.starts_with("# AGENTS.md instructions") {
+        return String::new();
+    }
+    let mut out = text.to_string();
+    for tag in [
+        "environment_context",
+        "permissions instructions",
+        "collaboration_mode",
+        "turn_aborted",
+        "user_instructions",
+        "instructions",
+        "subagent_notification",
+        "skill",
+    ] {
+        out = strip_tag_block(&out, tag);
+    }
+    let cleaned = out.trim();
+    if cleaned.starts_with("<permissions instructions>")
+        || cleaned.starts_with("<environment_context>")
+        || cleaned.starts_with("<collaboration_mode>")
+        || cleaned.starts_with("<turn_aborted>")
+    {
+        return String::new();
+    }
+    cleaned.to_string()
 }
 
 /// Parses standalone Codex internal commentary directives such as
@@ -376,10 +399,11 @@ pub(super) fn parse_codex_record(
                     && !text.trim().is_empty()
                 {
                     if role == "user" {
-                        if is_codex_boilerplate_user_text(text) {
+                        let stripped = clean_codex_user_text(text);
+                        if stripped.is_empty() {
                             continue;
                         }
-                        let (is_peer, peer_from, cleaned) = detect_peer_message(text);
+                        let (is_peer, peer_from, cleaned) = detect_peer_message(&stripped);
                         emit_prompt_item(
                             out,
                             state,
@@ -393,18 +417,27 @@ pub(super) fn parse_codex_record(
                         );
                     } else {
                         let reply_id = format!("{id}:{c_idx}");
-                        let reply_text = text.trim().to_string();
-                        if let Some((tool_label, headline)) = parse_codex_directive(&reply_text) {
-                            let mut item = new_item(
-                                format!("{reply_id}:directive"),
-                                TranscriptKind::Tool,
-                                tool_label.clone(),
-                                headline,
-                                ts.clone(),
-                            );
-                            item.tool_name = tool_label;
-                            item.status = "done".into();
-                            push_item(out, state, item, ts_ms);
+                        let mut prose_lines: Vec<&str> = Vec::new();
+                        let mut dir_idx = 0usize;
+                        for line in text.lines() {
+                            if let Some((tool_label, headline)) = parse_codex_directive(line) {
+                                let mut item = new_item(
+                                    format!("{reply_id}:directive:{dir_idx}"),
+                                    TranscriptKind::Tool,
+                                    tool_label.clone(),
+                                    headline,
+                                    ts.clone(),
+                                );
+                                dir_idx += 1;
+                                item.tool_name = tool_label;
+                                item.status = "done".into();
+                                push_item(out, state, item, ts_ms);
+                            } else {
+                                prose_lines.push(line);
+                            }
+                        }
+                        let reply_text = prose_lines.join("\n").trim().to_string();
+                        if reply_text.is_empty() {
                             continue;
                         }
                         let item = new_item(
