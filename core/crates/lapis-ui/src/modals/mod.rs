@@ -364,6 +364,7 @@ impl State {
             }
             "Toggle Sidebar" => {
                 self.config.sidebar_visible = !self.config.sidebar_visible;
+                tx.animated();
                 self.save(&["sidebarVisible"]);
             }
             "Increase Text Size" => self.scale(1),

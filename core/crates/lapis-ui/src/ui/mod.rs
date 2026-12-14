@@ -3,7 +3,7 @@ pub(crate) mod media;
 pub mod thread;
 use crate::{State, panels, state::canonical};
 pub use rune::{Color, El, Icon, TextStyle, Tx, col, el, icon, row, text};
-use rune::{Cx, ScrollSpec};
+use rune::{Cx, ScrollSpec, tok::motion};
 use rune_kit_core::{ScrollBar, ScrollBarStyle};
 
 pub const TEXT: u32 = 0xeeeae1;
@@ -368,13 +368,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         stage = col().h_full().child(stage.h(0.)).child(previews);
     }
-    let mut root = row().w_full().h_full().fill(c(surface)).key("workspace");
-    if s.config.sidebar_visible {
-        root = root
-            .child(col().w(260.).h_full().fill(c(SIDE)).child(sidebar(s)))
-            .child(el().w(1.).h_full().fill(c(0x282725)));
-    }
-    root = root.child(col().grow(1.).h_full().min_w(0.).child(stage));
+    let open = s.config.sidebar_visible;
+    let drawer = el()
+        .key("sidebar-drawer")
+        .w(if open { 261. } else { 0. })
+        .min_w(0.)
+        .h_full()
+        .clip_rounded(0.)
+        .motion(motion::SNAPPY)
+        .child(
+            row()
+                .key("sidebar-track")
+                .absolute(if open { 0. } else { -261. }, 0.)
+                .w(261.)
+                .h_full()
+                .motion(motion::SNAPPY)
+                .child(col().w(260.).h_full().fill(c(SIDE)).child(sidebar(s)))
+                .child(el().w(1.).h_full().fill(c(0x282725))),
+        );
+    let mut root = row()
+        .w_full()
+        .h_full()
+        .fill(c(surface))
+        .key("workspace")
+        .child(drawer)
+        .child(
+            col()
+                .key("stage-slot")
+                .grow(1.)
+                .h_full()
+                .min_w(0.)
+                .hold_landing_width()
+                .motion(motion::SNAPPY)
+                .child(stage),
+        );
     if let Some(p) = &s.panel {
         root = root.child(panels::view(s, p, h))
     }

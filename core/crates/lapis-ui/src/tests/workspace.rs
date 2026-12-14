@@ -527,3 +527,48 @@ fn wheel_scrolls_terminal_and_mirrored_pane_resizes() {
         "expected scroll-up wheel event to emit negative Q::Scroll delta, got {up:?}"
     );
 }
+
+#[test]
+fn sidebar_toggle_slides_smoothly_and_settles_full_bleed() {
+    let mut rt = app();
+    rt.settle_all();
+    rt.frame(0.01);
+    assert_eq!(rt.presented("sidebar-drawer").unwrap().0[2], 261.);
+    assert_eq!(rt.presented("stage-slot").unwrap().0[0], 261.);
+
+    press(&mut rt, Key::Command('b'));
+    let mid_w = rt.presented("sidebar-drawer").unwrap().0[2];
+    assert!(
+        mid_w > 1. && mid_w < 260.,
+        "expected sidebar-drawer to animate mid-flight, got {mid_w}"
+    );
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    assert!(
+        rt.presented("sidebar-drawer").unwrap().0[2] < 0.5,
+        "expected sidebar-drawer to settle closed"
+    );
+    assert!(
+        rt.presented("stage-slot").unwrap().0[0] < 0.5,
+        "expected stage-slot to settle full-bleed at x=0"
+    );
+
+    press(&mut rt, Key::Command('b'));
+    let open_mid = rt.presented("sidebar-drawer").unwrap().0[2];
+    assert!(
+        open_mid > 1. && open_mid < 260.,
+        "expected sidebar-drawer to animate opening, got {open_mid}"
+    );
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    assert!(
+        (rt.presented("sidebar-drawer").unwrap().0[2] - 261.).abs() < 0.5,
+        "expected sidebar-drawer to settle open at 261"
+    );
+    assert!(
+        (rt.presented("stage-slot").unwrap().0[0] - 261.).abs() < 0.5,
+        "expected stage-slot to settle at x=261"
+    );
+}
