@@ -114,13 +114,8 @@ pub fn card(s: &State, item: &lapis_core::TranscriptItem, width: f32) -> El {
         label(&path, 14., SOFT)
             .truncate_middle()
             .on_press(move |s: &mut State| {
-                if s.desktop.is_some() && !cfg!(test) && s.files.contains(Path::new(&path)) {
-                    let path = path.clone();
-                    std::thread::spawn(move || {
-                        std::process::Command::new("qlmanage")
-                            .args(["-p", &path])
-                            .status()
-                    });
+                if s.desktop.is_some() && !cfg!(test) {
+                    s.open_link(&path);
                 }
             }),
     )

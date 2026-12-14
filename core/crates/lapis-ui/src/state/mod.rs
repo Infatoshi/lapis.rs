@@ -175,6 +175,8 @@ pub struct State {
     pub config_loaded: bool,
     awake: responses::Awake,
     pub notice: String,
+    #[cfg(test)]
+    pub last_opened_plan: Option<crate::open_target::OpenPlan>,
     pub sample_elapsed: Option<u64>,
     uploads: Option<uploads::Worker>,
     pub desktop: Option<Desktop>,
@@ -218,6 +220,39 @@ impl State {
             .store(false, std::sync::atomic::Ordering::Release);
         self.pin_bottom = false;
         tx.scroll_to_bottom(self.thread_scroll_key());
+    }
+
+    pub fn open_link(&mut self, url: &str) {
+        let cwd = self.current().map(|s| s.cwd.as_str());
+        let plan = if cfg!(test) {
+            crate::open_target::plan_open_for_tooltip(url, cwd, &self.config.editor)
+        } else {
+            crate::open_target::plan_open(url, cwd, &self.config.editor)
+        };
+        #[cfg(test)]
+        {
+            self.last_opened_plan = Some(plan.clone());
+        }
+        if let Some(msg) = crate::open_target::execute_plan(&plan) {
+            self.notice = msg;
+        }
+    }
+
+    pub fn secondary_link(&mut self, url: &str, tx: &mut Tx) {
+        let cwd = self.current().map(|s| s.cwd.as_str());
+        if let Some((path, _)) = crate::open_target::parse_local_target(url, cwd) {
+            let plan = crate::open_target::OpenPlan::FinderReveal { path };
+            #[cfg(test)]
+            {
+                self.last_opened_plan = Some(plan.clone());
+            }
+            if let Some(msg) = crate::open_target::execute_plan(&plan) {
+                self.notice = msg;
+            }
+        } else {
+            tx.copy(url.to_string());
+            self.notice = "Copied link".into();
+        }
     }
 
     pub fn current(&self) -> Option<&SessionInfo> {

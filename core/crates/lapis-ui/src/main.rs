@@ -2,6 +2,7 @@
 
 mod daemon;
 mod modals;
+mod open_target;
 mod terminal;
 use modals::panels;
 use state::picker;

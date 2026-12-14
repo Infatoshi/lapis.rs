@@ -1086,3 +1086,111 @@ fn switching_sessions_lands_at_bottom_and_scroll_bottom_button_works() {
     );
     assert!(rt.find("scroll-bottom").is_none());
 }
+
+#[test]
+fn markdown_links_and_bare_paths_are_clickable_and_route_safely() {
+    use crate::open_target::OpenPlan;
+    let mut s = State::new();
+    scenes::showcase(&mut s);
+    let template = s.data.history.items[0].clone();
+    let reply = lapis_core::TranscriptItem {
+        id: "links-reply".into(),
+        kind: lapis_core::TranscriptKind::Reply,
+        title: "Assistant".into(),
+        text: "See [GitHub](https://github.com/Infatoshi/lapis.rs), [thread.rs](file:///Users/infatoshi/dev/lapis.rs/core/crates/lapis-ui/src/ui/thread.rs#L124-L148), [clip.mp3](file:///tmp/clip.mp3), bare https://example.com/docs and /Users/infatoshi/dev/lapis.rs/README.md.".into(),
+        ..template
+    };
+    s.data.history.items = vec![reply];
+    s.data.history.total = 1;
+    let mut rt = application().with_state(s).headless_runtime(
+        (1120., 800.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    rt.frame(0.);
+
+    let links: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|el| el.role == "link")
+        .collect();
+    assert!(
+        links.len() >= 5,
+        "expected >= 5 clickable links (md web, md file, md audio, bare url, bare path), got {}: {:?}",
+        links.len(),
+        links
+            .iter()
+            .map(|e| (&e.text, &e.label))
+            .collect::<Vec<_>>()
+    );
+
+    // Click the audio link -> must route to QuickLook, never Apple Music.
+    let audio_el = links
+        .iter()
+        .find(|el| {
+            el.text.as_deref() == Some("clip.mp3")
+                || el.label.as_deref().is_some_and(|l| l.contains("clip.mp3"))
+        })
+        .expect("clip.mp3 link element");
+    let ax = audio_el.rect[0] + audio_el.rect[2] * 0.5;
+    let ay = audio_el.rect[1] + audio_el.rect[3] * 0.5;
+    rt.pointer_down(ax, ay);
+    rt.pointer_up(ax, ay);
+    rt.frame(0.05);
+    assert!(
+        matches!(rt.state.last_opened_plan, Some(OpenPlan::QuickLook { .. })),
+        "expected QuickLook plan on audio click, got {:?}",
+        rt.state.last_opened_plan
+    );
+
+    // Click the file:// code link -> must route to configured Editor with line 124.
+    let code_el = links
+        .iter()
+        .find(|el| {
+            el.text.as_deref() == Some("thread.rs")
+                || el.label.as_deref().is_some_and(|l| l.contains("thread.rs"))
+        })
+        .expect("thread.rs link element");
+    let cx = code_el.rect[0] + code_el.rect[2] * 0.5;
+    let cy = code_el.rect[1] + code_el.rect[3] * 0.5;
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.1);
+    assert!(
+        matches!(
+            rt.state.last_opened_plan,
+            Some(OpenPlan::Editor {
+                line: Some(124),
+                ..
+            })
+        ),
+        "expected Editor line 124 plan on code click, got {:?}",
+        rt.state.last_opened_plan
+    );
+
+    if let Ok(path) = std::env::var("LAPIS_TEST_LINKS_SNAP") {
+        let mut snap_state = State::new();
+        scenes::showcase(&mut snap_state);
+        snap_state.data.history.items = rt.state.data.history.items.clone();
+        snap_state.data.history.total = 1;
+        let cfg = rune::tooling::HeadlessStepperConfig {
+            size: Some((1120., 700.)),
+            scale: 2.0,
+            dark: true,
+            ..Default::default()
+        };
+        if let Ok(mut stepper) = application().with_state(snap_state).headless_stepper(cfg)
+            && let Ok((frame, _)) = stepper.step_and_read_rgba()
+            && let Ok(file) = std::fs::File::create(&path)
+        {
+            let mut enc = png::Encoder::new(file, frame.width, frame.height);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            if let Ok(mut w) = enc.write_header() {
+                let _ = w.write_image_data(&frame.bytes);
+            }
+        }
+    }
+}
