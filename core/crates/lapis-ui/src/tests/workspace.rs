@@ -536,36 +536,64 @@ fn sidebar_toggle_slides_smoothly_and_settles_full_bleed() {
     assert_eq!(rt.presented("sidebar-drawer").unwrap().0[2], 261.);
     assert_eq!(rt.presented("stage-slot").unwrap().0[0], 261.);
 
+    // Close: drawer width, stage x, and composer x must decrease monotonically with zero bounce.
     press(&mut rt, Key::Command('b'));
-    let mid_w = rt.presented("sidebar-drawer").unwrap().0[2];
+    let mut prev_w = rt.presented("sidebar-drawer").unwrap().0[2];
+    let mut prev_cx = rt.presented("compose-frame").unwrap().0[0];
     assert!(
-        mid_w > 1. && mid_w < 260.,
-        "expected sidebar-drawer to animate mid-flight, got {mid_w}"
+        prev_w > 1. && prev_w < 260.,
+        "expected sidebar-drawer to animate mid-flight, got {prev_w}"
     );
-    for _ in 0..45 {
+    for _ in 0..20 {
         rt.frame(1. / 60.);
+        let w = rt.presented("sidebar-drawer").unwrap().0[2];
+        let cx = rt.presented("compose-frame").unwrap().0[0];
+        assert!(
+            w <= prev_w + 1e-3 && w >= -1e-3,
+            "drawer bounced: {prev_w} -> {w}"
+        );
+        assert!(
+            cx <= prev_cx + 1e-3,
+            "composer bounced while closing: {prev_cx} -> {cx}"
+        );
+        prev_w = w;
+        prev_cx = cx;
     }
     assert!(
-        rt.presented("sidebar-drawer").unwrap().0[2] < 0.5,
-        "expected sidebar-drawer to settle closed"
+        prev_w < 0.5,
+        "expected sidebar-drawer to settle closed, got {prev_w}"
     );
     assert!(
         rt.presented("stage-slot").unwrap().0[0] < 0.5,
         "expected stage-slot to settle full-bleed at x=0"
     );
 
+    // Reopen: drawer width and composer x must increase monotonically with zero bounce.
     press(&mut rt, Key::Command('b'));
-    let open_mid = rt.presented("sidebar-drawer").unwrap().0[2];
+    let mut prev_w = rt.presented("sidebar-drawer").unwrap().0[2];
+    let mut prev_cx = rt.presented("compose-frame").unwrap().0[0];
     assert!(
-        open_mid > 1. && open_mid < 260.,
-        "expected sidebar-drawer to animate opening, got {open_mid}"
+        prev_w > 1. && prev_w < 260.,
+        "expected sidebar-drawer to animate opening, got {prev_w}"
     );
-    for _ in 0..45 {
+    for _ in 0..20 {
         rt.frame(1. / 60.);
+        let w = rt.presented("sidebar-drawer").unwrap().0[2];
+        let cx = rt.presented("compose-frame").unwrap().0[0];
+        assert!(
+            w >= prev_w - 1e-3 && w <= 261. + 1e-3,
+            "drawer bounced opening: {prev_w} -> {w}"
+        );
+        assert!(
+            cx >= prev_cx - 1e-3,
+            "composer bounced while opening: {prev_cx} -> {cx}"
+        );
+        prev_w = w;
+        prev_cx = cx;
     }
     assert!(
-        (rt.presented("sidebar-drawer").unwrap().0[2] - 261.).abs() < 0.5,
-        "expected sidebar-drawer to settle open at 261"
+        (prev_w - 261.).abs() < 0.5,
+        "expected sidebar-drawer to settle open at 261, got {prev_w}"
     );
     assert!(
         (rt.presented("stage-slot").unwrap().0[0] - 261.).abs() < 0.5,

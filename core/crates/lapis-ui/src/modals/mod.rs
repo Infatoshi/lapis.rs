@@ -365,6 +365,10 @@ impl State {
             "Toggle Sidebar" => {
                 self.config.sidebar_visible = !self.config.sidebar_visible;
                 tx.animated();
+                tx.motion_curve(rune::Curve::tween(
+                    0.18,
+                    rune::Easing::cubic(0.2, 0.9, 0.2, 1.0),
+                ));
                 self.save(&["sidebarVisible"]);
             }
             "Increase Text Size" => self.scale(1),
