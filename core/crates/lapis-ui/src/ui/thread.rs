@@ -412,46 +412,25 @@ pub fn view(s: &State, width: f32) -> El {
     if !h.error.is_empty() {
         content = content.child(label(&h.error, 16., ACCENT).wrap().wrap_anywhere())
     }
-    let mut pane = col().w_full().grow(1.).min_h(0.).items_center();
-    if let Some(session) = s.current() {
-        pane = pane.child(
-            row().w_full().h(42.).center().window_drag().child(
-                row()
-                    .w(width)
-                    .h_full()
-                    .center_y()
-                    .gap(12.)
-                    .key("thread-context")
-                    .child(
-                        strong(&session.title, 14., TEXT)
-                            .max_w(width * 0.36)
-                            .truncate(),
-                    )
-                    .child(
-                        label(shorten(&session.cwd), 13., DIM)
-                            .min_w(0.)
-                            .grow(1.)
-                            .truncate_middle(),
-                    )
-                    .child(
-                        label(s.model_name(), 13., SOFT)
-                            .max_w(width * 0.35)
-                            .truncate(),
-                    ),
-            ),
-        );
-    }
-    pane.child(scrollbar(
-        col()
-            .key("thread")
-            .grow(1.)
-            .w_full()
-            .min_h(0.)
-            .items_center()
-            .scroll(ScrollSpec { stick_bottom: true })
-            .scroll_fade(rune::ScrollFade::feather(44.).with_end(rune::ScrollFade::feather(20.)))
-            .child(content),
-    ))
+    col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .items_center()
+        .child(el().w_full().h(28.).window_drag())
+        .child(scrollbar(
+            col()
+                .key("thread")
+                .grow(1.)
+                .w_full()
+                .min_h(0.)
+                .items_center()
+                .scroll(ScrollSpec { stick_bottom: true })
+                .scroll_fade(
+                    rune::ScrollFade::feather(44.).with_end(rune::ScrollFade::feather(20.)),
+                )
+                .child(content),
+        ))
 }
 #[test]
 fn keyboard_chords_use_keycaps_and_inline_code_stays_whole() {

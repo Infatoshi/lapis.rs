@@ -379,7 +379,7 @@ fn picker_matches_trigger_and_ring_is_larger_than_dot() {
     let mut rt = app();
     assert_eq!(rt.presented("working-lapis.rs").unwrap().0[2], 6.);
     assert_eq!(rt.presented("unseen-lapis-studio").unwrap().0[2], 7.);
-    assert!(rt.find("thread-context").is_some());
+    assert!(rt.find("thread-context").is_none());
     press(&mut rt, Key::Command('j'));
     rt.settle_all();
     let [menu_x, y, _, h] = rt.presented("model-list").unwrap().0;
