@@ -1,7 +1,9 @@
-use super::{MAX_DISCOVERED_MEDIA, MEDIA_EXTENSIONS, ParseState, ParsedTranscript, TranscriptKind, new_item, push_item};
+use super::{
+    MAX_DISCOVERED_MEDIA, MEDIA_EXTENSIONS, ParseState, ParsedTranscript, TranscriptKind, new_item,
+    push_item,
+};
 use std::env;
 use std::path::PathBuf;
-
 
 pub(super) fn has_media_extension(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
@@ -29,11 +31,7 @@ pub(super) fn resolve_existing_media_path(raw: &str) -> Option<PathBuf> {
     } else {
         return None;
     };
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
-    }
+    if path.is_file() { Some(path) } else { None }
 }
 
 fn extract_media_candidates_from_reply(text: &str) -> Vec<(String, String)> {
@@ -53,13 +51,13 @@ fn extract_media_candidates_from_reply(text: &str) -> Vec<(String, String)> {
                     && bytes[after_bracket] == b'('
                     && let Some(close_paren) = text[after_bracket + 1..].find(')')
                 {
-                        let target_start = after_bracket + 1;
-                        let target_end = target_start + close_paren;
-                        let label = text[label_start..label_end].trim();
-                        let target = text[target_start..target_end].trim();
-                        if is_image || target.starts_with("file://") || has_media_extension(target) {
-                            found.push((target.to_string(), label.to_string()));
-                        }
+                    let target_start = after_bracket + 1;
+                    let target_end = target_start + close_paren;
+                    let label = text[label_start..label_end].trim();
+                    let target = text[target_start..target_end].trim();
+                    if is_image || target.starts_with("file://") || has_media_extension(target) {
+                        found.push((target.to_string(), label.to_string()));
+                    }
                     i = target_end + 1;
                     continue;
                 }
@@ -71,12 +69,16 @@ fn extract_media_candidates_from_reply(text: &str) -> Vec<(String, String)> {
     // 2. Bare /... or ~/... tokens
     for raw_tok in text.split_whitespace() {
         let trimmed = raw_tok.trim_matches(|c: char| {
-            matches!(c, '(' | '[' | '<' | '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';' | '.')
+            matches!(
+                c,
+                '(' | '[' | '<' | '"' | '\'' | '`' | ')' | ']' | '>' | ',' | ';' | '.'
+            )
         });
         let candidate = if let Some(pos) = trimmed.find("~/") {
             &trimmed[pos..]
         } else if let Some(pos) = trimmed.find('/') {
-            if pos == 0 || trimmed.as_bytes()[pos - 1] == b':' || trimmed[..pos].ends_with("file:/") {
+            if pos == 0 || trimmed.as_bytes()[pos - 1] == b':' || trimmed[..pos].ends_with("file:/")
+            {
                 if let Some(stripped) = trimmed.strip_prefix("file://") {
                     stripped
                 } else {

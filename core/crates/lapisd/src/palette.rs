@@ -10,8 +10,6 @@ const CATEGORY_PALETTE: [&str; 8] = [
     "#9ba5b2", // grey
 ];
 
-
-
 pub fn named_category_color(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "blue" => Some("#6fa6ff"),

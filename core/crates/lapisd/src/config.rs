@@ -90,17 +90,61 @@ pub fn save_config(cfg: &LapisConfigDto) -> Result<LapisConfigDto, String> {
 }
 
 pub fn save_config_to(cfg: &LapisConfigDto, next_path: &Path) -> Result<LapisConfigDto, String> {
-    let parent = next_path
-        .parent()
-        .ok_or_else(|| format!("invalid config path: {}", next_path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|e| format!("create config dir {}: {e}", parent.display()))?;
-
     let mut out = cfg.clone();
     out.config_path = next_path.to_string_lossy().into_owned();
 
-    let encoded = serde_json::to_string_pretty(&out)
-        .map_err(|e| format!("serialize config: {e}"))?;
+    let fields = serde_json::to_value(&out).map_err(|e| e.to_string())?;
+    merge_config(next_path, fields.as_object().unwrap())?;
+    Ok(out)
+}
+
+pub fn patch_config(changes: &serde_json::Map<String, Value>) -> Result<LapisConfigDto, String> {
+    let path = config_file_path();
+    merge_config(&path, changes)?;
+    Ok(load_config())
+}
+
+pub fn save_category_colors(cfg: &LapisConfigDto, keys: &[&str]) -> Result<LapisConfigDto, String> {
+    let mut colors = load_config().category_colors;
+    for &name in keys {
+        if let Some(color) = cfg.category_colors.get(name) {
+            colors.insert(name.to_owned(), color.clone());
+        } else {
+            colors.remove(name);
+        }
+    }
+    patch_config(&serde_json::Map::from_iter([(
+        "categoryColors".into(),
+        serde_json::json!(colors),
+    )]))
+}
+
+fn read_existing(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn merge_config(next_path: &Path, fields: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let parent = next_path.parent().ok_or("invalid config path")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let original = read_existing(next_path)?;
+    let mut root: serde_json::Map<String, Value> =
+        serde_json::from_slice(original.as_deref().unwrap_or(b"{}"))
+            .map_err(|e| format!("invalid existing config: {e}"))?;
+    // Validate field names and types against the wire DTO without filling
+    // unrelated settings (which may be inherited from the legacy config).
+    let mut check = serde_json::to_value(LapisConfigDto::default()).map_err(|e| e.to_string())?;
+    for (key, value) in fields {
+        *check
+            .get_mut(key)
+            .ok_or_else(|| format!("unknown setting {key}"))? = value.clone();
+        root.insert(key.clone(), value.clone());
+    }
+    serde_json::from_value::<LapisConfigDto>(check).map_err(|e| e.to_string())?;
+    let encoded =
+        serde_json::to_string_pretty(&root).map_err(|e| format!("serialize config: {e}"))?;
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -126,6 +170,9 @@ pub fn save_config_to(cfg: &LapisConfigDto, next_path: &Path) -> Result<LapisCon
             .and_then(|_| file.write_all(b"\n"))
             .and_then(|_| file.sync_all())
             .map_err(|e| format!("write temp config {}: {e}", tmp_path.display()))?;
+        if read_existing(next_path)? != original {
+            return Err("Config changed during save. Please retry.".into());
+        }
         fs::rename(&tmp_path, next_path).map_err(|e| {
             format!(
                 "rename {} -> {}: {e}",
@@ -139,8 +186,7 @@ pub fn save_config_to(cfg: &LapisConfigDto, next_path: &Path) -> Result<LapisCon
     if write_res.is_err() {
         let _ = fs::remove_file(&tmp_path);
     }
-    write_res?;
-    Ok(out)
+    write_res
 }
 
 fn normalize_reading_size(raw: u64) -> u16 {
@@ -490,8 +536,14 @@ mod tests {
         assert_eq!(cfg.reading_size, 17);
         assert_eq!(cfg.reading_width, 82);
         assert!(!cfg.visual_all);
-        assert_eq!(cfg.category_colors.get("apps").map(String::as_str), Some("#6fa6ff"));
-        assert_eq!(cfg.category_colors.get("infra").map(String::as_str), Some("#71cf8a"));
+        assert_eq!(
+            cfg.category_colors.get("apps").map(String::as_str),
+            Some("#6fa6ff")
+        );
+        assert_eq!(
+            cfg.category_colors.get("infra").map(String::as_str),
+            Some("#71cf8a")
+        );
         assert_eq!(cfg.config_path, next_path.to_string_lossy());
 
         // Also check base-only reading_size passthrough.
@@ -519,6 +571,30 @@ mod tests {
     }
 
     #[test]
+    fn saving_preserves_unknown_fields_and_patch_keeps_hand_edits() {
+        let dir = temp_dir("merge");
+        let path = dir.join("lapis.json");
+        fs::write(&path, r#"{"future":{"list":[1,true]}}"#).unwrap();
+        save_config_to(&LapisConfigDto::default(), &path).unwrap();
+        let mut edited: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(edited["future"]["list"], serde_json::json!([1, true]));
+        edited["readingSize"] = Value::from(22);
+        fs::write(&path, edited.to_string()).unwrap();
+        merge_config(
+            &path,
+            &serde_json::Map::from_iter([("sidebarVisible".into(), Value::Bool(false))]),
+        )
+        .unwrap();
+        let reloaded = load_config_from(None, &path);
+        assert_eq!(reloaded.reading_size, 22);
+        assert!(!reloaded.sidebar_visible);
+        fs::write(&path, "{").unwrap();
+        assert!(save_config_to(&reloaded, &path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn saves_atomically_with_0600_permissions() {
         let dir = temp_dir("save");
         let next_path = dir.join("nested").join("lapis.json");
@@ -538,7 +614,10 @@ mod tests {
 
         let reloaded = load_config_from(None, &next_path);
         assert_eq!(reloaded.window_theme, "midnight");
-        assert_eq!(reloaded.category_colors.get("gpu").map(String::as_str), Some("#b69cff"));
+        assert_eq!(
+            reloaded.category_colors.get("gpu").map(String::as_str),
+            Some("#b69cff")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

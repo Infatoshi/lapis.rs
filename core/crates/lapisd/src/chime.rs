@@ -123,8 +123,8 @@ pub fn synthesize_chime_wav(kind: &str, out_path: &Path) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("create chime dir {}: {e}", parent.display()))?;
     }
-    let mut file = File::create(out_path)
-        .map_err(|e| format!("create chime {}: {e}", out_path.display()))?;
+    let mut file =
+        File::create(out_path).map_err(|e| format!("create chime {}: {e}", out_path.display()))?;
     file.write_all(&pcm_bytes)
         .map_err(|e| format!("write chime {}: {e}", out_path.display()))?;
     Ok(())
@@ -158,7 +158,6 @@ mod tests {
         let _ = fs::remove_file(&needs_wav);
         let _ = fs::remove_file(&finished_wav);
     }
-
 
     #[test]
     fn sanitize_and_play_helper_exist() {

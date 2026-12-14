@@ -227,11 +227,9 @@ fn is_currently_mid_turn(out: &ParsedTranscript, state: &ParseState) -> bool {
         .iter()
         .rposition(|i| i.kind == TranscriptKind::Reply);
     match (last_prompt, last_reply) {
-        (Some(p), Some(r)) if r > p => {
-            out.items[r + 1..]
-                .iter()
-                .any(|i| matches!(i.kind, TranscriptKind::Thinking | TranscriptKind::Tool))
-        }
+        (Some(p), Some(r)) if r > p => out.items[r + 1..]
+            .iter()
+            .any(|i| matches!(i.kind, TranscriptKind::Thinking | TranscriptKind::Tool)),
         (Some(p), _) => out.items[p + 1..]
             .iter()
             .any(|i| matches!(i.kind, TranscriptKind::Thinking | TranscriptKind::Tool)),
@@ -372,8 +370,10 @@ fn finalize_transcript(out: &mut ParsedTranscript, state: &mut ParseState) {
     // 1. Fill fallback step durations from subsequent timestamps where missing.
     let len = out.items.len();
     for i in 0..len {
-        if !matches!(out.items[i].kind, TranscriptKind::Tool | TranscriptKind::Thinking)
-            || out.items[i].duration_ms > 0
+        if !matches!(
+            out.items[i].kind,
+            TranscriptKind::Tool | TranscriptKind::Thinking
+        ) || out.items[i].duration_ms > 0
         {
             continue;
         }
@@ -408,7 +408,12 @@ fn finalize_transcript(out: &mut ParsedTranscript, state: &mut ParseState) {
     };
 
     let trailing_steps: Vec<usize> = (trailing_after_reply..len)
-        .filter(|&idx| matches!(out.items[idx].kind, TranscriptKind::Thinking | TranscriptKind::Tool))
+        .filter(|&idx| {
+            matches!(
+                out.items[idx].kind,
+                TranscriptKind::Thinking | TranscriptKind::Tool
+            )
+        })
         .collect();
 
     let has_trailing_steps = !trailing_steps.is_empty();
@@ -489,7 +494,6 @@ fn finalize_transcript(out: &mut ParsedTranscript, state: &mut ParseState) {
         }
     };
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -751,7 +755,8 @@ mod tests {
 
     #[test]
     fn detects_terminal_errors_and_ignores_active_spinners() {
-        let old_error_resolved = "❯ old task\nAPI Error: 500 Internal error\n❯ new task\nAll tests passed.\n";
+        let old_error_resolved =
+            "❯ old task\nAPI Error: 500 Internal error\n❯ new task\nAll tests passed.\n";
         assert_eq!(detect_terminal_error(old_error_resolved), "");
 
         let active_err = "❯ run build\nAPI Error: 529 Overloaded\nRetry in 5s\n";
@@ -820,10 +825,7 @@ mod tests {
 
     #[test]
     fn hydrates_truncated_agy_messages_from_transcript_full() {
-        let dir = std::env::temp_dir().join(format!(
-            "lapis_core_hydrate_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("lapis_core_hydrate_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let compact = dir.join("transcript.jsonl");
         let full = dir.join("transcript_full.jsonl");

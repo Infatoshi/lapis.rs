@@ -1,7 +1,6 @@
 use super::{AGY_BOILERPLATE_THOUGHT, MAX_LIVE_THOUGHT_CHARS};
 use serde_json::Value;
 
-
 pub(super) fn strip_agy_boilerplate(raw: &str) -> String {
     let mut cleaned = raw.trim().to_string();
     loop {
@@ -12,7 +11,10 @@ pub(super) fn strip_agy_boilerplate(raw: &str) -> String {
             break;
         }
     }
-    cleaned.replace(AGY_BOILERPLATE_THOUGHT, "").trim().to_string()
+    cleaned
+        .replace(AGY_BOILERPLATE_THOUGHT, "")
+        .trim()
+        .to_string()
 }
 
 pub(super) fn format_live_thought(raw: &str) -> String {
@@ -178,7 +180,11 @@ pub(super) fn extract_agy_user_input(content: &str) -> (String, bool, String) {
     }
 
     let mut out = content.to_string();
-    for tag in ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "SYSTEM_MESSAGE"] {
+    for tag in [
+        "ADDITIONAL_METADATA",
+        "USER_SETTINGS_CHANGE",
+        "SYSTEM_MESSAGE",
+    ] {
         out = strip_tag_block(&out, tag);
     }
     let cleaned = out.trim().to_string();
@@ -206,7 +212,11 @@ pub(super) fn parse_args_value(raw: Option<&Value>) -> Option<Value> {
     None
 }
 
-pub(super) fn summarize_tool_call(name: &str, args: Option<&Value>, raw_input: Option<&Value>) -> String {
+pub(super) fn summarize_tool_call(
+    name: &str,
+    args: Option<&Value>,
+    raw_input: Option<&Value>,
+) -> String {
     if let Some(obj) = args.and_then(Value::as_object) {
         if let Some(summary) = obj.get("toolSummary").and_then(Value::as_str)
             && !summary.trim().is_empty()

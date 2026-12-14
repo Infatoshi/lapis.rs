@@ -161,7 +161,10 @@ fn extract_tokens_for_harness(val: &Value, harness: &str) -> Option<u64> {
 
 fn extract_agy_tokens(val: &Value) -> Option<u64> {
     let usage = val.get("usage").unwrap_or(val);
-    let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let input = usage
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let cache_read = usage
         .get("cache_read_tokens")
         .or_else(|| usage.get("cache_read_input_tokens"))
@@ -180,7 +183,10 @@ fn extract_claude_tokens(val: &Value) -> Option<u64> {
         .get("message")
         .and_then(|m| m.get("usage"))
         .or_else(|| val.get("usage"))?;
-    let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let input = usage
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let cache_create = usage
         .get("cache_creation_input_tokens")
         .and_then(Value::as_u64)
@@ -238,7 +244,10 @@ mod tests {
         assert_eq!(window_for_model("gemini-4-neon-high", "Neon"), 1_048_576);
         assert_eq!(window_for_model("", "Hydrogen"), 1_048_576);
         assert_eq!(window_for_model("claude-fable-5-2", "Fable 5.2"), 1_000_000);
-        assert_eq!(window_for_model("claude-opus-5-5[1m]", "Opus 5.5"), 1_000_000);
+        assert_eq!(
+            window_for_model("claude-opus-5-5[1m]", "Opus 5.5"),
+            1_000_000
+        );
         assert_eq!(window_for_model("gpt-6.2-astra", "Astra"), 400_000);
         assert_eq!(window_for_model("codex-max", "Codex"), 400_000);
         assert_eq!(window_for_model("gpt-6-sol", "Sol"), 400_000);

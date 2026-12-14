@@ -55,12 +55,7 @@ pub fn build_prediction_command(cli_entry: &TabPoolEntry, prompt: &str) -> Optio
             if !cli_entry.effort.trim().is_empty() {
                 cmd.args(["--effort", cli_entry.effort.trim()]);
             }
-            cmd.args([
-                "--sandbox",
-                "--disable-slash-commands",
-                "-p",
-                prompt,
-            ]);
+            cmd.args(["--sandbox", "--disable-slash-commands", "-p", prompt]);
             Some(cmd)
         }
         "codex" => {

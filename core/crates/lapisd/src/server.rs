@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-
 pub(crate) fn run_daemon(
     socket_path: &Path,
     gateway_addr: Option<String>,
@@ -27,7 +26,10 @@ pub(crate) fn run_daemon(
     }
     if socket_path.exists() {
         if UnixStream::connect(socket_path).is_ok() {
-            return Err(format!("lapisd already running at {}", socket_path.display()));
+            return Err(format!(
+                "lapisd already running at {}",
+                socket_path.display()
+            ));
         }
         let _ = fs::remove_file(socket_path);
     }
@@ -153,4 +155,3 @@ pub(crate) fn run_daemon(
     let _ = fs::remove_file(socket_path);
     Ok(())
 }
-

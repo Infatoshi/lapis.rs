@@ -1,8 +1,6 @@
 use super::probe::{list_ssh_hosts, probe_tools};
 use super::{HARNESS_SPECS, home_dir};
-use lapis_core::{
-    HarnessCatalogDto, HarnessModelEntryDto, ToolStatusDto, normalize_model_display,
-};
+use lapis_core::{HarnessCatalogDto, HarnessModelEntryDto, ToolStatusDto, normalize_model_display};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -37,12 +35,8 @@ pub fn build_harness_catalog_from(
     let lapis_models = lapis_json
         .map(parse_lapis_new_agent_models)
         .unwrap_or_default();
-    let codex_profile_models = codex_dir
-        .map(parse_codex_toml_models)
-        .unwrap_or_default();
-    let codex_cached_models = codex_dir
-        .map(parse_codex_models_cache)
-        .unwrap_or_default();
+    let codex_profile_models = codex_dir.map(parse_codex_toml_models).unwrap_or_default();
+    let codex_cached_models = codex_dir.map(parse_codex_models_cache).unwrap_or_default();
 
     let modes = vec!["edits".to_string(), "auto".to_string(), "full".to_string()];
 
@@ -173,21 +167,76 @@ fn model_entry(
 fn default_models_for_harness(id: &str) -> Vec<HarnessModelEntryDto> {
     match id {
         "agy" => vec![
-            model_entry("gemini-4-neon-xhigh", "Neon", &["low", "medium", "high", "xhigh"], "xhigh"),
-            model_entry("gemini-4-hydrogen-medium", "Hydrogen", &["low", "medium", "high", "xhigh"], "medium"),
-            model_entry("gemini-4-carbon-high", "Carbon", &["low", "medium", "high"], "high"),
+            model_entry(
+                "gemini-4-neon-xhigh",
+                "Neon",
+                &["low", "medium", "high", "xhigh"],
+                "xhigh",
+            ),
+            model_entry(
+                "gemini-4-hydrogen-medium",
+                "Hydrogen",
+                &["low", "medium", "high", "xhigh"],
+                "medium",
+            ),
+            model_entry(
+                "gemini-4-carbon-high",
+                "Carbon",
+                &["low", "medium", "high"],
+                "high",
+            ),
         ],
         "claude" => vec![
-            model_entry("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "max"], "high"),
-            model_entry("claude-fable-5-2[1m]", "Fable 5.2 (1M)", &["low", "medium", "high", "max"], "high"),
-            model_entry("claude-sonnet-5-5", "Sonnet 5.5", &["low", "medium", "high", "max"], "high"),
-            model_entry("claude-haiku-5-5", "Haiku 5.5", &["low", "medium", "high"], "medium"),
+            model_entry(
+                "claude-opus-5-5",
+                "Opus 5.5",
+                &["low", "medium", "high", "max"],
+                "high",
+            ),
+            model_entry(
+                "claude-fable-5-2[1m]",
+                "Fable 5.2 (1M)",
+                &["low", "medium", "high", "max"],
+                "high",
+            ),
+            model_entry(
+                "claude-sonnet-5-5",
+                "Sonnet 5.5",
+                &["low", "medium", "high", "max"],
+                "high",
+            ),
+            model_entry(
+                "claude-haiku-5-5",
+                "Haiku 5.5",
+                &["low", "medium", "high"],
+                "medium",
+            ),
         ],
         "codex" => vec![
-            model_entry("gpt-6.3-astra", "GPT-6.3 Astra", &["low", "medium", "high", "xhigh", "max"], "high"),
-            model_entry("gpt-6.2-astra", "GPT-6.2 Astra", &["low", "medium", "high", "xhigh", "max"], "high"),
-            model_entry("gpt-6.2-sol", "GPT-6.2 Sol", &["low", "medium", "high", "xhigh", "max"], "high"),
-            model_entry("gpt-5.3-codex", "Codex 5.3", &["low", "medium", "high", "xhigh"], "high"),
+            model_entry(
+                "gpt-6.3-astra",
+                "GPT-6.3 Astra",
+                &["low", "medium", "high", "xhigh", "max"],
+                "high",
+            ),
+            model_entry(
+                "gpt-6.2-astra",
+                "GPT-6.2 Astra",
+                &["low", "medium", "high", "xhigh", "max"],
+                "high",
+            ),
+            model_entry(
+                "gpt-6.2-sol",
+                "GPT-6.2 Sol",
+                &["low", "medium", "high", "xhigh", "max"],
+                "high",
+            ),
+            model_entry(
+                "gpt-5.3-codex",
+                "Codex 5.3",
+                &["low", "medium", "high", "xhigh"],
+                "high",
+            ),
         ],
         "omp" => vec![
             model_entry(
@@ -196,17 +245,31 @@ fn default_models_for_harness(id: &str) -> Vec<HarnessModelEntryDto> {
                 &["low", "medium", "high"],
                 "high",
             ),
-            model_entry("claude-fable-5-2", "OMP Fable 5.2", &["low", "medium", "high"], "high"),
+            model_entry(
+                "claude-fable-5-2",
+                "OMP Fable 5.2",
+                &["low", "medium", "high"],
+                "high",
+            ),
         ],
-        "opencode" => vec![
-            model_entry("opencode/default", "Default", &["low", "medium", "high"], "medium"),
-        ],
-        "grok" => vec![
-            model_entry("grok-4", "Grok 4", &["low", "medium", "high"], "high"),
-        ],
-        "kimi" => vec![
-            model_entry("kimi-k2", "Kimi K2", &["low", "medium", "high"], "high"),
-        ],
+        "opencode" => vec![model_entry(
+            "opencode/default",
+            "Default",
+            &["low", "medium", "high"],
+            "medium",
+        )],
+        "grok" => vec![model_entry(
+            "grok-4",
+            "Grok 4",
+            &["low", "medium", "high"],
+            "high",
+        )],
+        "kimi" => vec![model_entry(
+            "kimi-k2",
+            "Kimi K2",
+            &["low", "medium", "high"],
+            "high",
+        )],
         _ => Vec::new(),
     }
 }
@@ -458,15 +521,26 @@ mod tests {
         assert_eq!(codex.models[0].id, "gpt-6.3-astra");
         assert_eq!(codex.models[0].label, "GPT-6.3 Astra");
         assert_eq!(
-            codex.models.iter().filter(|m| m.id == "gpt-6.3-astra").count(),
+            codex
+                .models
+                .iter()
+                .filter(|m| m.id == "gpt-6.3-astra")
+                .count(),
             1
         );
-        assert!(codex
-            .models
-            .iter()
-            .any(|m| m.id == "gpt-6.4-nova" && m.label == "GPT-6.4 Nova"));
+        assert!(
+            codex
+                .models
+                .iter()
+                .any(|m| m.id == "gpt-6.4-nova" && m.label == "GPT-6.4 Nova")
+        );
         assert!(!codex.models.iter().any(|m| m.id == "hidden-internal-model"));
-        assert!(codex.models.iter().any(|m| m.id == "global.amazon.ergo-1.0"));
+        assert!(
+            codex
+                .models
+                .iter()
+                .any(|m| m.id == "global.amazon.ergo-1.0")
+        );
 
         let omp = catalog.iter().find(|h| h.id == "omp").unwrap();
         assert!(omp.models.iter().any(|m| m.id == "custom/deepseek-r2"));

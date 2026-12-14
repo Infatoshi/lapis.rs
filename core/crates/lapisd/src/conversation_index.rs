@@ -32,10 +32,7 @@ impl ConversationRoots {
         Self {
             claude_projects_dir: home.join(".claude").join("projects"),
             codex_sessions_dir: home.join(".codex").join("sessions"),
-            agy_brain_dir: home
-                .join(".gemini")
-                .join("antigravity-cli")
-                .join("brain"),
+            agy_brain_dir: home.join(".gemini").join("antigravity-cli").join("brain"),
         }
     }
 }
@@ -50,7 +47,10 @@ struct CandidateFile {
 
 /// Lists recent local Claude, Codex, and Antigravity conversations sorted newest first,
 /// returning `(filtered_items, hot_folders)`.
-pub fn list_conversations(query: Option<&str>, limit: usize) -> (Vec<ConversationSummaryDto>, Vec<String>) {
+pub fn list_conversations(
+    query: Option<&str>,
+    limit: usize,
+) -> (Vec<ConversationSummaryDto>, Vec<String>) {
     let roots = ConversationRoots::default_local();
     let now_ms = current_epoch_ms();
     list_conversations_in_roots(&roots, query, limit, now_ms)
@@ -183,11 +183,7 @@ fn collect_claude_candidates(dir: &Path, out: &mut Vec<CandidateFile>) {
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            if !file_entry
-                .file_type()
-                .map(|t| t.is_file())
-                .unwrap_or(true)
-            {
+            if !file_entry.file_type().map(|t| t.is_file()).unwrap_or(true) {
                 continue;
             }
             let Ok(meta) = file_entry.metadata() else {
@@ -566,7 +562,11 @@ fn extract_agy_user_text(content: &str) -> String {
         return content[start + 14..start + 14 + end].trim().to_string();
     }
     let mut out = content.to_string();
-    for tag in ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "SYSTEM_MESSAGE"] {
+    for tag in [
+        "ADDITIONAL_METADATA",
+        "USER_SETTINGS_CHANGE",
+        "SYSTEM_MESSAGE",
+    ] {
         let open = format!("<{tag}>");
         let close = format!("</{tag}>");
         while let (Some(s), Some(e)) = (out.find(&open), out.find(&close)) {
@@ -668,10 +668,7 @@ fn matches_query(item: &ConversationSummaryDto, terms: &[String]) -> bool {
     let model = item.model.to_ascii_lowercase();
 
     terms.iter().all(|term| {
-        title.contains(term)
-            || cwd.contains(term)
-            || harness.contains(term)
-            || model.contains(term)
+        title.contains(term) || cwd.contains(term) || harness.contains(term) || model.contains(term)
     })
 }
 
@@ -800,9 +797,17 @@ mod tests {
         let now_ms = current_epoch_ms() + 1_000;
         let (all, hot) = list_conversations_in_roots(&roots, None, 20, now_ms);
         assert_eq!(all.len(), 3);
-        assert!(all.iter().any(|c| c.harness == "claude" && c.model == "Opus 5.5" && c.title.contains("Optimize kernel")));
-        assert!(all.iter().any(|c| c.harness == "codex" && c.model == "GPT-6.2 Astra" && c.id == "codex-abc"));
-        assert!(all.iter().any(|c| c.harness == "agy" && c.model == "Neon" && c.cwd == "/tmp/alpha"));
+        assert!(all.iter().any(|c| c.harness == "claude"
+            && c.model == "Opus 5.5"
+            && c.title.contains("Optimize kernel")));
+        assert!(
+            all.iter()
+                .any(|c| c.harness == "codex" && c.model == "GPT-6.2 Astra" && c.id == "codex-abc")
+        );
+        assert!(
+            all.iter()
+                .any(|c| c.harness == "agy" && c.model == "Neon" && c.cwd == "/tmp/alpha")
+        );
 
         // `/tmp/alpha` has 2 recent hits vs 1 for `/tmp/beta`
         assert_eq!(hot.first().map(String::as_str), Some("/tmp/alpha"));

@@ -115,8 +115,7 @@ impl PtySession {
         for arg in &args {
             argv_c.push(CString::new(arg.as_str()).map_err(|e| format!("invalid arg: {e}"))?);
         }
-        let mut argv_ptrs: Vec<*const libc::c_char> =
-            argv_c.iter().map(|s| s.as_ptr()).collect();
+        let mut argv_ptrs: Vec<*const libc::c_char> = argv_c.iter().map(|s| s.as_ptr()).collect();
         argv_ptrs.push(std::ptr::null());
 
         let pid = unsafe { libc::fork() };
@@ -155,7 +154,10 @@ impl PtySession {
         let master_fd = unsafe { OwnedFd::from_raw_fd(master) };
         let read_fd = unsafe { libc::dup(master_fd.as_raw_fd()) };
         if read_fd < 0 {
-            return Err(format!("dup master fd failed: {}", io::Error::last_os_error()));
+            return Err(format!(
+                "dup master fd failed: {}",
+                io::Error::last_os_error()
+            ));
         }
         let read_owned = unsafe { OwnedFd::from_raw_fd(read_fd) };
         let alive = Arc::new(AtomicBool::new(true));
@@ -218,7 +220,11 @@ impl PtySession {
         self.write_input_with_scroll(bytes, true)
     }
 
-    pub fn write_input_with_scroll(&self, bytes: &[u8], scroll_to_bottom: bool) -> Result<(), String> {
+    pub fn write_input_with_scroll(
+        &self,
+        bytes: &[u8],
+        scroll_to_bottom: bool,
+    ) -> Result<(), String> {
         if scroll_to_bottom && let Ok(mut guard) = self.vt.lock() {
             guard.scroll_to_bottom();
         }
@@ -246,7 +252,10 @@ impl PtySession {
     /// viewport moves.
     pub fn scroll_viewport(&self, delta: i32) -> Result<(), String> {
         let wheel = {
-            let mut guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+            let mut guard = self
+                .vt
+                .lock()
+                .map_err(|_| "vt mutex poisoned".to_string())?;
             let (cols, rows) = (guard.cols(), guard.rows());
             let bytes = guard.encode_wheel(delta.saturating_neg(), cols / 2, rows / 2);
             if bytes.is_empty() {
@@ -273,12 +282,19 @@ impl PtySession {
         unsafe {
             libc::ioctl(self.master_fd.as_raw_fd(), libc::TIOCSWINSZ, &ws);
         }
-        let mut guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+        let mut guard = self
+            .vt
+            .lock()
+            .map_err(|_| "vt mutex poisoned".to_string())?;
         guard.resize(cols, rows)
     }
 
     pub fn capture_plain(&self) -> Result<String, String> {
-        let guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+        let mut guard = self
+            .vt
+            .lock()
+            .map_err(|_| "vt mutex poisoned".to_string())?;
+        guard.flush_expired_sync();
         guard.plain_text()
     }
 
@@ -286,7 +302,11 @@ impl PtySession {
         &self,
         since_revision: Option<u64>,
     ) -> Result<(u64, Option<lapis_vt::RenderFrame>), String> {
-        let guard = self.vt.lock().map_err(|_| "vt mutex poisoned".to_string())?;
+        let mut guard = self
+            .vt
+            .lock()
+            .map_err(|_| "vt mutex poisoned".to_string())?;
+        guard.flush_expired_sync();
         let rev = guard.revision();
         if since_revision == Some(rev) {
             return Ok((rev, None));
@@ -324,6 +344,33 @@ impl Drop for PtySession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_sync_invalidates_cached_render_and_plain_capture() {
+        let spawn = || {
+            PtySession::spawn(
+                "test".into(),
+                "sync".into(),
+                "/bin/cat".into(),
+                vec![],
+                "/tmp".into(),
+                40,
+                4,
+            )
+            .unwrap()
+        };
+        let render = spawn();
+        let capture = spawn();
+        for pty in [&render, &capture] {
+            pty.vt.lock().unwrap().write_bytes(b"\x1b[?2026hhello");
+        }
+        let rev = render.vt.lock().unwrap().revision();
+        std::thread::sleep(std::time::Duration::from_millis(210));
+        let (new, frame) = render.render_frame(Some(rev)).unwrap();
+        assert_ne!(new, rev);
+        assert!(frame.unwrap().lines[0][0].text.starts_with("hello"));
+        assert_eq!(capture.capture_plain().unwrap(), "hello");
+    }
 
     #[test]
     fn output_burst_is_working_and_quiet_is_idle() {

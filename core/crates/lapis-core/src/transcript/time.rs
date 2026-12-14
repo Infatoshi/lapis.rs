@@ -1,6 +1,5 @@
 use serde_json::Value;
 
-
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = y - if m <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -64,10 +63,7 @@ pub(super) fn parse_timestamp_str_ms(raw: &str) -> Option<u64> {
     let mut rest = &s[19..];
     let mut millis: u64 = 0;
     if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits_len = after_dot
-            .bytes()
-            .take_while(|b| b.is_ascii_digit())
-            .count();
+        let digits_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
         let frac_str = &after_dot[..digits_len];
         if !frac_str.is_empty() {
             let mut m = [b'0'; 3];
@@ -133,7 +129,10 @@ pub(super) fn parse_timestamp_value(val: &Value) -> (Option<String>, u64) {
     (None, 0)
 }
 
-pub(super) fn extract_record_timestamp(primary: Option<&Value>, fallback: Option<&Value>) -> (Option<String>, u64) {
+pub(super) fn extract_record_timestamp(
+    primary: Option<&Value>,
+    fallback: Option<&Value>,
+) -> (Option<String>, u64) {
     for candidate in [primary, fallback].into_iter().flatten() {
         let (s, ms) = parse_timestamp_value(candidate);
         if s.is_some() || ms > 0 {

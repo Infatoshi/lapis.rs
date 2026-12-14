@@ -65,8 +65,11 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                     let existed = guard.categories.iter().any(|c| c.name == target);
                     let resolved = guard.ensure_category(&name, color.as_deref());
-                    guard.config.category_colors.insert(trimmed.clone(), resolved);
-                    let _ = config::save_config(&guard.config);
+                    guard
+                        .config
+                        .category_colors
+                        .insert(trimmed.clone(), resolved);
+                    let _ = config::save_category_colors(&guard.config, &[&trimmed]);
                     (
                         DaemonResponse::Ok {
                             message: "category created".into(),
@@ -111,7 +114,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     }
                     if let Some(col) = guard.config.category_colors.remove(&old_name) {
                         guard.config.category_colors.insert(clean.clone(), col);
-                        let _ = config::save_config(&guard.config);
+                        let _ = config::save_category_colors(&guard.config, &[&old_name, &clean]);
                     }
                     for rec in guard.sessions.values_mut() {
                         if rec.category == old_name {
@@ -142,13 +145,16 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
             Ok(mut guard) => {
                 let hex = resolve_color_hex(&color).unwrap_or_else(|| color.clone());
                 let _ = guard.ensure_category(&name, Some(&hex));
-                guard.config.category_colors.insert(name.clone(), hex.clone());
+                guard
+                    .config
+                    .category_colors
+                    .insert(name.clone(), hex.clone());
                 for rec in guard.sessions.values_mut() {
                     if rec.category == name {
                         rec.category_color = hex.clone();
                     }
                 }
-                let _ = config::save_config(&guard.config);
+                let _ = config::save_category_colors(&guard.config, &[&name]);
                 DaemonResponse::Ok {
                     message: "category color updated".into(),
                 }
@@ -178,7 +184,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     }
                     guard.categories.retain(|c| c.name != name);
                     guard.config.category_colors.remove(&name);
-                    let _ = config::save_config(&guard.config);
+                    let _ = config::save_category_colors(&guard.config, &[&name]);
                     DaemonResponse::Ok {
                         message: "category removed".into(),
                     }
@@ -251,18 +257,24 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored && let Err(error) = forward_mirrored_control(json!({
-                "request": "renameAgent",
-                "id": id,
-                "title": clean,
-            })) {
+            if is_mirrored
+                && let Err(error) = forward_mirrored_control(json!({
+                    "request": "renameAgent",
+                    "id": id,
+                    "title": clean,
+                }))
+            {
                 return DaemonResponse::Error { error };
             }
             DaemonResponse::Ok {
                 message: "session renamed".into(),
             }
         }
-        DaemonRequest::MoveSession { id, category, index } => {
+        DaemonRequest::MoveSession {
+            id,
+            category,
+            index,
+        } => {
             let is_mirrored = match state.lock() {
                 Ok(mut guard) => {
                     let color = guard.ensure_category(&category, None);

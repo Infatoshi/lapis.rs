@@ -24,6 +24,8 @@ fn main() {
     cli::run();
 }
 
+#[cfg(test)]
+mod styled_pty;
 
 #[cfg(test)]
 mod tests {
@@ -38,17 +40,17 @@ mod tests {
     use lapis_core::{DaemonRequest, DaemonResponse, OfferInfo};
     use std::env;
     use std::fs;
+    use std::io::Read;
     use std::io::Write;
+    use std::net::TcpStream;
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
     use uuid::Uuid;
-    use std::io::Read;
-    use std::net::TcpStream;
 
     #[test]
-    fn spawns_real_pty_and_captures_ghostty_vt_output() {
+    fn spawns_real_pty_and_captures_alacritty_output() {
         let session = PtySession::spawn(
             "test-1".into(),
             "echo-test".into(),
@@ -70,7 +72,7 @@ mod tests {
         }
         assert!(
             captured.contains("lapis-rs-pty-ok"),
-            "expected PTY output via libghostty-vt, got: {captured:?}"
+            "expected PTY output via Alacritty, got: {captured:?}"
         );
     }
 
@@ -141,7 +143,10 @@ mod tests {
         );
         let sid = match spawned {
             DaemonResponse::Spawned { session } => {
-                assert_eq!((session.model.as_str(), session.effort.as_str()), ("Neon", "xhigh"));
+                assert_eq!(
+                    (session.model.as_str(), session.effort.as_str()),
+                    ("Neon", "xhigh")
+                );
                 assert!(!session.category_color.is_empty());
                 assert!(!session.mirrored);
                 session.id
@@ -216,7 +221,10 @@ mod tests {
         let mut resp = String::new();
         stream.read_to_string(&mut resp).unwrap();
         assert!(resp.contains("200 OK"), "got: {resp}");
-        assert!(resp.contains(&sid), "expected session id in gateway body: {resp}");
+        assert!(
+            resp.contains(&sid),
+            "expected session id in gateway body: {resp}"
+        );
 
         // Kill and reopen closed agent
         assert!(matches!(

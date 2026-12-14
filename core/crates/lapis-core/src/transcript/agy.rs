@@ -9,9 +9,7 @@ use super::text::{
     extract_agy_user_input, parse_args_value, strip_agy_boilerplate, summarize_tool_call,
 };
 use super::time::{extract_explicit_duration_ms, extract_record_timestamp};
-use super::{
-    ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item, push_item,
-};
+use super::{ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item, push_item};
 use serde_json::Value;
 
 fn has_truncated_content(val: &Value, content: &str) -> bool {
@@ -25,7 +23,12 @@ fn has_truncated_content(val: &Value, content: &str) -> bool {
     content.contains("<truncated ")
 }
 
-pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscript, state: &mut ParseState) {
+pub(super) fn parse_agy_record(
+    val: &Value,
+    idx: usize,
+    out: &mut ParsedTranscript,
+    state: &mut ParseState,
+) {
     let kind = val.get("type").and_then(Value::as_str).unwrap_or("");
     let (ts, ts_ms) = extract_record_timestamp(
         val.get("created_at")
@@ -58,10 +61,7 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
     if kind == "USER_INPUT" {
         let content = val.get("content").and_then(Value::as_str).unwrap_or("");
         let (text, is_peer, peer_from) = extract_agy_user_input(content);
-        let explicit_steered = val
-            .get("steered")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let explicit_steered = val.get("steered").and_then(Value::as_bool).unwrap_or(false);
         let prev_len = out.items.len();
         emit_prompt_item(
             out,
@@ -75,7 +75,9 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
             ts_ms,
         );
         if out.items.len() > prev_len && has_truncated_content(val, content) {
-            state.truncated_agy_items.push((idx, out.items.len() - 1, true));
+            state
+                .truncated_agy_items
+                .push((idx, out.items.len() - 1, true));
         }
         if let Some(media) = val.get("media").and_then(Value::as_array) {
             for (m_idx, m) in media.iter().enumerate() {
@@ -135,7 +137,10 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
                     .and_then(Value::as_str)
                     .map(String::from)
                     .unwrap_or_else(|| format!("{step_id}:tool:{c_idx}"));
-                let raw_args = call.get("args").or_else(|| call.get("arguments")).or_else(|| call.get("input"));
+                let raw_args = call
+                    .get("args")
+                    .or_else(|| call.get("arguments"))
+                    .or_else(|| call.get("input"));
                 let parsed_args = parse_args_value(raw_args);
                 let summary = summarize_tool_call(name, parsed_args.as_ref(), raw_args);
                 let diff = extract_diff_from_tool(name, parsed_args.as_ref(), raw_args);
@@ -159,10 +164,16 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
                     || parsed_args
                         .as_ref()
                         .and_then(Value::as_object)
-                        .and_then(|o| o.get("run_in_background").or_else(|| o.get("background")).and_then(Value::as_bool))
+                        .and_then(|o| {
+                            o.get("run_in_background")
+                                .or_else(|| o.get("background"))
+                                .and_then(Value::as_bool)
+                        })
                         .unwrap_or(false);
                 if reply_opt.is_none() || is_bg {
-                    state.pending_tools.insert(call_id.clone(), (item_idx, ts_ms, is_bg));
+                    state
+                        .pending_tools
+                        .insert(call_id.clone(), (item_idx, ts_ms, is_bg));
                 }
                 register_running_task_if_applicable(
                     state,
@@ -212,7 +223,10 @@ pub(super) fn parse_agy_record(val: &Value, idx: usize, out: &mut ParsedTranscri
             .or_else(|| val.get("result"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let is_error = val.get("is_error").and_then(Value::as_bool).unwrap_or(false)
+        let is_error = val
+            .get("is_error")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
             || val
                 .get("status")
                 .and_then(Value::as_str)

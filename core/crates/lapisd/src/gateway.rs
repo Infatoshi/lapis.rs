@@ -234,7 +234,11 @@ fn handle_media(stream: &mut TcpStream, raw_path: Option<&str>) {
         return;
     }
     if meta.len() > MAX_MEDIA_FILE_BYTES {
-        write_json(stream, 413, r#"{"error":"media file exceeds 32 MiB limit"}"#);
+        write_json(
+            stream,
+            413,
+            r#"{"error":"media file exceeds 32 MiB limit"}"#,
+        );
         return;
     }
 
@@ -324,7 +328,21 @@ fn handle_file_preview(stream: &mut TcpStream, raw_path: Option<&str>) {
         .unwrap_or_default();
     let is_media = matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "mp4" | "mov" | "webm" | "pdf"
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "svg"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "mp4"
+            | "mov"
+            | "webm"
+            | "pdf"
     );
     let name = expanded
         .file_name()
@@ -353,7 +371,10 @@ fn handle_file_preview(stream: &mut TcpStream, raw_path: Option<&str>) {
         return;
     };
     let mut buf = Vec::with_capacity((meta.len() as usize).min(max_preview));
-    if Read::take(f, max_preview as u64).read_to_end(&mut buf).is_err() {
+    if Read::take(f, max_preview as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
         write_json(stream, 500, r#"{"error":"failed to read file"}"#);
         return;
     }
@@ -413,9 +434,9 @@ fn media_content_type(path: &Path) -> Option<&'static str> {
         "mov" => Some("video/quicktime"),
         "webm" => Some("video/webm"),
         "pdf" => Some("application/pdf"),
-        "txt" | "log" | "diff" | "patch" | "rs" | "py" | "swift" | "js" | "jsx" | "ts"
-        | "tsx" | "json" | "toml" | "yaml" | "yml" | "css" | "html" | "sh" | "zsh" | "bash"
-        | "c" | "h" | "cpp" | "hpp" | "sql" | "xml" | "lock" | "ini" | "cfg" => {
+        "txt" | "log" | "diff" | "patch" | "rs" | "py" | "swift" | "js" | "jsx" | "ts" | "tsx"
+        | "json" | "toml" | "yaml" | "yml" | "css" | "html" | "sh" | "zsh" | "bash" | "c" | "h"
+        | "cpp" | "hpp" | "sql" | "xml" | "lock" | "ini" | "cfg" => {
             Some("text/plain; charset=utf-8")
         }
         "md" => Some("text/markdown; charset=utf-8"),
@@ -488,7 +509,12 @@ fn status_reason(code: u16) -> &'static str {
 }
 
 fn write_json(stream: &mut TcpStream, code: u16, body: &str) {
-    write_bytes(stream, code, "application/json; charset=utf-8", body.as_bytes());
+    write_bytes(
+        stream,
+        code,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+    );
 }
 
 fn write_bytes(stream: &mut TcpStream, code: u16, content_type: &str, body: &[u8]) {

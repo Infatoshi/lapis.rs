@@ -173,11 +173,20 @@ impl DaemonState {
             .enumerate()
             .map(|(i, c)| (c.name.as_str(), i))
             .collect();
-        out.sort_by_key(|s| cat_rank.get(s.category.as_str()).copied().unwrap_or(usize::MAX));
+        out.sort_by_key(|s| {
+            cat_rank
+                .get(s.category.as_str())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
         out
     }
 
-    pub(crate) fn apply_mirror_snapshot(&mut self, mirrored: Vec<MirroredSession>, notify_chime: bool) {
+    pub(crate) fn apply_mirror_snapshot(
+        &mut self,
+        mirrored: Vec<MirroredSession>,
+        notify_chime: bool,
+    ) {
         let cpp_alive = cfg!(test) || crate::mirror::cpp_lapis_daemon_alive();
         let mut live_ids = HashSet::with_capacity(mirrored.len());
         let mut flipped_needs_me = false;
@@ -324,4 +333,3 @@ impl DaemonState {
 pub(crate) fn mirror_enabled() -> bool {
     !cfg!(test) && env::var("LAPIS_NEXT_DISABLE_MIRROR").ok().as_deref() != Some("1")
 }
-

@@ -119,10 +119,8 @@ mod tests {
 
     #[test]
     fn forwards_v1_control_requests_over_unix_socket() {
-        let sock_path = std::env::temp_dir().join(format!(
-            "lapis_ctrl_test_{}.sock",
-            std::process::id()
-        ));
+        let sock_path =
+            std::env::temp_dir().join(format!("lapis_ctrl_test_{}.sock", std::process::id()));
         let _ = fs::remove_file(&sock_path);
         let listener = UnixListener::bind(&sock_path).unwrap();
 
@@ -155,13 +153,10 @@ mod tests {
         let _ = fs::remove_file(&sock_path);
     }
 
-
     #[test]
     fn forwards_raw_control_payloads_over_unix_socket() {
-        let sock_path = std::env::temp_dir().join(format!(
-            "lapis_raw_ctrl_test_{}.sock",
-            std::process::id()
-        ));
+        let sock_path =
+            std::env::temp_dir().join(format!("lapis_raw_ctrl_test_{}.sock", std::process::id()));
         let _ = fs::remove_file(&sock_path);
         let listener = UnixListener::bind(&sock_path).unwrap();
 
@@ -200,5 +195,4 @@ mod tests {
         let _ = server.join();
         let _ = fs::remove_file(&sock_path);
     }
-
 }

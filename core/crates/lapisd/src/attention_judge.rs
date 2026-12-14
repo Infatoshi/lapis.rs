@@ -122,7 +122,8 @@ pub fn mental_state_summary(path: &Path, agent_id: &str, now_ms: i64) -> String 
         return String::new();
     }
 
-    let mut lines = vec!["User Mental State & Care Profile (fresh snapshot from studiod):".to_string()];
+    let mut lines =
+        vec!["User Mental State & Care Profile (fresh snapshot from studiod):".to_string()];
     let mut global = Vec::new();
     if let Some(fs_str) = root.get("flowState").and_then(Value::as_str)
         && !fs_str.trim().is_empty()
@@ -140,7 +141,11 @@ pub fn mental_state_summary(path: &Path, agent_id: &str, now_ms: i64) -> String 
         global.push(format!(
             "activeSession={} ({})",
             title,
-            if same { "this session" } else { "another session" }
+            if same {
+                "this session"
+            } else {
+                "another session"
+            }
         ));
     }
     if let Some(sw) = root.get("switchesLast5m").and_then(Value::as_i64) {
@@ -188,12 +193,7 @@ pub fn mental_state_summary(path: &Path, agent_id: &str, now_ms: i64) -> String 
     }
 }
 
-pub fn build_judge_prompt(
-    title: &str,
-    status: &str,
-    excerpt: &str,
-    mental_block: &str,
-) -> String {
+pub fn build_judge_prompt(title: &str, status: &str, excerpt: &str, mental_block: &str) -> String {
     let body = head_tail_excerpt(excerpt, MAX_EXCERPT_CHARS);
     format!(
         "You triage a coding agent's finished turn for the person supervising many agents.\n\
@@ -324,7 +324,10 @@ mod tests {
 
     #[test]
     fn head_tail_preserves_opening_and_closing() {
-        let s = format!("OPEN_GATE\n{}\nCLOSE_GATE", "x".repeat(MAX_EXCERPT_CHARS + 500));
+        let s = format!(
+            "OPEN_GATE\n{}\nCLOSE_GATE",
+            "x".repeat(MAX_EXCERPT_CHARS + 500)
+        );
         let out = head_tail_excerpt(&s, MAX_EXCERPT_CHARS);
         assert!(out.chars().count() <= MAX_EXCERPT_CHARS);
         assert!(out.contains("OPEN_GATE"));

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/lapis-ui",
     "crates/lapis-vt",
     "crates/lapis-core",
     "crates/lapisd",
@@ -10,3 +11,26 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b", default-features = true, features = ["tooling"] }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b", default-features = false, features = ["markdown", "syntax"] }
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "2fe85f2256b68648ebf0244c6d281769379c327b" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+incremental = true
+codegen-units = 16
+strip = "symbols"

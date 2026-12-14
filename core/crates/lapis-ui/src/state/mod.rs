@@ -1,0 +1,474 @@
+mod editing;
+mod keys;
+pub mod picker;
+mod pointer;
+mod responses;
+mod uploads;
+use crate::{
+    daemon::{Desktop, Event, Job, Selection, Snapshot},
+    picker::Picker,
+};
+use lapis_core::{
+    DaemonRequest as Q, DaemonResponse as R, HarnessCatalogDto as Group, OfferInfo, SessionInfo,
+};
+use rune::{TextEdit, Tx, Waker};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+pub fn fallback() -> Vec<Group> {
+    serde_json::from_str(include_str!("../../assets/catalog.json")).expect("bundled catalog")
+}
+pub fn canonical(id: &str) -> &str {
+    match id {
+        "antigravity" => "agy",
+        "claude-code" | "claude code" => "claude",
+        "open-code" => "opencode",
+        _ => id,
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub data: Snapshot,
+    pub groups: Vec<Group>,
+    pub machines: Vec<String>,
+    pub deferred: Option<(Vec<Group>, Vec<String>)>,
+    pub panel: Option<Picker>,
+    pub editor: TextEdit,
+    pub open: HashSet<String>,
+    pub terminal: bool,
+    pub focused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub voice: Option<f32>,
+    pub level: Option<rune::Live<f32>>,
+    pub files: crate::ui::media::Files,
+    pub images: Option<rune::ImageCache>,
+    pub player: Option<(String, rune::Player)>,
+    pub wake: Option<Waker>,
+    pub config: lapis_core::LapisConfigDto,
+    pub dialog: crate::modals::Dialog,
+    pub term: crate::terminal::Terminal,
+    pub hover: bool,
+    pub commands: Vec<lapis_core::SlashCommandDto>,
+    pub slash_index: usize,
+    pub recalled: Option<(usize, String)>,
+    pub slash_source: String,
+    pub slash_hidden: bool,
+    pub filled: Option<String>,
+    pub config_loaded: bool,
+    awake: responses::Awake,
+    pub notice: String,
+    pub sample_elapsed: Option<u64>,
+    uploads: Option<uploads::Worker>,
+    pub desktop: Option<Desktop>,
+    pub seen: HashSet<String>,
+    pub collapsed: HashSet<String>,
+    drafts: HashMap<String, TextEdit>,
+    pending: HashSet<String>,
+    offline: String,
+    fetching: bool,
+    next_read: f64,
+    initial_focus: bool,
+    limit: usize,
+}
+impl State {
+    pub fn new() -> Self {
+        Self {
+            groups: fallback(),
+            machines: vec!["This Mac".into()],
+            limit: 128,
+            ..Self::default()
+        }
+    }
+
+    pub fn current(&self) -> Option<&SessionInfo> {
+        self.data
+            .sessions
+            .iter()
+            .find(|s| s.id == self.data.selected)
+    }
+    pub fn catalog(&mut self, groups: Vec<Group>, hosts: Vec<String>) {
+        let mut resolved = fallback();
+        for mut g in groups {
+            g.id = canonical(&g.id).to_string();
+            g.models.retain(|m| !m.id.is_empty());
+            if let Some(base) = resolved.iter_mut().find(|b| b.id == g.id) {
+                if g.models.is_empty() {
+                    continue;
+                }
+                for m in &mut g.models {
+                    let known = base.models.iter().find(|b| b.id == m.id);
+                    if m.efforts.is_empty() {
+                        m.efforts = known
+                            .or(base.models.first())
+                            .map(|b| b.efforts.clone())
+                            .unwrap_or_default();
+                    }
+                    if m.label.is_empty() || m.label == m.id {
+                        m.label = known
+                            .map(|b| b.label.clone())
+                            .unwrap_or_else(|| m.id.clone())
+                    }
+                    if !m.efforts.contains(&m.default_effort) {
+                        m.default_effort = m.efforts.first().cloned().unwrap_or_default();
+                    }
+                }
+                if g.label.is_empty() {
+                    g.label = base.label.clone()
+                }
+                *base = g;
+            } else if !g.models.is_empty() {
+                resolved.push(g)
+            }
+        }
+        self.groups = resolved;
+        self.machines.truncate(1);
+        self.machines.extend(hosts);
+    }
+    pub fn model_name(&self) -> String {
+        let Some(s) = self.current() else {
+            return "Model".into();
+        };
+        let group = self.groups.iter().find(|g| g.id == canonical(&s.harness));
+        if s.model.is_empty() {
+            return group
+                .map(|g| g.label.clone())
+                .unwrap_or_else(|| s.harness.clone());
+        }
+        group
+            .and_then(|g| {
+                g.models
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(&s.model))
+            })
+            .map(|m| m.label.clone())
+            .unwrap_or_else(|| s.model.clone())
+    }
+    pub fn offer(&self) -> Option<&OfferInfo> {
+        if !self.editor.text.is_empty() || self.terminal {
+            return None;
+        }
+        self.current()?
+            .offer
+            .as_ref()
+            .filter(|o| !o.seen && !o.text.is_empty())
+    }
+    fn selection(&self) -> Selection {
+        Selection {
+            prefer_working: false,
+            id: self.data.selected.clone(),
+            terminal: self.terminal,
+            limit: self.limit,
+            peer: self.term.peer.clone().filter(|_| !self.term.zoom),
+        }
+    }
+    fn swap_editor(&mut self, id: &str) {
+        let next = self.drafts.remove(id).unwrap_or_default();
+        self.drafts.insert(
+            self.data.selected.clone(),
+            std::mem::replace(&mut self.editor, next),
+        );
+        self.open.clear();
+        self.player = None;
+        self.limit = 128;
+        self.filled = None;
+        self.recalled = None;
+        self.commands.clear();
+        self.slash_source.clear();
+        self.term.find = false;
+    }
+    pub fn select(&mut self, id: String, tx: &mut Tx) {
+        if let Some(session) = self.data.sessions.iter().find(|a| a.id == id) {
+            self.collapsed.remove(&session.category);
+        }
+        if self.term.peer.as_ref() == Some(&id) {
+            self.term.peer = Some(self.data.selected.clone());
+            self.data.peer = self.data.history.terminal.take();
+            self.term.zoom = false;
+        }
+        self.action(Q::FocusAgent { id: id.clone() });
+        if self.data.selected != id {
+            self.swap_editor(&id);
+            self.seen.insert(id.clone());
+            self.data.selected = id;
+            self.data.history = Default::default();
+            self.terminal = self
+                .current()
+                .is_some_and(|s| s.harness == "shell" || s.view_mode == "terminal");
+            self.next_read = 0.;
+            self.notice.clear();
+        }
+        if self.terminal {
+            tx.blur()
+        } else {
+            tx.focus_when_shown("composer", false);
+        }
+        tx.scroll_into_view(format!("session-{}", self.data.selected));
+    }
+    pub fn toggle_terminal(&mut self) {
+        self.terminal = !self.terminal;
+        self.term.find = false;
+        if let Some(session) = self
+            .data
+            .sessions
+            .iter_mut()
+            .find(|x| x.id == self.data.selected)
+        {
+            session.view_mode = if self.terminal { "terminal" } else { "thread" }.into()
+        }
+        self.action(Q::SetViewMode {
+            id: self.data.selected.clone(),
+            mode: if self.terminal { "terminal" } else { "thread" }.into(),
+        });
+        self.next_read = 0.;
+    }
+    pub fn older(&mut self) {
+        self.limit = self.limit.saturating_add(128);
+        self.next_read = 0.;
+    }
+    pub fn status(&self) -> &str {
+        if self.attaching() && self.notice.is_empty() {
+            return "Attaching…";
+        }
+        if self.notice.is_empty() {
+            &self.offline
+        } else {
+            &self.notice
+        }
+    }
+    pub fn sending(&self) -> bool {
+        self.pending.contains(&self.data.selected)
+    }
+    pub fn submit(&mut self, tx: &mut Tx) {
+        let id = self.data.selected.clone();
+        if id.is_empty() || self.editor.text.trim().is_empty() || self.sending() {
+            return;
+        }
+        self.send(false, tx)
+    }
+    pub fn send(&mut self, now: bool, tx: &mut Tx) {
+        let id = self.data.selected.clone();
+        let text = self.editor.text.clone();
+        if self.sending() || id.is_empty() || text.trim().is_empty() {
+            return;
+        }
+        if self.action(if now {
+            Q::SendNow {
+                id: id.clone(),
+                text,
+            }
+        } else {
+            Q::SendPrompt {
+                id: id.clone(),
+                text,
+            }
+        }) {
+            self.pending.insert(id);
+            tx.scroll_to_bottom("thread");
+        }
+    }
+    pub fn action(&mut self, q: Q) -> bool {
+        if self
+            .desktop
+            .as_ref()
+            .is_some_and(|d| d.jobs.send(Job::Action(Box::new(q))).is_ok())
+        {
+            self.notice.clear();
+            true
+        } else {
+            self.notice = "Read-only preview".into();
+            false
+        }
+    }
+    pub fn setup(&mut self, wake: Waker) {
+        let level = rune::Live::new(0.);
+        self.level = Some(level.clone());
+        self.wake = Some(wake.clone());
+        self.images = Some(rune::ImageCache::new(wake.clone()));
+        self.desktop = Desktop::start(wake.clone(), level, self.focused.clone());
+        if self.desktop.is_some() {
+            self.uploads = Some(uploads::Worker::start(
+                lapis_core::runtime_dir().join("uploads"),
+                wake,
+            ));
+        }
+    }
+
+    pub fn window_focus(&mut self, focused: bool, _: &mut Tx) {
+        self.focused
+            .store(focused, std::sync::atomic::Ordering::Release);
+        if !focused {
+            self.voice = None;
+            if let Some(level) = &self.level {
+                level.set(0.);
+            }
+        }
+    }
+
+    fn apply(&mut self, event: Event, tx: &mut Tx) -> bool {
+        match event {
+            Event::Attached(result) => self.attach(result),
+            Event::PastedText(text) => self.finish_upload(Ok(text)),
+            Event::PickedFolder(path) => {
+                if let Some(p) = self.panel.as_mut()
+                    && p.launcher
+                    && p.machine == 0
+                {
+                    p.folder
+                        .replace_text(picker::shorten(&path.to_string_lossy()));
+                }
+            }
+            Event::Voice(level) => {
+                self.voice =
+                    level.filter(|_| self.focused.load(std::sync::atomic::Ordering::Acquire));
+            }
+            Event::Catalog(groups, hosts) => {
+                if self.panel.is_some() {
+                    // Keep row indices stable while the picker is open.
+                    self.deferred = Some((groups, hosts));
+                    return false;
+                }
+                self.catalog(groups, hosts)
+            }
+            Event::Refresh(sel, result) => {
+                self.fetching = false;
+                if sel != self.selection() {
+                    self.next_read = 0.;
+                    return false;
+                }
+                match *result {
+                    Ok(data) if data.frames_only => {
+                        let changed = self.data.peer != data.peer
+                            || (sel.terminal
+                                && (self.data.history.terminal != data.history.terminal
+                                    || self.data.history.error != data.history.error));
+                        self.data.peer = data.peer;
+                        if sel.terminal {
+                            self.data.history.terminal = data.history.terminal;
+                            self.data.history.error = data.history.error;
+                        }
+                        return changed;
+                    }
+                    Ok(data) => {
+                        if self.offline.is_empty()
+                            && self.data == data
+                            && !self.current().is_some_and(|a| a.status == "working")
+                        {
+                            return false;
+                        }
+                        self.offline.clear();
+                        if self.data.selected != data.selected {
+                            if self.panel.as_ref().is_some_and(|p| !p.launcher) {
+                                self.dismiss(tx)
+                            }
+                            self.swap_editor(&data.selected);
+                            self.terminal = data.sessions.iter().any(|a| {
+                                a.id == data.selected
+                                    && (a.harness == "shell" || a.view_mode == "terminal")
+                            });
+                            if self.terminal {
+                                self.next_read = 0.;
+                            }
+                            tx.scroll_into_view(format!("session-{}", data.selected));
+                        }
+                        for s in &data.sessions {
+                            if !s.unseen {
+                                self.seen.remove(&s.id);
+                            }
+                        }
+                        if self.term.peer.as_ref().is_some_and(|id| {
+                            id == &data.selected || !data.sessions.iter().any(|x| &x.id == id)
+                        }) {
+                            self.term.peer = None;
+                        }
+                        self.term.sent.retain(|id, size| {
+                            data.sessions
+                                .iter()
+                                .any(|s| &s.id == id && (s.cols, s.rows) != *size)
+                        });
+                        self.data = data;
+                        self.update_awake();
+                    }
+                    Err(e) => {
+                        self.term.sent.clear();
+                        self.offline = format!("Cannot read lapisd · {e}");
+                        self.update_awake();
+                    }
+                }
+            }
+            Event::Done(request, result) => {
+                let (request, result) = (*request, *result);
+                self.next_read = 0.;
+                self.response(&request, &result, tx);
+                if let Q::SendPrompt { id, text } | Q::SendNow { id, text } = request {
+                    self.pending.remove(&id);
+                    if matches!(&result,Ok(R::PromptAck{id:confirmed,sent:true,..}) if *confirmed==id)
+                    {
+                        let editor = if self.data.selected == id {
+                            Some(&mut self.editor)
+                        } else {
+                            self.drafts.get_mut(&id)
+                        };
+                        if let Some(editor) = editor
+                            && editor.text == text
+                        {
+                            editor.replace_text("")
+                        }
+                    } else if result.is_ok() {
+                        self.notice = "Delivery unconfirmed. Your draft was kept.".into();
+                    }
+                }
+                if let Err(e) = result {
+                    self.notice = e.to_string();
+                }
+            }
+        }
+        true
+    }
+    pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if self.desktop.is_none() {
+            return false;
+        }
+        let mut changed = self.player.as_ref().is_some_and(|(_, p)| p.is_playing());
+        while let Some(event) = self.desktop.as_ref().and_then(|d| d.events.try_recv().ok()) {
+            changed |= self.apply(event, tx);
+        }
+        while let Some(event) = self.uploads.as_ref().and_then(|w| w.events.try_recv().ok()) {
+            changed |= self.apply(event, tx);
+        }
+        if let Some(event) = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.folder_result.as_ref()?.try_recv().ok())
+        {
+            changed |= self.apply(event, tx);
+        }
+        self.request_commands();
+        if !self.initial_focus {
+            self.initial_focus = true;
+            tx.focus_when_shown("composer", false);
+        }
+        if !self.fetching && now >= self.next_read {
+            let interval = if self.terminal || self.term.peer.is_some() && !self.term.zoom {
+                0.055
+            } else if self.current().is_some_and(|s| s.status == "working") {
+                0.9
+            } else {
+                2.0
+            };
+            self.next_read = now + interval;
+            self.fetching = self
+                .desktop
+                .as_ref()
+                .unwrap()
+                .jobs
+                .send(Job::Read(self.selection()))
+                .is_ok();
+        }
+        tx.wake_after(Duration::from_secs_f64(
+            (self.next_read - now).clamp(0.04, 2.0),
+        ));
+        changed
+    }
+}

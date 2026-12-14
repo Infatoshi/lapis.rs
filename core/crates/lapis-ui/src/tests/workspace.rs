@@ -1,0 +1,432 @@
+use super::*;
+use crate::daemon::{Desktop, Event, Job};
+use crate::modals::Modal;
+use std::sync::mpsc;
+
+fn mock() -> (Runtime<State>, mpsc::Receiver<Job>, mpsc::Sender<Event>) {
+    let mut rt = app();
+    let (jobs, rx) = mpsc::channel();
+    let (tx, events) = mpsc::channel();
+    rt.update(move |s, _| {
+        s.desktop = Some(Desktop { jobs, events });
+        s.config_loaded = true;
+    });
+    rt.frame(0.01);
+    (rt, rx, tx)
+}
+fn actions(rx: &mpsc::Receiver<Job>) -> Vec<Q> {
+    rx.try_iter()
+        .filter_map(|j| match j {
+            Job::Action(q) => Some(*q),
+            _ => None,
+        })
+        .collect()
+}
+fn chord(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods {
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.01);
+}
+#[test]
+fn command_palette_and_category_actions() {
+    let (mut rt, rx, _tx) = mock();
+    chord(&mut rt, Key::Command('p'));
+    press(&mut rt, Key::Text("New Category".into()));
+    assert_eq!(rt.state.dialog.kind, Modal::Palette);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.dialog.kind, Modal::Category);
+    press(&mut rt, Key::Text("Exact Case".into()));
+    press(&mut rt, Key::Enter);
+    assert!(
+        actions(&rx)
+            .iter()
+            .any(|a| matches!(a,Q::CreateCategory{name,..} if name=="Exact Case"))
+    );
+    rt.update(|s, tx| s.category_prompt("apps".into(), tx));
+    rt.frame(0.01);
+    press(&mut rt, Key::Enter);
+    assert!(
+        actions(&rx)
+            .iter()
+            .any(|a| matches!(a,Q::RenameCategory{old_name,..} if old_name=="apps"))
+    );
+    rt.update(|s, tx| s.show(Modal::Delete, tx));
+    rt.frame(0.01);
+    press(&mut rt, Key::Enter);
+    assert!(
+        actions(&rx)
+            .iter()
+            .any(|a| matches!(a,Q::RemoveCategory{name} if name=="apps"))
+    );
+}
+#[test]
+fn settings_health_usage_attention_and_resume() {
+    let (mut rt, rx, _tx) = mock();
+    for kind in [
+        Modal::Tools,
+        Modal::Usage,
+        Modal::Attention,
+        Modal::Resume,
+        Modal::Machine,
+        Modal::Session,
+    ] {
+        rt.update(move |s, tx| s.show(kind, tx));
+        rt.frame(0.01);
+        assert!(rt.find("dialog").is_some());
+        press(&mut rt, Key::Escape);
+        assert_eq!(rt.state.dialog.kind, Modal::Closed);
+    }
+    press(&mut rt, Key::Command('b'));
+    assert!(!rt.state.config.sidebar_visible);
+    press(&mut rt, Key::Command('='));
+    chord(&mut rt, Key::Command('r'));
+    let jobs = actions(&rx);
+    assert!(
+        jobs.iter()
+            .any(|a| matches!(a, Q::ProbeTools { force: true }))
+    );
+    assert!(jobs.iter().any(|a| matches!(a, Q::GetUsage)));
+    assert!(
+        jobs.iter()
+            .any(|a| matches!(a, Q::ListConversations { .. }))
+    );
+    assert!(jobs.iter().any(
+        |a| matches!(a,Q::PatchConfig{changes} if changes.len()==1 && changes.get("readingSize")==Some(&serde_json::json!(16)))
+    ));
+    assert!(jobs.iter().any(|a| matches!(a,Q::PatchConfig{changes} if changes.len()==1 && changes.get("sidebarVisible")==Some(&serde_json::json!(false)))));
+    assert!(jobs.iter().any(|a| matches!(a, Q::SyncMirror)));
+}
+#[test]
+fn split_zoom_and_find_use_real_frames() {
+    let mut rt = app();
+    rt.update(|s, _| {
+        scenes::terminal(s);
+        s.term.find = false;
+    });
+    rt.frame(0.01);
+    press(&mut rt, Key::Command('d'));
+    rt.update(|s, _| s.data.peer = s.data.history.terminal.clone());
+    rt.frame(0.01);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    let left = rt.presented("grid-lapis.rs").unwrap().0;
+    let right = rt.presented("grid-phonon").unwrap().0;
+    assert!(left[2] > 100. && left[0] + left[2] <= right[0]);
+    chord(&mut rt, Key::Enter);
+    assert!(rt.state.term.zoom);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.presented("grid-lapis.rs").unwrap().0[2] > left[2]);
+    chord(&mut rt, Key::Command('d'));
+    rt.update(|s, _| s.data.peer = s.data.history.terminal.clone());
+    rt.frame(0.01);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    let top = rt.presented("grid-lapis.rs").unwrap().0;
+    let bottom = rt.presented("grid-phonon").unwrap().0;
+    assert!(top[3] > 100. && top[1] + top[3] <= bottom[1]);
+    press(&mut rt, Key::Command('f'));
+    assert!(rt.state.term.find);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.term.hit, 1);
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.term.find);
+}
+#[test]
+fn stop_and_steer_do_not_clear_an_unacknowledged_draft() {
+    let (mut rt, rx, tx) = mock();
+    click(&mut rt, "composer");
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Text("steer".into()));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.01);
+    let jobs = actions(&rx);
+    assert!(jobs.iter().any(|a| matches!(a, Q::Interrupt { .. })));
+    let sent = jobs
+        .into_iter()
+        .find(|a| matches!(a, Q::SendNow { .. }))
+        .unwrap();
+    tx.send(Event::Done(
+        Box::new(sent),
+        Box::new(Err(std::io::Error::other("offline"))),
+    ))
+    .unwrap();
+    rt.frame(0.01);
+    assert_eq!(rt.state.editor.text, "steer");
+    assert!(!rt.state.sending());
+}
+#[test]
+fn shortcut_round_trip_and_terminal_repeat() {
+    let (mut rt, rx, _) = mock();
+    press(&mut rt, Key::Command('e'));
+    assert!(rt.state.terminal && rt.find("thread-toggle").is_some());
+    rt.repeat_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.01);
+    assert!(
+        actions(&rx)
+            .iter()
+            .any(|q| matches!(q,Q::Send{text,..} if text=="\r"))
+    );
+    press(&mut rt, Key::Command('j'));
+    assert!(rt.state.panel.is_some() && rt.state.terminal);
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Command('e'));
+    assert!(!rt.state.terminal);
+    rt.repeat_key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.01);
+    assert!(
+        !actions(&rx)
+            .iter()
+            .any(|q| matches!(q, Q::Send { .. } | Q::SendPrompt { .. }))
+    );
+}
+
+#[test]
+fn resize_is_deduplicated_per_pane_even_before_list_ack() {
+    let (mut rt, rx, _) = mock();
+    rt.update(|s, _| {
+        for _ in 0..3 {
+            s.resize_pane("lapis.rs", 90, 30);
+            s.resize_pane("phonon", 90, 30);
+        }
+        s.resize_pane("lapis.rs", 100, 32);
+    });
+    let sizes: Vec<_> = actions(&rx)
+        .into_iter()
+        .filter_map(|q| {
+            if let Q::Resize { id, cols, rows } = q {
+                Some((id, cols, rows))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            ("lapis.rs".into(), 90, 30),
+            ("phonon".into(), 90, 30),
+            ("lapis.rs".into(), 100, 32)
+        ]
+    );
+}
+
+#[test]
+fn voice_ignores_background_and_clears_on_blur() {
+    let (mut rt, _, tx) = mock();
+    rt.window_focus(true);
+    rt.window_focus(false);
+    tx.send(Event::Voice(Some(0.7))).unwrap();
+    rt.frame(0.01);
+    assert_eq!(rt.state.voice, None);
+    rt.window_focus(true);
+    tx.send(Event::Voice(Some(0.7))).unwrap();
+    rt.frame(0.01);
+    assert_eq!(rt.state.voice, Some(0.7));
+    let level = rt.state.level.as_ref().unwrap().clone();
+    let height = |r: &Runtime<State>| {
+        r.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("wave4"))
+            .unwrap()
+            .rect[3]
+    };
+    level.set(0.2);
+    rt.frame(0.01);
+    let quiet = height(&rt);
+    level.set(0.9);
+    rt.frame(0.01);
+    assert!(height(&rt) > quiet * 3.);
+    rt.window_focus(false);
+    assert_eq!(rt.state.voice, None);
+    assert_eq!(level.get(), 0.);
+}
+
+#[test]
+fn fresh_configs_win_and_idle_sessions_release_awake() {
+    use lapis_core::DaemonResponse as R;
+    let (mut rt, rx, tx) = mock();
+    for size in [17, 23] {
+        let mut config = rt.state.config.clone();
+        config.keep_awake = true;
+        config.reading_size = size;
+        tx.send(Event::Done(
+            Box::new(Q::GetConfig),
+            Box::new(Ok(R::Config { config })),
+        ))
+        .unwrap();
+        rt.frame(0.01);
+        assert_eq!(rt.state.config.reading_size, size);
+        assert!(rt.state.should_stay_awake());
+    }
+    let sel = rx
+        .try_iter()
+        .find_map(|job| {
+            if let Job::Read(sel) = job {
+                Some(sel)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let mut data = crate::daemon::Snapshot {
+        selected: sel.id.clone(),
+        sessions: rt.state.data.sessions.clone(),
+        categories: rt.state.data.categories.clone(),
+        ..Default::default()
+    };
+    for session in &mut data.sessions {
+        session.status = "idle".into();
+    }
+    tx.send(Event::Refresh(sel, Box::new(Ok(data)))).unwrap();
+    rt.frame(0.01);
+    assert!(!rt.state.should_stay_awake());
+    rt.update(|s, _| {
+        s.config.keep_awake = false;
+        s.data.sessions[1].status = "working".into();
+    });
+    assert!(!rt.state.should_stay_awake());
+}
+
+#[test]
+fn async_folder_result_is_scoped_to_its_launcher() {
+    let (mut rt, _, _) = mock();
+    press(&mut rt, Key::Command('t'));
+    press(&mut rt, Key::Enter);
+    let (send, result) = mpsc::channel();
+    rt.update(move |s, _| s.panel.as_mut().unwrap().folder_result = Some(result));
+    rt.frame(0.01);
+    send.send(Event::PickedFolder("/tmp/with spaces".into()))
+        .unwrap();
+    rt.frame(0.01);
+    assert_eq!(
+        rt.state.panel.as_ref().unwrap().folder.text,
+        "/tmp/with spaces"
+    );
+    press(&mut rt, Key::Escape);
+    assert!(send.send(Event::PickedFolder("/tmp/stale".into())).is_err());
+}
+
+#[test]
+fn category_pencil_edits_spawn_without_renaming_a_group() {
+    let mut rt = app();
+    press(&mut rt, Key::Command('t'));
+    press(&mut rt, Key::Enter);
+    assert!(rt.find("selected-apps").is_some() && rt.find("selected-Full access").is_some());
+    click(&mut rt, "edit-category");
+    press(&mut rt, Key::Text("scratch".into()));
+    let p = rt.state.panel.as_ref().unwrap();
+    assert_eq!(p.field, picker::Field::Category);
+    assert!(matches!(p.request(&rt.state),Q::Spawn{category:Some(name),..} if name=="scratch"));
+    assert_eq!(rt.state.data.categories[0].name, "apps");
+}
+
+#[test]
+fn settings_columns_keycaps_and_steppers_align() {
+    let mut rt = app();
+    press(&mut rt, Key::Command(','));
+    rt.settle_all();
+    let bounds = |key: &str| rt.presented(key).unwrap().0;
+    for keys in [
+        ["⌘T", "⌘N", "⌘J", "⌘E", "⌘`", "⌘⌥J", "⌘B"],
+        ["⌘K", "⌘O", "⌘⇧P", "⌘F", "⌘D", "⌘W", "⌘,"],
+    ] {
+        let mut first = None;
+        for key in keys {
+            let [x, _, w, _] = bounds(&format!("key-{key}"));
+            let edges = (bounds(&format!("label-{key}"))[0], x + w);
+            assert_eq!(*first.get_or_insert(edges), edges);
+        }
+    }
+    for i in 1..6 {
+        assert_eq!(bounds("decrease-0")[0], bounds(&format!("decrease-{i}"))[0]);
+    }
+}
+
+#[test]
+fn picker_matches_trigger_and_ring_is_larger_than_dot() {
+    let mut rt = app();
+    assert_eq!(rt.presented("working-lapis.rs").unwrap().0[2], 6.);
+    assert_eq!(rt.presented("unseen-lapis-studio").unwrap().0[2], 7.);
+    assert!(rt.find("thread-context").is_some());
+    press(&mut rt, Key::Command('j'));
+    rt.settle_all();
+    let [menu_x, y, _, h] = rt.presented("model-list").unwrap().0;
+    let trigger = rt.presented("model-trigger").unwrap().0;
+    assert!((menu_x - trigger[0]).abs() < 1.);
+    assert!(y + h <= rt.presented("compose-frame").unwrap().0[1]);
+}
+
+#[test]
+fn terminal_scene_uses_production_palette_and_centered_find() {
+    let mut rt = app();
+    rt.update(|s, _| scenes::terminal(s));
+    rt.frame(0.01);
+    let frame = rt.state.data.history.terminal.as_ref().unwrap();
+    assert_eq!((frame.default_fg, frame.default_bg), (ui::TEXT, ui::STAGE));
+    assert_eq!(rt.presented("find").unwrap().0[3], 28.);
+    assert!(rt.find("model-trigger").is_some() && rt.find("thread-toggle").is_some());
+}
+
+#[test]
+fn package_defaults_to_macos_fourteen_before_build() {
+    let script = include_str!("../../../../../scripts/package_macos.sh");
+    assert!(
+        script
+            .split("cargo build")
+            .next()
+            .unwrap()
+            .contains(r#"export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}""#)
+    );
+}
+#[test]
+fn positioned_fallback_and_caret_share_the_same_font_advance() {
+    let mut rt = app();
+    rt.update(|s, _| {
+        scenes::terminal(s);
+        let frame = std::sync::Arc::make_mut(s.data.history.terminal.as_mut().unwrap());
+        let run = |text: &str| lapis_core::StyledRunDto {
+            text: text.into(),
+            fg: ui::TEXT,
+            bg: ui::STAGE,
+            flags: 0,
+        };
+        frame.lines = vec![vec![run("漢"), run("👩‍🚀"), run("!")]];
+        frame.cursor_row = 0;
+        frame.cursor_col = 5;
+        frame.cursor_visible = true;
+    });
+    rt.frame(0.01);
+    let x = |t: &str| {
+        rt.elements()
+            .iter()
+            .find(|el| el.text.as_deref() == Some(t))
+            .unwrap()
+            .rect[0]
+    };
+    let cw = rt.presented("cursor-lapis.rs").unwrap().0[0] - x("!");
+    assert!(cw > 5.);
+    assert!((x("!") - x("漢") - 4. * cw).abs() < 1.);
+    assert!((x("!") - x("👩‍🚀") - 2. * cw).abs() < 1.);
+}

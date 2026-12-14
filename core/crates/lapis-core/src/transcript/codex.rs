@@ -5,16 +5,10 @@ use super::tasks::{
     complete_task_by_stop_tool, finish_tool_call, is_background_command_tool,
     register_running_task_if_applicable, task_matches_id,
 };
-use super::text::{
-    detect_peer_message, parse_args_value, summarize_tool_call, truncate_chars,
-};
+use super::text::{detect_peer_message, parse_args_value, summarize_tool_call, truncate_chars};
 use super::time::{extract_explicit_duration_ms, extract_record_timestamp};
-use super::{
-    ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item,
-    push_item,
-};
+use super::{ParseState, ParsedTranscript, TranscriptKind, emit_prompt_item, new_item, push_item};
 use serde_json::Value;
-
 
 fn is_codex_boilerplate_user_text(text: &str) -> bool {
     let t = text.trim_start();
@@ -104,7 +98,10 @@ fn handle_codex_collab_event(
         } else {
             let is_err = matches!(status.to_ascii_lowercase().as_str(), "failed" | "errored");
             finish_tool_call(out, state, call_id, ts_ms, 0, is_err, "");
-            if let Some(last) = state.pending_tasks.iter_mut().find(|t| task_matches_id(t, call_id))
+            if let Some(last) = state
+                .pending_tasks
+                .iter_mut()
+                .find(|t| task_matches_id(t, call_id))
             {
                 for tid in &targets {
                     if !last.aliases.contains(tid) {
@@ -124,15 +121,25 @@ fn handle_codex_collab_event(
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if matches!(st.as_str(), "completed" | "failed" | "errored" | "shutdown" | "closed") {
-                    state.pending_tasks.retain(|t| !task_matches_id(t, agent_id));
+                if matches!(
+                    st.as_str(),
+                    "completed" | "failed" | "errored" | "shutdown" | "closed"
+                ) {
+                    state
+                        .pending_tasks
+                        .retain(|t| !task_matches_id(t, agent_id));
                 }
             }
         }
     }
 }
 
-pub(super) fn parse_codex_record(val: &Value, idx: usize, out: &mut ParsedTranscript, state: &mut ParseState) {
+pub(super) fn parse_codex_record(
+    val: &Value,
+    idx: usize,
+    out: &mut ParsedTranscript,
+    state: &mut ParseState,
+) {
     let rec_type = val.get("type").and_then(Value::as_str).unwrap_or("");
     let id = val
         .get("id")
@@ -278,10 +285,7 @@ pub(super) fn parse_codex_record(val: &Value, idx: usize, out: &mut ParsedTransc
                 .or_else(|| payload.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let output = payload
-                .get("output")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let output = payload.get("output").and_then(Value::as_str).unwrap_or("");
             let is_error = payload
                 .get("status")
                 .and_then(Value::as_str)

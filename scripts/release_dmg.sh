@@ -12,7 +12,7 @@ notary_profile="${LAPIS_NOTARY_PROFILE:-phonon-notary-key}"
 identity="${LAPIS_SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then
     identity=$(security find-identity -v -p codesigning 2>/dev/null |
-        sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' |
+        awk -F'"' '$2 ~ /^Developer ID Application:/ {print $2}' |
         head -n 1)
 fi
 if [[ -z "$identity" ]]; then
@@ -31,7 +31,7 @@ codesign --verify --deep --strict --verbose=4 "$app_path"
 codesign -dvv "$app_path" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier=|Timestamp='
 
 for executable in \
-    "$app_path/Contents/MacOS/LapisMac" \
+    "$app_path/Contents/MacOS/Lapis" \
     "$app_path/Contents/MacOS/lapisd"; do
     lipo "$executable" -verify_arch arm64
     codesign --verify --strict --verbose=4 "$executable"

@@ -1,23 +1,14 @@
-# lapis.rs Architecture Spec
+# Lapis desktop architecture
 
-## Identity & Isolation
-- Owner: `github.com/Infatoshi/lapis.rs` (independent of `RESMP-DEV/lapis`).
-- Runtime directory: `~/.lapis-next/` (override via `LAPIS_NEXT_HOME`), so development and benchmarks coexist safely beside live `/Applications/lapis.app`.
+The Rust workspace in `core/` builds the Rune desktop executable `lapis` and the per-user daemon `lapisd`. Their only shared runtime root is `LAPIS_NEXT_HOME`, defaulting to `~/.lapis-next`. The legacy workspace can supply mirrored sessions and settings.
 
-## Architecture
-1. **Rust single-daemon core (`core/`):**
-   - `lapis-vt`: Pinned `libghostty-vt` static archive behind a minimal C ABI shim (`vt_shim.c`) for VT parsing, reflow, and screen formatting.
-   - `lapis-core`: Shared domain types (`SessionId`, `SessionInfo`, `DaemonRequest`, `DaemonResponse`, NDJSON Unix socket wire protocol) and future UniFFI-exported transcript, `AttentionJudge`, and `NextPrompt` engines.
-   - `lapisd`: Single per-user session daemon owning all PTYs (`openpty`), VT screens, and state persistence, plus a thin CLI (`ls`, `spawn`, `send`, `capture`, `resize`, `kill`, `stop`).
-2. **Native Swift UI (`apple/`):**
-   - `LapisKit`: Shared Swift 6 package for macOS and iOS (`DaemonClient`, `@Observable` `WorkspaceStore`, thinking-depth aura palette).
-   - `LapisMac`: Native AppKit + SwiftUI macOS desktop shell embedding `lapisd` inside `Contents/MacOS/lapisd`.
-   - `LapisIOS` (P4): Native SwiftUI iPhone companion consuming `LapisKit`.
+- `lapis-core` defines the newline-delimited JSON protocol, transcript parsers, session metadata and render frame types.
+- `lapis-vt` owns Alacritty state per PTY. Frame colors include inverse swapping, and the flags preserve the original style bits. Viewport offsets count from the oldest row.
+- `lapisd` owns session lifecycle, PTY I/O, transcript indexing, workspace persistence and the socket at `runtime/lapisd.sock`.
+- `lapis-ui` owns keyboard routing, drafts, tiles, dialogs and presentation. Interactive workers perform socket I/O. The passive Phonon listener updates a live Rune binding independently of transcript polling.
 
-## Phased Delivery Ladder
-- **P0 (Bootstrap):** Repo, Rust workspace (`lapis-vt`, `lapis-core`, `lapisd`), Swift package (`LapisKit`, `LapisMac`), signed `LapisNext.app` booting and talking to live `lapisd` with 1 real PTY.
-- **P1 (Daemon + Metal VT):** `MTKView` + `CoreText` glyph-atlas terminal renderer, `daemon.state` persistence, 8-session soak (<150 MB GUI RSS, 0 dropped bytes).
-- **P2 (Transcript + Thread):** Rust incremental JSONL parsers (`agy`, `claude`, `codex`, `omp`), atomic `(session_id, path)` model/effort truth, 120 Hz virtualized Thread view.
-- **P3 (Intelligence + Tab):** `AttentionJudge` (`mental_state.json`), `NextPrompt` multi-model Tab ensemble, `studiod` bridge.
-- **P4 (Remote + iOS):** `iroh` QUIC `lapisd remote serve`, shared `LapisKit` iPhone app.
-- **P5 (Browser + Cutover):** Native `WKWebView` pane (`lapis browser`) and zero-drop migration from Qt Lapis.
+Interactive launches ignore LaunchServices arguments. Only `--snap` selects snapshot mode, and malformed snapshots fail closed. A snapshot uses Rune headless rendering without desktop setup. The read-only client accepts only ping and session list requests. A live snapshot parses the conversation file locally because the daemon transcript handler updates session metadata.
+
+Desktop settings changes use `PatchConfig` to merge only the edited keys with the latest on-disk object. The paired daemon must support this request. The existing full `UpdateConfig` request remains available for clients replacing all known fields.
+
+The macOS package places both executables in `Lapis.app/Contents/MacOS/`. The bundle executable is `Lapis`. Packaging verifies arm64 and strict code signatures locally. Release signing and notarization are separate from branch verification.

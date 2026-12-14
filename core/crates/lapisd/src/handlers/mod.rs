@@ -60,6 +60,7 @@ pub(crate) fn handle_request(
         | DaemonRequest::GetUsage
         | DaemonRequest::SearchSessions { .. }
         | DaemonRequest::GetConfig
+        | DaemonRequest::PatchConfig { .. }
         | DaemonRequest::UpdateConfig { .. }
         | DaemonRequest::PlayChime { .. }
         | DaemonRequest::Shutdown => query::handle(req, state, shutdown),

@@ -139,7 +139,12 @@ fn attach_session_at(
     let mut attach = Vec::with_capacity(69);
     attach.extend_from_slice(&WIRE_VERSION.to_be_bytes());
     attach.extend_from_slice(&fingerprint);
-    let flags = mode | if want_paste_transactions { CAP_PASTE_TRANSACTIONS } else { 0 };
+    let flags = mode
+        | if want_paste_transactions {
+            CAP_PASTE_TRANSACTIONS
+        } else {
+            0
+        };
     attach.push(flags);
     attach.extend_from_slice(&[0u8; 32]);
     write_frame(&mut stream, KIND_ATTACH, &attach)?;
@@ -163,7 +168,8 @@ fn attach_session_at(
                 att.copy_from_slice(&payload[4..44]);
                 attachment = Some(att);
                 paste_transactions = payload.len() == 56
-                    && u32::from_be_bytes([payload[52], payload[53], payload[54], payload[55]]) == 1;
+                    && u32::from_be_bytes([payload[52], payload[53], payload[54], payload[55]])
+                        == 1;
             }
             KIND_SNAPSHOT => {
                 if payload.len() < 48 {

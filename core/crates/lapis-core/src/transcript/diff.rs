@@ -2,7 +2,6 @@ use super::text::truncate_chars;
 use super::{DiffMetrics, MAX_DIFF_PREVIEW_LINES};
 use serde_json::Value;
 
-
 pub(super) fn looks_like_unified_diff(text: &str) -> bool {
     text.contains("diff --git ")
         || text.starts_with("@@ ")

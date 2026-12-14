@@ -110,6 +110,9 @@ mod tests {
     fn tab_pool_never_empty() {
         let pool = load_tab_pool();
         assert!(!pool.is_empty());
-        assert!(pool.iter().all(|e| !e.model.is_empty() && !e.label.is_empty()));
+        assert!(
+            pool.iter()
+                .all(|e| !e.model.is_empty() && !e.label.is_empty())
+        );
     }
 }

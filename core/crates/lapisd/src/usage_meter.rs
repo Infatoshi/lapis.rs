@@ -31,10 +31,7 @@ impl UsageRoots {
         Self {
             claude_projects_dir: home.join(".claude").join("projects"),
             codex_sessions_dir: home.join(".codex").join("sessions"),
-            agy_brain_dir: home
-                .join(".gemini")
-                .join("antigravity-cli")
-                .join("brain"),
+            agy_brain_dir: home.join(".gemini").join("antigravity-cli").join("brain"),
         }
     }
 }
@@ -111,7 +108,8 @@ pub fn compute_usage_summary_in_roots(
         )
     });
 
-    let mut all_cands = Vec::with_capacity(claude_cands.len() + codex_cands.len() + agy_cands.len());
+    let mut all_cands =
+        Vec::with_capacity(claude_cands.len() + codex_cands.len() + agy_cands.len());
     all_cands.extend(claude_cands);
     all_cands.extend(codex_cands);
     all_cands.extend(agy_cands);
@@ -157,7 +155,9 @@ pub fn compute_usage_summary_in_roots(
         .collect();
 
     let today_tokens = daily.last().map(|d| d.tokens).unwrap_or(0);
-    let month_tokens = daily.iter().fold(0u64, |acc, d| acc.saturating_add(d.tokens));
+    let month_tokens = daily
+        .iter()
+        .fold(0u64, |acc, d| acc.saturating_add(d.tokens));
 
     let mut providers: Vec<ProviderUsageDto> = ["claude", "codex", "agy"]
         .into_iter()
@@ -203,7 +203,11 @@ pub fn compute_usage_summary_in_roots(
 }
 
 fn sort_and_cap_candidates(cands: &mut Vec<UsageCandidate>, cap: usize) {
-    cands.sort_by(|a, b| b.mtime_secs.cmp(&a.mtime_secs).then_with(|| a.path.cmp(&b.path)));
+    cands.sort_by(|a, b| {
+        b.mtime_secs
+            .cmp(&a.mtime_secs)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     cands.truncate(cap);
 }
 
@@ -221,12 +225,7 @@ fn scan_candidates_parallel(cands: &[UsageCandidate]) -> Vec<FileUsageResult> {
         let handles: Vec<_> = cands
             .chunks(chunk_size)
             .map(|chunk| {
-                scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(scan_single_candidate)
-                        .collect::<Vec<_>>()
-                })
+                scope.spawn(move || chunk.iter().map(scan_single_candidate).collect::<Vec<_>>())
             })
             .collect();
 
@@ -412,7 +411,10 @@ fn scan_claude_file(cand: &UsageCandidate, fallback_date: &str) -> FileUsageResu
         else {
             continue;
         };
-        let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+        let input = usage
+            .get("input_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let cache_create = usage
             .get("cache_creation_input_tokens")
             .and_then(Value::as_u64)
@@ -482,7 +484,10 @@ fn scan_agy_file(cand: &UsageCandidate, fallback_date: &str) -> FileUsageResult 
             continue;
         };
         let usage = val.get("usage").unwrap_or(&val);
-        let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+        let input = usage
+            .get("input_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let cache_read = usage
             .get("cache_read_tokens")
             .or_else(|| usage.get("cache_read_input_tokens"))
@@ -860,13 +865,16 @@ mod tests {
         assert_eq!(summary.providers[0].month_tokens, 5000);
         assert_eq!(summary.providers[0].top_models[0].model, "GPT-6.2 Astra");
 
-        let claude = summary.providers.iter().find(|p| p.provider == "claude").unwrap();
+        let claude = summary
+            .providers
+            .iter()
+            .find(|p| p.provider == "claude")
+            .unwrap();
         assert_eq!(claude.today_tokens, 1250);
         assert_eq!(claude.sessions_count, 1);
 
         let _ = fs::remove_dir_all(&root);
     }
-
 
     #[test]
     fn public_usage_summary_runs_cleanly() {

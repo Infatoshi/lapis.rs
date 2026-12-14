@@ -95,6 +95,12 @@ pub struct SessionInfo {
     pub preview: String,
 }
 
+impl SessionInfo {
+    pub fn is_working(&self) -> bool {
+        self.status == "working"
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct StyledRunDto {
@@ -452,6 +458,9 @@ pub enum DaemonRequest {
         query: String,
     },
     GetConfig,
+    PatchConfig {
+        changes: serde_json::Map<String, serde_json::Value>,
+    },
     UpdateConfig {
         config: LapisConfigDto,
     },

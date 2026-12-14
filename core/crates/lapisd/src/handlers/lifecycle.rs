@@ -84,8 +84,10 @@ pub(crate) fn spawn_native_session(
         (raw_program.clone(), raw_args.clone(), cwd.clone())
     };
 
-    let (norm_model, norm_effort) =
-        normalize_model_display(model.as_deref().unwrap_or(""), effort.as_deref().unwrap_or(""));
+    let (norm_model, norm_effort) = normalize_model_display(
+        model.as_deref().unwrap_or(""),
+        effort.as_deref().unwrap_or(""),
+    );
     let conv_path = if let Some(explicit) = conversation_path.filter(|s| !s.is_empty()) {
         explicit
     } else if let Some(ref sid) = fresh_claude_session_id {
@@ -98,10 +100,7 @@ pub(crate) fn spawn_native_session(
     } else {
         String::new()
     };
-    let visual_all = state
-        .lock()
-        .map(|g| g.config.visual_all)
-        .unwrap_or(true);
+    let visual_all = state.lock().map(|g| g.config.visual_all).unwrap_or(true);
     let view_mode = if !conv_path.is_empty() || (visual_all && harness != "shell") {
         "thread".to_string()
     } else {
@@ -174,7 +173,6 @@ pub(crate) fn spawn_native_session(
     }
 }
 
-
 pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> DaemonResponse {
     match req {
         DaemonRequest::Spawn {
@@ -244,10 +242,26 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 Some(spec.cwd),
                 Some(100),
                 Some(32),
-                if spec.model.is_empty() { None } else { Some(spec.model) },
-                if spec.effort.is_empty() { None } else { Some(spec.effort) },
-                if spec.conversation_path.is_empty() { None } else { Some(spec.conversation_path) },
-                if spec.remote_host.is_empty() { None } else { Some(spec.remote_host) },
+                if spec.model.is_empty() {
+                    None
+                } else {
+                    Some(spec.model)
+                },
+                if spec.effort.is_empty() {
+                    None
+                } else {
+                    Some(spec.effort)
+                },
+                if spec.conversation_path.is_empty() {
+                    None
+                } else {
+                    Some(spec.conversation_path)
+                },
+                if spec.remote_host.is_empty() {
+                    None
+                } else {
+                    Some(spec.remote_host)
+                },
                 None,
                 None,
             )
@@ -269,10 +283,26 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 Some(spec.cwd),
                 Some(100),
                 Some(32),
-                if spec.model.is_empty() { None } else { Some(spec.model) },
-                if spec.effort.is_empty() { None } else { Some(spec.effort) },
-                if spec.conversation_path.is_empty() { None } else { Some(spec.conversation_path) },
-                if spec.remote_host.is_empty() { None } else { Some(spec.remote_host) },
+                if spec.model.is_empty() {
+                    None
+                } else {
+                    Some(spec.model)
+                },
+                if spec.effort.is_empty() {
+                    None
+                } else {
+                    Some(spec.effort)
+                },
+                if spec.conversation_path.is_empty() {
+                    None
+                } else {
+                    Some(spec.conversation_path)
+                },
+                if spec.remote_host.is_empty() {
+                    None
+                } else {
+                    Some(spec.remote_host)
+                },
                 None,
                 None,
             )
@@ -306,7 +336,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
             let mut handoff_note: Option<PathBuf> = None;
             if carry_context
                 && !conv_path.is_empty()
-                && let Ok(parsed) = parse_transcript_file(Path::new(&conv_path), Some(&old_harness), 16)
+                && let Ok(parsed) =
+                    parse_transcript_file(Path::new(&conv_path), Some(&old_harness), 16)
             {
                 let handoff_dir = lapis_core::runtime_dir().join("handoffs");
                 let _ = fs::create_dir_all(&handoff_dir);
@@ -334,7 +365,11 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 model,
                 effort,
                 None,
-                if remote_host.is_empty() { None } else { Some(remote_host) },
+                if remote_host.is_empty() {
+                    None
+                } else {
+                    Some(remote_host)
+                },
                 None,
                 None,
             );

@@ -292,9 +292,7 @@ impl SessionRecord {
             self.context_window = m.context_window;
         }
         self.offer = match m.offer {
-            Some(offer) if self.suppressed_offer_key.as_deref() == Some(offer.key.as_str()) => {
-                None
-            }
+            Some(offer) if self.suppressed_offer_key.as_deref() == Some(offer.key.as_str()) => None,
             other => {
                 self.suppressed_offer_key = None;
                 other
@@ -403,4 +401,3 @@ pub(crate) fn now_ms() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
-

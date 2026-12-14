@@ -7,7 +7,9 @@ mod snapshot;
 pub use control::{
     forward_mirrored_control, forward_to_lapis_control_sock, resolve_mirror_category_id,
 };
-pub use remote_http::{fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit};
+pub use remote_http::{
+    fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit,
+};
 pub use session_wire::{has_local_session_socket, terminate_session};
 pub use snapshot::{MirroredSession, load_live_lapis_mirror};
 

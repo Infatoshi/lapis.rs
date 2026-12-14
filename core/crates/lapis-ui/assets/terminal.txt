@@ -1,0 +1,36 @@
+§[2J§[H
+  §[1;38;2;169;202;135mlapis.rs §[0;38;5;110mgit:(rune-alacritty-ui) §[0m$ cargo test -p lapis-vt
+
+  §[1;32m  Finished§[0m test profile §[2m[unoptimized + debuginfo]§[0m
+  §[1;32m   Running§[0m unittests src/lib.rs
+
+  running 14 tests
+  test tests::cursor_shape_and_modes                                ... §[32mok§[0m
+  test tests::expired_sync_is_visible_without_more_output           ... §[32mok§[0m
+  test tests::extracts_styled_render_frame_with_colors_and_cursor   ... §[32mok§[0m
+  test tests::feeds_ansi_and_formats_plain_text                     ... §[32mok§[0m
+  test tests::indexed_cube_and_gray                                 ... §[32mok§[0m
+  test tests::inverse_swaps_rgb_once_and_keeps_all_flags            ... §[32mok§[0m
+  test tests::preserves_multi_codepoint_graphemes                   ... §[32mok§[0m
+  test tests::resizes_cleanly                                       ... §[32mok§[0m
+  test tests::scrollback_delta_and_scroll_to_bottom                 ... §[32mok§[0m
+  test tests::split_graphemes                                       ... §[32mok§[0m
+  test tests::sync_holds_extensions_and_expires_before_write        ... §[32mok§[0m
+  test tests::tabs_are_cells_and_conceal_follows_inverse            ... §[32mok§[0m
+  test tests::wheel_reaches_full_screen_programs                    ... §[32mok§[0m
+  test tests::wide_spacers_do_not_consume_text                      ... §[32mok§[0m
+
+  test result: §[1;32mok§[0m. 14 passed; 0 failed
+
+  §[1;38;2;169;202;135mlapis.rs §[0;38;5;110mgit:(rune-alacritty-ui) §[0m$ bat src/screen.rs
+
+  §[38;5;244m 1 │§[0m §[3;38;5;109m// Read the visible grid after a terminal update.§[0m
+  §[38;5;244m 2 │§[0m §[38;2;205;148;218mfn §[38;2;108;188;235mscreen§[0m(vt: §[38;5;181m&VtTerminal§[0m) {
+  §[38;5;244m 3 │§[0m     §[38;2;205;148;218mlet§[0m frame = vt.§[38;2;108;188;235mrender_frame§[0m().§[38;2;108;188;235mexpect§[0m(§[38;2;176;205;143m"terminal frame"§[0m);
+  §[38;5;244m 4 │§[0m     §[38;2;205;148;218mfor§[0m row §[38;2;205;148;218min§[0m frame.lines {
+  §[38;5;244m 5 │§[0m         §[38;2;108;188;235mprint_row§[0m(row);
+  §[38;5;244m 6 │§[0m     }
+  §[38;5;244m 7 │§[0m }
+
+  §[7;36m INFO §[0m  §[4mterminal ready§[0m   §[2mUTF-8   ·   truecolor§[0m
+

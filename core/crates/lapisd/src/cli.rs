@@ -21,8 +21,7 @@ fn send_request(socket_path: &Path, req: &DaemonRequest) -> Result<DaemonRespons
     reader
         .read_line(&mut line)
         .map_err(|e| format!("read: {e}"))?;
-    serde_json::from_str::<DaemonResponse>(line.trim())
-        .map_err(|e| format!("parse response: {e}"))
+    serde_json::from_str::<DaemonResponse>(line.trim()).map_err(|e| format!("parse response: {e}"))
 }
 
 fn take_flag(args: &mut Vec<String>, flag: &str) -> Option<String> {

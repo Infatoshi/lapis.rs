@@ -1,7 +1,11 @@
 use std::env;
 use std::path::PathBuf;
 
-pub(crate) fn resolve_agy_model_id(raw_model: &str, display_model: &str, effort: &str) -> Option<String> {
+pub(crate) fn resolve_agy_model_id(
+    raw_model: &str,
+    display_model: &str,
+    effort: &str,
+) -> Option<String> {
     let raw = raw_model.trim();
     if raw.is_empty() && display_model.is_empty() {
         return None;
@@ -28,7 +32,8 @@ pub(crate) fn resolve_agy_model_id(raw_model: &str, display_model: &str, effort:
             eff
         };
         Some(("gemini-4-carbon", clamped_eff))
-    } else if disp_lower.contains("opus 5.5") || raw.to_ascii_lowercase().contains("claude-opus-5-5")
+    } else if disp_lower.contains("opus 5.5")
+        || raw.to_ascii_lowercase().contains("claude-opus-5-5")
     {
         let clamped_eff = if eff == "xhigh" || eff.is_empty() {
             "high"
@@ -154,8 +159,18 @@ pub(crate) fn build_harness_launch(
             }
             match mode {
                 "full" => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
-                "auto" => args.extend(["-a".into(), "never".into(), "-s".into(), "workspace-write".into()]),
-                _ => args.extend(["-a".into(), "on-request".into(), "-s".into(), "workspace-write".into()]),
+                "auto" => args.extend([
+                    "-a".into(),
+                    "never".into(),
+                    "-s".into(),
+                    "workspace-write".into(),
+                ]),
+                _ => args.extend([
+                    "-a".into(),
+                    "on-request".into(),
+                    "-s".into(),
+                    "workspace-write".into(),
+                ]),
             }
             resolve_bin("codex")
         }
@@ -186,7 +201,12 @@ pub(crate) fn build_harness_launch(
     (prog, args)
 }
 
-pub(crate) fn build_remote_ssh_args(host: &str, cwd: &str, program: &str, args: &[String]) -> Vec<String> {
+pub(crate) fn build_remote_ssh_args(
+    host: &str,
+    cwd: &str,
+    program: &str,
+    args: &[String],
+) -> Vec<String> {
     let mut remote_cmd = String::new();
     if !cwd.is_empty() {
         remote_cmd.push_str(&format!("cd {} && ", shell_quote(cwd)));

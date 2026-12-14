@@ -138,7 +138,16 @@ pub(super) fn handle(
             }
         }
         DaemonRequest::Transcript { id, max_items } => {
-            let (conv_path, harness, model, effort, plain_screen, queue_mode, mirrored, spawned_at_ms) = match state.lock() {
+            let (
+                conv_path,
+                harness,
+                model,
+                effort,
+                plain_screen,
+                queue_mode,
+                mirrored,
+                spawned_at_ms,
+            ) = match state.lock() {
                 Ok(guard) => match guard.sessions.get(&id) {
                     Some(rec) => (
                         rec.conversation_path.clone(),
@@ -341,13 +350,16 @@ pub(super) fn handle(
                     continue;
                 }
                 if !info.conversation_path.is_empty()
-                    && let Ok(parsed) =
-                        parse_transcript_file(Path::new(&info.conversation_path), Some(&info.harness), 40)
-                    && let Some(item) = parsed
-                        .items
-                        .iter()
-                        .rev()
-                        .find(|i| terms.iter().all(|t| i.text.to_ascii_lowercase().contains(t)))
+                    && let Ok(parsed) = parse_transcript_file(
+                        Path::new(&info.conversation_path),
+                        Some(&info.harness),
+                        40,
+                    )
+                    && let Some(item) = parsed.items.iter().rev().find(|i| {
+                        terms
+                            .iter()
+                            .all(|t| i.text.to_ascii_lowercase().contains(t))
+                    })
                 {
                     let snippet = item
                         .text
@@ -371,38 +383,45 @@ pub(super) fn handle(
             }
             DaemonResponse::SearchResults { hits }
         }
-        DaemonRequest::GetConfig => match state.lock() {
-            Ok(guard) => DaemonResponse::Config {
-                config: guard.config.clone(),
-            },
-            Err(_) => DaemonResponse::Error {
-                error: "daemon state poisoned".into(),
-            },
-        },
-        DaemonRequest::UpdateConfig { config: next_cfg } => match config::save_config(&next_cfg) {
-            Ok(saved) => {
-                if let Ok(mut guard) = state.lock() {
-                    guard.config = saved.clone();
-                    if !saved.guess_next_prompt {
-                        for rec in guard.sessions.values_mut() {
-                            rec.offer = None;
-                        }
+        DaemonRequest::GetConfig
+        | DaemonRequest::UpdateConfig { .. }
+        | DaemonRequest::PatchConfig { .. } => {
+            // Serialize read/merge/rename with category changes and other clients.
+            let Ok(mut guard) = state.lock() else {
+                return DaemonResponse::Error {
+                    error: "daemon state poisoned".into(),
+                };
+            };
+            let result = match req {
+                DaemonRequest::GetConfig => Ok(config::load_config()),
+                DaemonRequest::UpdateConfig { config } => config::save_config(&config),
+                DaemonRequest::PatchConfig { changes } => config::patch_config(&changes),
+                _ => unreachable!(),
+            };
+            let saved = match result {
+                Ok(saved) => saved,
+                Err(error) => return DaemonResponse::Error { error },
+            };
+            if guard.config != saved {
+                guard.config = saved.clone();
+                if !saved.guess_next_prompt {
+                    for rec in guard.sessions.values_mut() {
+                        rec.offer = None;
                     }
-                    for (cat_name, hex) in &saved.category_colors {
-                        if let Some(meta) = guard.categories.iter_mut().find(|c| &c.name == cat_name) {
-                            meta.color = hex.clone();
-                        }
-                        for rec in guard.sessions.values_mut() {
-                            if &rec.category == cat_name {
-                                rec.category_color = hex.clone();
-                            }
+                }
+                for (cat_name, hex) in &saved.category_colors {
+                    if let Some(meta) = guard.categories.iter_mut().find(|c| &c.name == cat_name) {
+                        meta.color = hex.clone();
+                    }
+                    for rec in guard.sessions.values_mut() {
+                        if &rec.category == cat_name {
+                            rec.category_color = hex.clone();
                         }
                     }
                 }
-                DaemonResponse::Config { config: saved }
             }
-            Err(error) => DaemonResponse::Error { error },
-        },
+            DaemonResponse::Config { config: saved }
+        }
         DaemonRequest::PlayChime { kind } => {
             chime::play_chime_kind(&kind);
             DaemonResponse::Ok {

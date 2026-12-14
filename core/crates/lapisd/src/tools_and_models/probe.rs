@@ -47,10 +47,7 @@ pub fn probe_tools(force: bool) -> Vec<ToolStatusDto> {
             })
             .collect();
 
-        handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect()
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
 
     if let Ok(mut guard) = cache.lock() {

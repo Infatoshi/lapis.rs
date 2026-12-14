@@ -1,9 +1,7 @@
 use super::home_dir;
 use crate::context_meter::{measure_transcript_context, window_for_model};
 use crate::palette::{category_color_by_order, category_color_for, named_category_color};
-use lapis_core::{
-    AttentionRequestDto, OfferInfo, normalize_effort, normalize_model_display,
-};
+use lapis_core::{AttentionRequestDto, OfferInfo, normalize_effort, normalize_model_display};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -207,8 +205,9 @@ fn infer_live_transcript_status(
                             .pointer("/message/content")
                             .and_then(Value::as_array)
                             .is_some_and(|arr| {
-                                arr.iter()
-                                    .any(|c| c.get("type").and_then(Value::as_str) == Some("tool_use"))
+                                arr.iter().any(|c| {
+                                    c.get("type").and_then(Value::as_str) == Some("tool_use")
+                                })
                             });
                         inferred_status = if has_tool && age_ms < 10 * 60 * 1000 {
                             Some("working")
@@ -741,16 +740,16 @@ fn resolve_transcript_path(
 
     match harness {
         "agy" => {
-            let arg_conv = extract_flag_value(args, &["--conversation", "--resume", "-r"])
-                .unwrap_or_default();
+            let arg_conv =
+                extract_flag_value(args, &["--conversation", "--resume", "-r"]).unwrap_or_default();
             let id = first_non_empty(&[conv_id.as_str(), managed_id, arg_conv.as_str()]);
             crate::transcript_locator::resolve_agy_transcript(home_dir, id)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
         }
         "claude" => {
-            let arg_sess = extract_flag_value(args, &["--resume", "-r", "--session-id"])
-                .unwrap_or_default();
+            let arg_sess =
+                extract_flag_value(args, &["--resume", "-r", "--session-id"]).unwrap_or_default();
             let session_id = first_non_empty(&[
                 resume_id.as_str(),
                 managed_id,
@@ -816,8 +815,7 @@ mod tests {
         fs::create_dir_all(&runtime).unwrap();
 
         // Create agy transcript
-        let agy_dir = home
-            .join(".gemini/antigravity-cli/brain/conv-agy-1/.system_generated/logs");
+        let agy_dir = home.join(".gemini/antigravity-cli/brain/conv-agy-1/.system_generated/logs");
         fs::create_dir_all(&agy_dir).unwrap();
         fs::write(
             agy_dir.join("transcript.jsonl"),
@@ -938,13 +936,10 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-
     #[test]
     fn infers_needs_me_from_timestamps_builds_offer_excerpt_and_preserves_category_order() {
-        let root = std::env::temp_dir().join(format!(
-            "lapis_mirror_fidelity_test_{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("lapis_mirror_fidelity_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let home = root.join("home");
         let runtime = root.join("runtime");
@@ -1088,7 +1083,11 @@ mod tests {
         assert!(!apps1.judge_reason.is_empty());
         assert!(!apps1.judge_reason.contains('\n'));
         assert!(apps1.judge_reason.chars().count() <= 140);
-        assert!(apps1.judge_reason.starts_with("First line has details. Second line"));
+        assert!(
+            apps1
+                .judge_reason
+                .starts_with("First line has details. Second line")
+        );
 
         // status == "working" suppresses needs_me even when neededAtMs > parkedAtMs
         let apps2 = by_id["a-apps-2"];
@@ -1112,5 +1111,4 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
-
 }

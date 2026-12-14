@@ -194,5 +194,4 @@ mod tests {
 
         assert_eq!(frame.lines[1][0].flags, 1 << 4); // faint
     }
-
 }

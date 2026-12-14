@@ -118,7 +118,11 @@ fn capitalize_word(w: &str) -> String {
     }
 }
 
-pub(super) fn update_model_from_raw(out: &mut ParsedTranscript, raw_model: &str, explicit_effort: &str) {
+pub(super) fn update_model_from_raw(
+    out: &mut ParsedTranscript,
+    raw_model: &str,
+    explicit_effort: &str,
+) {
     let trimmed = raw_model.trim();
     if trimmed.is_empty() || trimmed.starts_with("MODEL_PLACEHOLDER") {
         let e = normalize_effort(explicit_effort);

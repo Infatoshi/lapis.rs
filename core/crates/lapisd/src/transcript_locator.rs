@@ -126,9 +126,9 @@ fn codex_session_cwd(path: &Path) -> Option<String> {
                 .get("payload")
                 .and_then(|p| p.get("cwd"))
                 .and_then(Value::as_str)
-            {
-                return Some(cwd.to_string());
-            }
+        {
+            return Some(cwd.to_string());
+        }
     }
     None
 }
@@ -177,10 +177,9 @@ fn collect_recent_codex_rollouts(
             if mtime < threshold_ms {
                 continue;
             }
-            if !cwd.is_empty()
-                && codex_session_cwd(&path).as_deref() != Some(cwd) {
-                    continue;
-                }
+            if !cwd.is_empty() && codex_session_cwd(&path).as_deref() != Some(cwd) {
+                continue;
+            }
             if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
                 *best = Some((mtime, path));
             }

@@ -105,7 +105,6 @@ pub fn find_remote_addr() -> Option<String> {
     None
 }
 
-
 fn encode_path_segment(seg: &str) -> String {
     let mut out = String::with_capacity(seg.len());
     for b in seg.bytes() {
@@ -253,12 +252,7 @@ fn http_request(
     Ok((status, body))
 }
 
-fn http_post_json(
-    addr: &str,
-    host_hdr: &str,
-    path: &str,
-    payload: &Value,
-) -> Result<(), String> {
+fn http_post_json(addr: &str, host_hdr: &str, path: &str, payload: &Value) -> Result<(), String> {
     let encoded = serde_json::to_string(payload).map_err(|e| format!("encode body: {e}"))?;
     let (status, body) = http_request(addr, host_hdr, "POST", path, Some(&encoded))?;
     if (200..300).contains(&status) {
@@ -304,8 +298,7 @@ pub fn forward_mirrored_stop(id: &str, ctrl_c: bool) -> Result<(), String> {
     if super::session_wire::has_local_session_socket(id) {
         return super::session_wire::stop_session(id, ctrl_c);
     }
-    let addr = find_remote_addr()
-        .ok_or_else(|| "lapis_remote endpoint unavailable".to_string())?;
+    let addr = find_remote_addr().ok_or_else(|| "lapis_remote endpoint unavailable".to_string())?;
     let res = forward_mirrored_stop_at(&addr, id, ctrl_c);
     if res.is_err() {
         invalidate_remote_addr_cache();

@@ -1,7 +1,5 @@
 use crate::handlers::lifecycle::spawn_native_session;
-use crate::mirror::{
-    fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit,
-};
+use crate::mirror::{fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit};
 use crate::session::SessionRecord;
 use crate::state::DaemonState;
 use lapis_core::{DaemonRequest, DaemonResponse, RenderFrameDto, StyledRunDto};
@@ -82,7 +80,7 @@ fn synthetic_mirrored_frame(rec: &SessionRecord) -> RenderFrameDto {
             flags: 0,
         }],
         vec![StyledRunDto {
-            text: "  or press ⌘T / ⌘⇧N to launch a native libghostty-vt PTY session inside lapis.".into(),
+            text: "  or press ⌘T / ⌘⇧N to launch a native Alacritty PTY session inside lapis.".into(),
             fg: 0xD97757,
             bg,
             flags: 0,
@@ -146,7 +144,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                                 MirrorSendAction::Buffered
                             } else if text.ends_with('\r') || text.ends_with('\n') {
                                 let prefix = std::mem::take(&mut rec.mirror_tty_buf);
-                                let full = format!("{prefix}{}", text.trim_end_matches(['\r', '\n']));
+                                let full =
+                                    format!("{prefix}{}", text.trim_end_matches(['\r', '\n']));
                                 MirrorSendAction::Submit(full)
                             } else {
                                 if !text.starts_with('\x1b') {

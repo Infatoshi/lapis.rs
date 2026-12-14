@@ -84,10 +84,9 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored
-                && let Err(error) = forward_mirrored_submit(&id, &text) {
-                    return DaemonResponse::Error { error };
-                }
+            if is_mirrored && let Err(error) = forward_mirrored_submit(&id, &text) {
+                return DaemonResponse::Error { error };
+            }
             DaemonResponse::PromptAck {
                 id,
                 sha256: hash,
@@ -100,10 +99,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
-                            let ctrl_c = !matches!(
-                                rec.harness.as_str(),
-                                "claude" | "codex" | "agy" | "omp"
-                            );
+                            let ctrl_c =
+                                !matches!(rec.harness.as_str(), "claude" | "codex" | "agy" | "omp");
                             rec.draft_text.clear();
                             rec.consume_offer(None);
                             rec.status = "working".into();
@@ -172,10 +169,8 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
-                            let ctrl_c = !matches!(
-                                rec.harness.as_str(),
-                                "claude" | "codex" | "agy" | "omp"
-                            );
+                            let ctrl_c =
+                                !matches!(rec.harness.as_str(), "claude" | "codex" | "agy" | "omp");
                             Some(ctrl_c)
                         } else if let Some(pty) = &rec.pty {
                             let bytes: &[u8] = match rec.harness.as_str() {
@@ -205,9 +200,10 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 }
             };
             if let Some(ctrl_c) = mirrored_ctrl_c
-                && let Err(error) = forward_mirrored_stop(&id, ctrl_c) {
-                    return DaemonResponse::Error { error };
-                }
+                && let Err(error) = forward_mirrored_stop(&id, ctrl_c)
+            {
+                return DaemonResponse::Error { error };
+            }
             DaemonResponse::Ok {
                 message: "interrupted".into(),
             }
@@ -279,9 +275,10 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 },
             };
             if let Some(cmd) = forward_cmd
-                && let Err(error) = forward_mirrored_submit(&id, &cmd) {
-                    return DaemonResponse::Error { error };
-                }
+                && let Err(error) = forward_mirrored_submit(&id, &cmd)
+            {
+                return DaemonResponse::Error { error };
+            }
             resp
         }
         DaemonRequest::MarkOfferSeen { id, key } => match state.lock() {

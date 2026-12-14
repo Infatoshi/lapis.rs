@@ -1,0 +1,287 @@
+[
+  {
+    "id": "agy",
+    "label": "Antigravity",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "gemini-4-neon-xhigh",
+        "label": "Neon",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "defaultEffort": "xhigh"
+      },
+      {
+        "id": "gemini-4-hydrogen-medium",
+        "label": "Hydrogen",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "defaultEffort": "medium"
+      },
+      {
+        "id": "gemini-4-carbon-high",
+        "label": "Carbon",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "high"
+      }
+    ]
+  },
+  {
+    "id": "claude",
+    "label": "Claude",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "claude-fable-5-2",
+        "label": "Fable 5.2",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "claude-opus-5-5",
+        "label": "Opus 5.5",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "label": "Sonnet 5.5",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "defaultEffort": "medium"
+      },
+      {
+        "id": "claude-haiku-4-5",
+        "label": "Haiku 4.5",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "low"
+      }
+    ]
+  },
+  {
+    "id": "codex",
+    "label": "Codex",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "gpt-6.2-astra",
+        "label": "GPT-6.2 Astra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "deepseek-v4.1-flash-1017",
+        "label": "DeepSeek V4.1 Flash 1017",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "defaultEffort": "medium"
+      }
+    ]
+  },
+  {
+    "id": "omp",
+    "label": "OMP",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "deepseek-v4.1-flash",
+        "label": "DeepSeek V4.1 Flash",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "high"
+      }
+    ]
+  },
+  {
+    "id": "opencode",
+    "label": "OpenCode",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "anthropic/claude-opus-4-5",
+        "label": "Opus 4.5",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "openai/gpt-5.3-codex",
+        "label": "GPT-5.3 Codex",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "high"
+      }
+    ]
+  },
+  {
+    "id": "grok",
+    "label": "Grok",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "grok-4",
+        "label": "Grok 4",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "grok-3-mini",
+        "label": "Grok 3 Mini",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "defaultEffort": "medium"
+      }
+    ]
+  },
+  {
+    "id": "kimi",
+    "label": "Kimi",
+    "installed": true,
+    "modes": [
+      "edits",
+      "auto",
+      "full"
+    ],
+    "models": [
+      {
+        "id": "kimi-k2.5",
+        "label": "Kimi K2.5",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "defaultEffort": "high"
+      },
+      {
+        "id": "kimi-k2-thinking",
+        "label": "Kimi K2 Thinking",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "defaultEffort": "xhigh"
+      }
+    ]
+  },
+  {
+    "id": "shell",
+    "label": "Shell",
+    "installed": true,
+    "modes": [],
+    "models": []
+  }
+]

@@ -4,7 +4,6 @@ use super::text::{clean_sender_token, extract_tag_inner, truncate_chars};
 use super::{ParseState, ParsedTranscript, RunningTaskDto, RunningTaskState};
 use serde_json::Value;
 
-
 pub(super) fn is_subagent_tool(name: &str) -> bool {
     matches!(
         name,
@@ -20,16 +19,22 @@ pub(super) fn is_background_command_tool(name: &str, args: Option<&Value>) -> Op
     if name == "run_command"
         && let Some(obj) = obj
     {
-            let is_daemon = obj.get("IsDaemon").and_then(Value::as_bool).unwrap_or(false);
-            let bg = obj.get("background").and_then(Value::as_bool).unwrap_or(false)
-                || obj
-                    .get("run_in_background")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-            let wait_ms = obj
-                .get("WaitMsBeforeAsync")
-                .and_then(Value::as_u64)
-                .unwrap_or(u64::MAX);
+        let is_daemon = obj
+            .get("IsDaemon")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let bg = obj
+            .get("background")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || obj
+                .get("run_in_background")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let wait_ms = obj
+            .get("WaitMsBeforeAsync")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::MAX);
         if is_daemon || bg || wait_ms <= 1000 {
             return Some("background");
         }
@@ -41,8 +46,14 @@ pub(super) fn is_background_command_tool(name: &str, args: Option<&Value>) -> Op
             .get("run_in_background")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            || obj.get("background").and_then(Value::as_bool).unwrap_or(false)
-            || obj.get("is_background").and_then(Value::as_bool).unwrap_or(false);
+            || obj
+                .get("background")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            || obj
+                .get("is_background")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         if bg {
             return Some("background");
         }
@@ -62,24 +73,54 @@ pub(super) fn register_running_task_if_applicable(
     if is_subagent_tool(tool_name) {
         let title = obj
             .and_then(|o| {
-                ["name", "Name", "nickname", "description", "Description", "subagent_type", "agent_type", "role", "toolSummary"]
-                    .iter()
-                    .find_map(|k| o.get(*k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                [
+                    "name",
+                    "Name",
+                    "nickname",
+                    "description",
+                    "Description",
+                    "subagent_type",
+                    "agent_type",
+                    "role",
+                    "toolSummary",
+                ]
+                .iter()
+                .find_map(|k| {
+                    o.get(*k)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                })
             })
             .map(|s| truncate_chars(s.trim(), 80))
             .unwrap_or_else(|| "Subagent".to_string());
 
         let subtitle = obj
             .and_then(|o| {
-                ["prompt", "Prompt", "message", "task", "instructions", "description", "Description"]
-                    .iter()
-                    .find_map(|k| o.get(*k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                [
+                    "prompt",
+                    "Prompt",
+                    "message",
+                    "task",
+                    "instructions",
+                    "description",
+                    "Description",
+                ]
+                .iter()
+                .find_map(|k| {
+                    o.get(*k)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                })
             })
             .map(|s| truncate_chars(s.trim().lines().next().unwrap_or(s.trim()), 120))
             .unwrap_or_else(|| summary.to_string());
 
         let raw_model = obj
-            .and_then(|o| o.get("model").or_else(|| o.get("Model")).and_then(Value::as_str))
+            .and_then(|o| {
+                o.get("model")
+                    .or_else(|| o.get("Model"))
+                    .and_then(Value::as_str)
+            })
             .unwrap_or("");
         let (model, _) = normalize_model_display(raw_model, "");
         let bg = obj
@@ -111,9 +152,19 @@ pub(super) fn register_running_task_if_applicable(
     if let Some(kind) = is_background_command_tool(tool_name, args) {
         let cmd = obj
             .and_then(|o| {
-                ["CommandLine", "command", "cmd", "description", "toolSummary"]
-                    .iter()
-                    .find_map(|k| o.get(*k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                [
+                    "CommandLine",
+                    "command",
+                    "cmd",
+                    "description",
+                    "toolSummary",
+                ]
+                .iter()
+                .find_map(|k| {
+                    o.get(*k)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                })
             })
             .unwrap_or(summary);
         let bg = obj
@@ -147,7 +198,15 @@ pub(super) fn task_matches_id(task: &RunningTaskState, target: &str) -> bool {
 
 pub(super) fn extract_spawned_agent_id(text: &str) -> Option<String> {
     if let Ok(val) = serde_json::from_str::<Value>(text.trim()) {
-        for key in ["agent_id", "agentId", "task_id", "taskId", "backgroundTaskId", "shellId", "command_id"] {
+        for key in [
+            "agent_id",
+            "agentId",
+            "task_id",
+            "taskId",
+            "backgroundTaskId",
+            "shellId",
+            "command_id",
+        ] {
             if let Some(id) = val.get(key).and_then(Value::as_str)
                 && !id.trim().is_empty()
             {
@@ -155,7 +214,14 @@ pub(super) fn extract_spawned_agent_id(text: &str) -> Option<String> {
             }
         }
     }
-    for prefix in ["agentId:", "agent_id:", "task_id:", "taskId:", "backgroundTaskId:", "Command ID:"] {
+    for prefix in [
+        "agentId:",
+        "agent_id:",
+        "task_id:",
+        "taskId:",
+        "backgroundTaskId:",
+        "Command ID:",
+    ] {
         if let Some(pos) = text.find(prefix) {
             let tok = clean_sender_token(&text[pos + prefix.len()..]);
             if !tok.is_empty() {
@@ -194,7 +260,8 @@ pub(super) fn complete_or_update_task_on_tool_result(
         .iter()
         .position(|t| task_matches_id(t, call_id))
     {
-        let keep_running = async_ack || (state.pending_tasks[idx].background && spawned_alias.is_some());
+        let keep_running =
+            async_ack || (state.pending_tasks[idx].background && spawned_alias.is_some());
         if keep_running {
             if let Some(alias) = spawned_alias
                 && !state.pending_tasks[idx].aliases.contains(&alias)
@@ -212,13 +279,21 @@ pub(super) fn complete_task_from_notification(state: &mut ParseState, text: &str
         return;
     }
     let lower = text.to_ascii_lowercase();
-    let is_terminal_status = ["completed", "failed", "killed", "error", "done", "stopped", "finished"]
-        .iter()
-        .any(|kw| {
-            extract_tag_inner(text, "status")
-                .map(|s| s.to_ascii_lowercase().contains(kw))
-                .unwrap_or_else(|| lower.contains(kw))
-        });
+    let is_terminal_status = [
+        "completed",
+        "failed",
+        "killed",
+        "error",
+        "done",
+        "stopped",
+        "finished",
+    ]
+    .iter()
+    .any(|kw| {
+        extract_tag_inner(text, "status")
+            .map(|s| s.to_ascii_lowercase().contains(kw))
+            .unwrap_or_else(|| lower.contains(kw))
+    });
     if !is_terminal_status {
         return;
     }
@@ -265,9 +340,7 @@ pub(super) fn finish_tool_call(
         } else {
             "done".into()
         };
-        if item.added_lines == 0
-            && item.removed_lines == 0
-            && looks_like_unified_diff(result_text)
+        if item.added_lines == 0 && item.removed_lines == 0 && looks_like_unified_diff(result_text)
         {
             let diff = parse_unified_diff_text(result_text);
             item.added_lines = diff.added_lines;

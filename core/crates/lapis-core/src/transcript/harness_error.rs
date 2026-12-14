@@ -1,7 +1,6 @@
 use super::text::truncate_chars;
 use super::{MAX_TERMINAL_ERROR_CHARS, MAX_TERMINAL_ERROR_LINES};
 
-
 fn is_prompt_marker_line(trimmed_start: &str) -> bool {
     trimmed_start.starts_with('❯')
         || trimmed_start.starts_with('›')

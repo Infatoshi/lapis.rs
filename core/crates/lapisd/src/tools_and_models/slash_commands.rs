@@ -151,10 +151,7 @@ fn scan_command_dir(
         if path.is_dir() {
             let skill_md = path.join("SKILL.md");
             if skill_md.is_file() {
-                let fallback = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("skill");
+                let fallback = path.file_name().and_then(|n| n.to_str()).unwrap_or("skill");
                 if let Some(cmd) = parse_markdown_command(&skill_md, fallback, source)
                     && seen.insert(cmd.name.clone())
                 {
@@ -198,7 +195,11 @@ fn scan_command_dir(
     }
 }
 
-fn parse_markdown_command(path: &Path, fallback_name: &str, source: &str) -> Option<SlashCommandDto> {
+fn parse_markdown_command(
+    path: &Path,
+    fallback_name: &str,
+    source: &str,
+) -> Option<SlashCommandDto> {
     let raw = fs::read_to_string(path).ok()?;
     let mut name = fallback_name.trim().to_string();
     let mut description = String::new();
@@ -304,7 +305,10 @@ mod tests {
         )
         .unwrap();
         fs::write(
-            repo.join(".agents").join("skills").join("ship-it").join("SKILL.md"),
+            repo.join(".agents")
+                .join("skills")
+                .join("ship-it")
+                .join("SKILL.md"),
             "# Ship changes safely\n",
         )
         .unwrap();
@@ -315,15 +319,23 @@ mod tests {
         )
         .unwrap();
 
-        let cmds =
-            list_slash_commands_with_dirs("claude", sub.to_str().unwrap(), &[global_skills]);
+        let cmds = list_slash_commands_with_dirs("claude", sub.to_str().unwrap(), &[global_skills]);
         assert!(cmds.iter().any(|c| c.name == "/model" && c.opens_terminal));
         assert!(cmds.iter().any(|c| c.name == "/config" && c.opens_terminal));
         assert!(cmds.iter().any(|c| c.name == "/resume" && c.opens_terminal));
         assert!(cmds.iter().any(|c| c.name == "/login" && c.opens_terminal));
-        assert!(cmds.iter().any(|c| c.name == "/deploy" && c.source == "project" && !c.opens_terminal));
-        assert!(cmds.iter().any(|c| c.name == "/ship-it" && c.source == "project"));
-        assert!(cmds.iter().any(|c| c.name == "/bench" && c.source == "global"));
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "/deploy" && c.source == "project" && !c.opens_terminal)
+        );
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "/ship-it" && c.source == "project")
+        );
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "/bench" && c.source == "global")
+        );
         assert!(!cmds.iter().any(|c| c.name == "/leak"));
 
         let _ = fs::remove_dir_all(&dir);
