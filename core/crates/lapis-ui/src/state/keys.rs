@@ -116,13 +116,8 @@ impl State {
             Key::Tab if self.filled.as_ref() == Some(&self.editor.text) => self.submit(tx),
             Key::Tab if self.editor.text.is_empty() => self.navigate(1, true, false, tx),
             Key::Escape if !self.notice.is_empty() => self.notice.clear(),
-            Key::Escape
-                if self.editor.text.is_empty()
-                    && self.current().is_some_and(|a| a.status == "working") =>
-            {
-                self.stop()
-            }
-            Key::Escape => self.toggle_terminal(),
+            Key::Escape if self.editor.text.is_empty() && self.is_working() => self.stop(),
+            Key::Escape => self.toggle_terminal(tx),
             Key::Up | Key::Down
                 if !e.mods.shift
                     && !e.mods.alt

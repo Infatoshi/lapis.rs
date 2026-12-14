@@ -304,7 +304,6 @@ pub fn stop_session(id: &str, ctrl_c: bool) -> Result<(), String> {
     stop_session_at(&session_sock_path(id), ctrl_c)
 }
 
-#[allow(dead_code)]
 pub fn send_raw_session_input(id: &str, bytes: &[u8]) -> Result<(), String> {
     send_raw_at(&session_sock_path(id), bytes)
 }

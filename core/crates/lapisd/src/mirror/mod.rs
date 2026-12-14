@@ -10,7 +10,7 @@ pub use control::{
 pub use remote_http::{
     fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit,
 };
-pub use session_wire::{has_local_session_socket, terminate_session};
+pub use session_wire::{has_local_session_socket, send_raw_session_input, terminate_session};
 pub use snapshot::{MirroredSession, load_live_lapis_mirror};
 
 use std::env;

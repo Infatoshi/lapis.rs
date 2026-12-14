@@ -248,6 +248,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .border(0.8, c(0x302e2b))
         .clip_rounded(11.)
         .pb(if s.terminal { 0. } else { 26. });
+    let stage_h = (h - 22. - if s.config.previews_visible { 48. } else { 0. }).max(200.);
+    let pane_h = if peer.is_some() && s.term.down {
+        (stage_h - 6.) / 2.
+    } else {
+        stage_h
+    };
+    let main_bounds = (
+        (available - 28.).max(100.),
+        (pane_h - 44. - 31. - 38.).max(100.),
+    );
+    let peer_bounds = ((available - 28.).max(100.), (pane_h - 44. - 31.).max(100.));
     if s.terminal {
         stage = stage
             .child(crate::terminal::view(
@@ -255,6 +266,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 &s.data.selected,
                 s.data.history.terminal.as_deref(),
                 false,
+                main_bounds,
             ))
             .child(
                 row()
@@ -305,7 +317,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if let Some(id) = peer {
         let mut panes = if s.term.down { col() } else { row() };
-        let other = crate::terminal::view(s, id, s.data.peer.as_deref(), true);
+        let other = crate::terminal::view(s, id, s.data.peer.as_deref(), true, peer_bounds);
         panes = panes
             .key(if s.term.down {
                 "split-down"

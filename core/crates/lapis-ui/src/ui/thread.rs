@@ -342,7 +342,7 @@ fn empty(s: &State) -> El {
 pub fn view(s: &State, width: f32) -> El {
     let size = s.config.reading_size as f32 + 4.;
     let h = &s.data.history;
-    let working = s.current().is_some_and(|a| a.status == "working");
+    let working = s.is_working();
     if !s.terminal && h.items.is_empty() && !working && h.error.is_empty() {
         return empty(s);
     }

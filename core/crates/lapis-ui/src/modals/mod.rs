@@ -316,14 +316,7 @@ impl State {
         match name {
             "New Chat" => self.toggle(true, tx),
             "Model & Thinking" => self.toggle(false, tx),
-            "Toggle Thread / Terminal" => {
-                self.toggle_terminal();
-                if self.terminal {
-                    tx.blur()
-                } else {
-                    tx.focus_when_shown("composer", false)
-                }
-            }
+            "Toggle Thread / Terminal" => self.toggle_terminal(tx),
             "Split Right" => self.split(false),
             "Split Down" => self.split(true),
             "Zoom Active Tile" => self.term.zoom = !self.term.zoom,

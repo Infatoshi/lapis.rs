@@ -6,6 +6,7 @@ use rune::{Span, TextEdit, rich, text_input};
 #[derive(Default)]
 pub struct Terminal {
     pub sent: std::collections::HashMap<String, (u16, u16)>,
+    pub pane_size: std::collections::HashMap<String, (f32, f32)>,
     pub peer: Option<String>,
     pub down: bool,
     pub zoom: bool,
@@ -119,7 +120,44 @@ impl Grid {
     }
 }
 
-pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
+fn measure_cell(size: f32) -> (f32, f32) {
+    let height = (size * 1.4).ceil();
+    let cw = rune::text::measure("0000000000000000", &[], font(size, 400.).mono(), None).0 / 16.;
+    (cw, height)
+}
+
+fn fit_metrics(base: f32, cols: u16, rows: u16, bounds: (f32, f32), fit: bool) -> (f32, f32, f32) {
+    let (cw, height) = measure_cell(base);
+    if !fit || bounds.0 <= 1. || bounds.1 <= 1. {
+        return (base, height, cw);
+    }
+    let need_w = cols.max(1) as f32 * cw;
+    let need_h = rows.max(1) as f32 * height;
+    if need_w <= bounds.0 && need_h <= bounds.1 {
+        return (base, height, cw);
+    }
+    let mut size = (base * (bounds.0 / need_w).min(bounds.1 / need_h)).clamp(8., base);
+    for _ in 0..16 {
+        let (cw, height) = measure_cell(size);
+        if (cols.max(1) as f32 * cw <= bounds.0 + 0.5
+            && rows.max(1) as f32 * height <= bounds.1 + 0.5)
+            || size <= 8.
+        {
+            return (size, height, cw);
+        }
+        size = (size - 0.5).max(8.);
+    }
+    let (cw, height) = measure_cell(size);
+    (size, height, cw)
+}
+
+pub fn view(
+    s: &State,
+    id: &str,
+    frame: Option<&Frame>,
+    peer: bool,
+    fallback_bounds: (f32, f32),
+) -> El {
     let Some(f) = frame else {
         return col()
             .key(format!("loading-{id}"))
@@ -135,9 +173,11 @@ pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
                 DIM,
             ));
     };
-    let size = s.config.terminal_font_size.clamp(9, 32) as f32;
-    let height = (size * 1.4).ceil();
-    let cw = rune::text::measure("0000000000000000", &[], font(size, 400.).mono(), None).0 / 16.;
+    let session = s.data.sessions.iter().find(|x| x.id == id);
+    let base = s.config.terminal_font_size.clamp(9, 32) as f32;
+    let bounds = s.term.pane_size.get(id).copied().unwrap_or(fallback_bounds);
+    let mirrored = session.is_some_and(|x| x.mirrored);
+    let (size, height, cw) = fit_metrics(base, f.cols, f.rows, bounds, mirrored);
     let layout = Grid {
         size,
         height,
@@ -165,6 +205,7 @@ pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
             if peer {
                 s.focus_peer(focus.clone(), tx)
             } else {
+                s.term.find = false;
                 tx.blur();
             }
         })
@@ -177,9 +218,13 @@ pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
         .min_h(0.)
         .clip_rounded(0.)
         .on_layout(move |s: &mut State, [_, _, w, h]| {
-            let cols = ((w / cw).floor() as u16).max(2);
-            let rows = ((h / height).floor() as u16).max(1);
             if w > 1. && h > 1. {
+                let rounded = (w.floor(), h.floor());
+                if s.term.pane_size.get(&target).copied() != Some(rounded) {
+                    s.term.pane_size.insert(target.clone(), rounded);
+                }
+                let cols = ((w / cw).floor() as u16).max(2);
+                let rows = ((h / height).floor() as u16).max(1);
                 s.resize_pane(&target, cols, rows);
             }
         })
@@ -218,7 +263,6 @@ pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
                 })),
         );
     }
-    let session = s.data.sessions.iter().find(|x| x.id == id);
     let mut bar = row()
         .w_full()
         .h(44.)
@@ -227,7 +271,7 @@ pub fn view(s: &State, id: &str, frame: Option<&Frame>, peer: bool) -> El {
         .child(icon(&SHELL, 17.).color(c(ACCENT)))
         .child(strong(session.map_or("Terminal", |x| x.title.as_str()), 14., TEXT).truncate())
         .child(label(format!("{} × {}", f.cols, f.rows), 13., DIM))
-        .child(gap());
+        .child(gap().h_full().window_drag());
     if find {
         bar = bar
             .child(
@@ -341,7 +385,7 @@ impl State {
     }
     pub fn find_terminal(&mut self, tx: &mut Tx) {
         if !self.terminal {
-            self.toggle_terminal();
+            self.toggle_terminal(tx);
         }
         self.term.find = !self.term.find;
         if self.term.find {
@@ -353,7 +397,7 @@ impl State {
     pub fn focus_peer(&mut self, id: String, tx: &mut Tx) {
         self.select(id, tx);
         if !self.terminal {
-            self.toggle_terminal();
+            self.toggle_terminal(tx);
         }
         tx.blur();
     }
@@ -422,4 +466,18 @@ fn wide_columns_match_vt_caret_with_and_without_clustering() {
 fn mixed_mirrored_run_keeps_ascii_and_wide_columns() {
     assert_eq!(segments("A漢字👩‍🚀!").map(columns).sum::<usize>(), 8);
     assert_eq!(segments("ASCII").count(), 1);
+}
+#[test]
+fn mirrored_fit_metrics_prevents_clipping_at_large_font_sizes() {
+    let (size, height, cw) = fit_metrics(29., 87, 29, (1144., 765.), true);
+    assert!(size < 29., "expected mirrored grid to scale down from 29pt");
+    assert!(87. * cw <= 1144.5, "width {} exceeded pane", 87. * cw);
+    assert!(
+        29. * height <= 765.5,
+        "height {} exceeded pane",
+        29. * height
+    );
+
+    let (native_size, _, _) = fit_metrics(15., 87, 29, (1144., 765.), false);
+    assert_eq!(native_size, 15.);
 }

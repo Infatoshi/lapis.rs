@@ -1,5 +1,8 @@
 use crate::handlers::lifecycle::spawn_native_session;
-use crate::mirror::{fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit};
+use crate::mirror::{
+    fetch_mirrored_render_frame, forward_mirrored_stop, forward_mirrored_submit,
+    has_local_session_socket, send_raw_session_input,
+};
 use crate::session::SessionRecord;
 use crate::state::DaemonState;
 use lapis_core::{DaemonRequest, DaemonResponse, RenderFrameDto, StyledRunDto};
@@ -108,6 +111,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
     match req {
         DaemonRequest::Send { id, text } => {
             enum MirrorSendAction {
+                RawDirect(String),
                 Stop { ctrl_c: bool },
                 Submit(String),
                 Buffered,
@@ -130,7 +134,10 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                                     error: "session has no PTY".into(),
                                 };
                             }
-                            if text == "\x03" {
+                            if has_local_session_socket(&id) {
+                                rec.mirror_tty_buf.clear();
+                                MirrorSendAction::RawDirect(text)
+                            } else if text == "\x03" {
                                 rec.mirror_tty_buf.clear();
                                 MirrorSendAction::Stop { ctrl_c: true }
                             } else if text == "\x1b" {
@@ -168,6 +175,22 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 }
             };
             match action {
+                MirrorSendAction::RawDirect(raw) => {
+                    match send_raw_session_input(&id, raw.as_bytes()) {
+                        Ok(()) => {
+                            if (raw.contains('\r') || raw.contains('\n'))
+                                && let Ok(mut guard) = state.lock()
+                            {
+                                guard.acknowledge_session(&id);
+                                guard.persist();
+                            }
+                            DaemonResponse::Ok {
+                                message: "sent to mirrored session".into(),
+                            }
+                        }
+                        Err(error) => DaemonResponse::Error { error },
+                    }
+                }
                 MirrorSendAction::Stop { ctrl_c } => match forward_mirrored_stop(&id, ctrl_c) {
                     Ok(()) => DaemonResponse::Ok {
                         message: "stopped mirrored session".into(),

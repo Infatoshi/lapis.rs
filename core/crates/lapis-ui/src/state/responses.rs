@@ -16,6 +16,15 @@ impl State {
     }
     pub(super) fn response(&mut self, request: &Q, result: &std::io::Result<R>, tx: &mut Tx) {
         let Ok(r) = result else {
+            if let Err(e) = result
+                && matches!(request, Q::PatchConfig { .. })
+                && e.to_string().contains("patchConfig")
+            {
+                self.action(Q::UpdateConfig {
+                    config: self.config.clone(),
+                });
+                return;
+            }
             if let Q::Resize { id, cols, rows } = request
                 && self.term.sent.get(id) == Some(&(*cols, *rows))
             {

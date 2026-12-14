@@ -163,6 +163,7 @@ fn infer_live_transcript_status(
                             .is_some_and(|a| !a.is_empty());
                         let has_response = val
                             .get("response")
+                            .or_else(|| val.get("content"))
                             .and_then(Value::as_str)
                             .is_some_and(|s| !s.trim().is_empty());
                         if !has_tools && st == "DONE" && has_response {
@@ -1108,6 +1109,50 @@ mod tests {
         let quick1 = by_id["a-quick-1"];
         assert!(quick1.needs_me);
         assert_eq!(quick1.judge_reason, "needs choice on config");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agy_planner_response_with_content_infers_idle() {
+        let root = std::env::temp_dir().join(format!(
+            "lapis_agy_status_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("transcript.jsonl");
+
+        // Final reply uses "content" (not "response") with status DONE and no tool_calls.
+        fs::write(
+            &path,
+            concat!(
+                r#"{"type":"USER_INPUT","status":"DONE","content":"fix it"}"#,
+                "\n",
+                r#"{"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","content":"Done."}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let (status, _, model, effort) =
+            infer_live_transcript_status(&path, "agy").expect("status");
+        assert_eq!(status, "idle");
+        assert_eq!(model.as_deref(), Some("Neon"));
+        assert_eq!(effort.as_deref(), Some("high"));
+
+        // Tool-calling PLANNER_RESPONSE stays working.
+        fs::write(
+            &path,
+            concat!(
+                r#"{"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"run_command"}]}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let (status, _, _, _) = infer_live_transcript_status(&path, "agy").expect("status");
+        assert_eq!(status, "working");
 
         let _ = fs::remove_dir_all(&root);
     }

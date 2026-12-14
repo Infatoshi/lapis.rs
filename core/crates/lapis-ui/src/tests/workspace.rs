@@ -440,3 +440,42 @@ fn positioned_fallback_and_caret_share_the_same_font_advance() {
     assert!((x("!") - x("漢") - 4. * cw).abs() < 1.);
     assert!((x("!") - x("👩‍🚀") - 2. * cw).abs() < 1.);
 }
+
+#[test]
+fn completed_reply_suppresses_stale_working_banner() {
+    let mut rt = app();
+    rt.update(|s, _| {
+        // Showcase session 0 has status="working"; truncate after the final Reply
+        // and clear active steps/thought to simulate a finished turn with stale daemon status.
+        s.data.sessions[0].status = "working".into();
+        s.data.history.items.truncate(4);
+        s.data.history.total = 4;
+        s.data.history.steps = 0;
+        s.data.history.thought.clear();
+    });
+    rt.frame(0.01);
+    assert!(!rt.state.is_working());
+    assert!(rt.find("active-work").is_none());
+}
+
+#[test]
+fn clicking_terminal_grid_closes_find_and_routes_keys() {
+    let mut rt = app();
+    let (jobs, rx) = mpsc::channel();
+    let (_tx, events) = mpsc::channel();
+    rt.update(move |s, _| {
+        scenes::terminal(s);
+        s.desktop = Some(Desktop { jobs, events });
+    });
+    rt.frame(0.01);
+    assert!(rt.state.term.find);
+    rt.click("grid-lapis.rs");
+    rt.frame(0.01);
+    assert!(!rt.state.term.find);
+    press(&mut rt, Key::Text("ls".into()));
+    let jobs = actions(&rx);
+    assert!(
+        jobs.iter()
+            .any(|a| matches!(a, Q::Send { text, .. } if text == "ls"))
+    );
+}

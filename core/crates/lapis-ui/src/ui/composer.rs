@@ -60,7 +60,7 @@ fn toolbar(s: &State) -> El {
         } else {
             format!("{used} of {window} tokens · {:.0}%", ratio * 100.)
         });
-    let working = active.is_some_and(|a| a.status == "working");
+    let working = s.is_working();
     let ready = active.is_some() && !s.editor.text.trim().is_empty() && !s.sending();
     row()
         .w_full()

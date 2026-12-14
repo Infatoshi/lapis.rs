@@ -14,6 +14,38 @@ fn control(c: char) -> Option<char> {
         _ => return None,
     })
 }
+fn mac_option_ascii(t: &str) -> Option<char> {
+    let mut chars = t.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    Some(match ch {
+        'å' => 'a',
+        '∫' => 'b',
+        'ç' => 'c',
+        '∂' => 'd',
+        'ƒ' => 'f',
+        '©' => 'g',
+        '˙' => 'h',
+        '∆' => 'j',
+        '˚' => 'k',
+        '¬' => 'l',
+        'µ' => 'm',
+        'ø' => 'o',
+        'π' => 'p',
+        'œ' => 'q',
+        '®' => 'r',
+        'ß' => 's',
+        '†' => 't',
+        '√' => 'v',
+        '∑' => 'w',
+        '≈' => 'x',
+        '¥' => 'y',
+        'Ω' => 'z',
+        _ => return None,
+    })
+}
 fn encode(e: &KeyEvent, application: bool) -> Option<String> {
     let m = e.mods;
     let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.ctrl);
@@ -37,7 +69,15 @@ fn encode(e: &KeyEvent, application: bool) -> Option<String> {
     Some(match &e.key {
         Key::Text(t) if m.ctrl => format!("{alt}{}", control(t.chars().next()?)?),
         Key::Command(c) if m.ctrl && !m.cmd => format!("{alt}{}", control(*c)?),
+        Key::Text(t) if m.alt && !m.cmd => {
+            if let Some(base) = mac_option_ascii(t) {
+                format!("\x1b{base}")
+            } else {
+                format!("{alt}{t}")
+            }
+        }
         Key::Text(t) => format!("{alt}{t}"),
+        Key::Enter if m.shift && !m.alt && !m.ctrl => "\x1b\r".into(),
         Key::Enter => format!("{alt}\r"),
         Key::Escape => "\x1b".into(),
         Key::Tab if m.shift => "\x1b[Z".into(),
@@ -154,6 +194,9 @@ fn xterm_modifiers_and_control_bytes() {
     assert_eq!(key(Key::Right, true, false, false), "\x1b[1;3C");
     assert_eq!(key(Key::Backspace, true, false, false), "\x1b\x7f");
     assert_eq!(key(Key::Text("c".into()), true, true, false), "\x1b\x03");
+    assert_eq!(key(Key::Text("µ".into()), true, false, false), "\x1bm");
+    assert_eq!(key(Key::Text("∫".into()), true, false, false), "\x1bb");
+    assert_eq!(key(Key::Enter, false, false, true), "\x1b\r");
     for (chars, byte) in [
         ("2 @", 0),
         ("3[", 27),

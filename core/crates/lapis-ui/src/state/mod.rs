@@ -88,6 +88,26 @@ impl State {
             .iter()
             .find(|s| s.id == self.data.selected)
     }
+    pub fn is_working(&self) -> bool {
+        let Some(a) = self.current() else {
+            return false;
+        };
+        if a.status != "working" {
+            return false;
+        }
+        let h = &self.data.history;
+        if !self.sending()
+            && h.steps == 0
+            && h.thought.is_empty()
+            && matches!(
+                h.items.last().map(|i| i.kind),
+                Some(lapis_core::TranscriptKind::Reply | lapis_core::TranscriptKind::Media)
+            )
+        {
+            return false;
+        }
+        true
+    }
     pub fn catalog(&mut self, groups: Vec<Group>, hosts: Vec<String>) {
         let mut resolved = fallback();
         for mut g in groups {
@@ -205,8 +225,9 @@ impl State {
             tx.focus_when_shown("composer", false);
         }
         tx.scroll_into_view(format!("session-{}", self.data.selected));
+        tx.wake_after(Duration::from_millis(1));
     }
-    pub fn toggle_terminal(&mut self) {
+    pub fn toggle_terminal(&mut self, tx: &mut Tx) {
         self.terminal = !self.terminal;
         self.term.find = false;
         if let Some(session) = self
@@ -221,7 +242,13 @@ impl State {
             id: self.data.selected.clone(),
             mode: if self.terminal { "terminal" } else { "thread" }.into(),
         });
+        if self.terminal {
+            tx.blur();
+        } else {
+            tx.focus_when_shown("composer", false);
+        }
         self.next_read = 0.;
+        tx.wake_after(Duration::from_millis(1));
     }
     pub fn older(&mut self) {
         self.limit = self.limit.saturating_add(128);
@@ -401,17 +428,17 @@ impl State {
                 let (request, result) = (*request, *result);
                 self.next_read = 0.;
                 self.response(&request, &result, tx);
-                if let Q::SendPrompt { id, text } | Q::SendNow { id, text } = request {
-                    self.pending.remove(&id);
-                    if matches!(&result,Ok(R::PromptAck{id:confirmed,sent:true,..}) if *confirmed==id)
+                if let Q::SendPrompt { id, text } | Q::SendNow { id, text } = &request {
+                    self.pending.remove(id);
+                    if matches!(&result,Ok(R::PromptAck{id:confirmed,sent:true,..}) if confirmed==id)
                     {
-                        let editor = if self.data.selected == id {
+                        let editor = if self.data.selected == *id {
                             Some(&mut self.editor)
                         } else {
-                            self.drafts.get_mut(&id)
+                            self.drafts.get_mut(id)
                         };
                         if let Some(editor) = editor
-                            && editor.text == text
+                            && editor.text == *text
                         {
                             editor.replace_text("")
                         }
@@ -420,7 +447,11 @@ impl State {
                     }
                 }
                 if let Err(e) = result {
-                    self.notice = e.to_string();
+                    let legacy_patch = matches!(request, Q::PatchConfig { .. })
+                        && e.to_string().contains("patchConfig");
+                    if !legacy_patch {
+                        self.notice = e.to_string();
+                    }
                 }
             }
         }
