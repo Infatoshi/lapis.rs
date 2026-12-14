@@ -645,7 +645,7 @@ pub fn fetch_wire_render_frame_at(
                 lines: live.lines,
             },
             accepts_wheel: live.accepts_wheel,
-            archived_total: live.hist_total.saturating_sub(rows_u64),
+            archived_total: 0,
             clamped_scroll_up: 0,
         });
     }
