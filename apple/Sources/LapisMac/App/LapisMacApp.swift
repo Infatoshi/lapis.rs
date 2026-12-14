@@ -143,8 +143,12 @@ struct LapisMacApp: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("New Agent...") {
-                    activeModal = .newAgent(category: store.activeCategoryName)
+                Button("New Chat…") {
+                    if case .newAgent = activeModal {
+                        activeModal = nil
+                    } else {
+                        activeModal = .newAgent(category: store.activeCategoryName)
+                    }
                 }
                 .keyboardShortcut("t", modifiers: .command)
 

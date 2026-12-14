@@ -295,6 +295,7 @@ private struct PreviewNewAgentButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("New Agent (⌘T)")
+        .accessibilityLabel("New chat")
+        .help("New Chat (⌘T)")
     }
 }

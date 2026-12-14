@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 // MARK: - AppKit NSTextView Wrapper
 
 struct ComposerTextEditor: NSViewRepresentable {
+    @Environment(\.workspaceModalPresented) private var modalPresented
     @Binding var text: String
     @Binding var isFocused: Bool
     @Binding var measuredHeight: CGFloat
@@ -98,7 +99,9 @@ struct ComposerTextEditor: NSViewRepresentable {
 
         if context.coordinator.lastFocusToken != focusRequestToken {
             context.coordinator.lastFocusToken = focusRequestToken
-            Task { @MainActor in
+            Task { @MainActor [weak coordinator = context.coordinator] in
+                guard let coordinator, !coordinator.parent.modalPresented,
+                      coordinator.lastFocusToken == focusRequestToken else { return }
                 if textView.window?.firstResponder !== textView {
                     textView.window?.makeFirstResponder(textView)
                 }

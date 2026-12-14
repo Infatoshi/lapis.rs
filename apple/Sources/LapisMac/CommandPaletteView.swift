@@ -34,7 +34,7 @@ enum PaletteAction: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .newAgent: return "New Agent"
+        case .newAgent: return "New Chat"
         case .newTerminal: return "New Terminal"
         case .newCategory: return "New Category"
         case .resumeConversation: return "Resume Conversation"

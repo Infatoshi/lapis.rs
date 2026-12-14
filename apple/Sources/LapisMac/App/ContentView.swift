@@ -2,7 +2,9 @@ import AppKit
 import LapisKit
 import SwiftUI
 
-// MARK: - Root Calm Architectural Layout (Zero Top Header Bar!)
+extension EnvironmentValues {
+    @Entry var workspaceModalPresented = false
+}
 
 struct ContentView: View {
     @Bindable var store: WorkspaceStore
@@ -18,6 +20,7 @@ struct ContentView: View {
     @State var browserDragStartWidth: CGFloat? = nil
     @State var showTerminalModelPicker: Bool = false
     @State var phononVoice = PhononVoiceController()
+    @State private var hoveredHomeAction: String?
 
     var themeStore: LapisThemeStore {
         LapisThemeStore.shared
@@ -155,13 +158,14 @@ struct ContentView: View {
                 .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea(.container, edges: .top)
+            .environment(\.workspaceModalPresented, activeModal != nil)
 
             if let modal = activeModal {
                 modalOverlay(for: modal)
                     .zIndex(80)
             }
 
-            if showTerminalModelPicker, let session = store.selectedSession {
+            if showTerminalModelPicker, activeModal == nil, let session = store.selectedSession {
                 ZStack(alignment: .bottomLeading) {
                     Color.black.opacity(0.22)
                         .ignoresSafeArea()
@@ -189,6 +193,9 @@ struct ContentView: View {
             // Phonon visual feedback lives exclusively in the prompt box gradient aura (no floating pill).
         }
         .environment(phononVoice)
+        .onChange(of: activeModal) { _, modal in
+            if modal != nil { showTerminalModelPicker = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .lapisToggleModelPicker)) { _ in
             if store.selectedSession?.viewMode != "thread" {
                 showTerminalModelPicker.toggle()
@@ -271,9 +278,10 @@ struct ContentView: View {
             Text("Start a session")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(LapisTheme.textPrimary)
+                .padding(.leading, 12)
 
             VStack(spacing: 4) {
-                homeActionRow("New agent", shortcut: "⌘T", icon: "plus") {
+                homeActionRow("New chat", shortcut: "⌘T", icon: "plus") {
                     activeModal = .newAgent(category: store.activeCategoryName)
                 }
                 homeActionRow("Resume a conversation", shortcut: "⌘O", icon: "clock.arrow.circlepath") {
@@ -289,7 +297,7 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 360)
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LapisTheme.stageBg)
@@ -310,12 +318,12 @@ struct ContentView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(LapisTheme.cardBg)
-            )
+            .background(hoveredHomeAction == title ? LapisTheme.hoverBg : .clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hoveredHomeAction = $0 ? title : nil }
     }
 
     func errorStrip(_ err: String) -> some View {

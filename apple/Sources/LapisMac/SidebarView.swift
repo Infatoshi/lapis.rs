@@ -23,6 +23,7 @@ struct SidebarView: View {
     @State private var renameDraft: String = ""
     @State private var targetedCategory: String? = nil
     @State private var isNewButtonDropTargeted: Bool = false
+    @State private var isNewButtonHovered = false
     @FocusState private var focusedRename: SidebarRenameTarget?
 
     private var activeCategoryName: String? {
@@ -156,7 +157,7 @@ struct SidebarView: View {
             targetedCategory = targeted ? category : (targetedCategory == category ? nil : targetedCategory)
         }
         .contextMenu {
-            Button("New Agent in Category") {
+            Button("New Chat in Category") {
                 onNewAgent(category)
             }
 
@@ -213,22 +214,33 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
                         .font(.system(size: 12.5, weight: .medium))
-                    ShortcutKeycap(label: "⌘T")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Text("New chat")
+                                .font(.system(size: 14, weight: .medium))
+                            ShortcutKeycap(label: "⌘T")
+                        }
+                        ShortcutKeycap(label: "⌘T")
+                    }
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent : LapisTheme.textTertiary)
+                .foregroundStyle(isNewButtonDropTargeted ? LapisTheme.accent :
+                                    (isNewButtonHovered ? LapisTheme.textPrimary : LapisTheme.textSecondary))
                 .padding(.leading, 20)
                 .padding(.trailing, 8)
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isNewButtonDropTargeted ? LapisTheme.accent.opacity(0.15) : Color.clear)
+                        .fill(isNewButtonDropTargeted ? LapisTheme.accent.opacity(0.15) :
+                                (isNewButtonHovered ? LapisTheme.hoverBg : .clear))
                         .padding(.leading, 8)
                 )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("New Agent (⌘T)")
+            .onHover { isNewButtonHovered = $0 }
+            .accessibilityLabel("New chat")
+            .help("New Chat (⌘T)")
 
             if unreadSessionCount > 0 {
                 Button {
@@ -259,7 +271,7 @@ struct SidebarView: View {
             isNewButtonDropTargeted = targeted
         }
         .contextMenu {
-            Button("New Agent...") {
+            Button("New Chat…") {
                 onNewAgent(store.activeCategoryName)
             }
             Button("New Category...") {

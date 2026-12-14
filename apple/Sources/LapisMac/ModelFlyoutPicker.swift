@@ -92,28 +92,35 @@ enum HierarchicalModelCatalog {
 
         for entry in entries {
             let normId = canonicalHarnessId(entry.id)
-            guard !normId.isEmpty, seen.insert(normId).inserted else { continue }
+            guard !normId.isEmpty, normId != "shell", seen.insert(normId).inserted else { continue }
+            let fallback = fallbackById[normId]
+            let usable = entry.models.filter { !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             let models: [ModelOption]
-            if !entry.models.isEmpty {
-                models = entry.models.map { item in
+            if !usable.isEmpty {
+                models = usable.map { item in
+                    let known = fallback?.models.first { $0.id == item.id }
+                    let label = item.label.trimmingCharacters(in: .whitespacesAndNewlines)
                     let efforts = item.efforts.isEmpty
-                        ? defaultEfforts(for: normId)
+                        ? (known?.efforts ?? defaultEfforts(for: normId))
                         : item.efforts.map { normalizeEffort($0) }
-                    let defEff = normalizeEffort(item.defaultEffort.isEmpty ? (efforts.first ?? "high") : item.defaultEffort)
+                    let defEff = item.defaultEffort.isEmpty ? (known?.defaultEffort ?? efforts.first ?? "high") : item.defaultEffort
                     return ModelOption(
                         id: item.id,
-                        label: item.label.isEmpty ? LapisTheme.displayModelName(item.id) : item.label,
+                        label: label.isEmpty || label.caseInsensitiveCompare(item.id) == .orderedSame
+                            ? (known?.label ?? displayName(for: item.id, in: fallbackCatalog))
+                            : formattedName(label),
                         efforts: efforts,
-                        defaultEffort: efforts.contains(defEff) ? defEff : (efforts.last ?? "high")
+                        defaultEffort: clampEffort(defEff, allowed: efforts)
                     )
                 }
-            } else if let fb = fallbackById[normId] {
+            } else if let fb = fallback {
                 models = fb.models
             } else {
                 models = []
             }
             guard !models.isEmpty else { continue }
-            let name = entry.label.isEmpty ? (fallbackById[normId]?.displayName ?? normId.capitalized) : entry.label
+            let label = entry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = label.isEmpty ? (fallback?.displayName ?? normId.capitalized) : label
             mapped.append(HarnessGroup(id: normId, displayName: name, models: models))
         }
         return mapped.isEmpty ? fallbackCatalog : mapped
@@ -188,12 +195,21 @@ enum HierarchicalModelCatalog {
         guard !trimmed.isEmpty else { return "Model" }
         for group in catalog {
             if let match = group.models.first(where: { $0.id.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                let short = LapisTheme.displayModelName(match.label)
-                return short.isEmpty ? match.label : short
+                return match.label
             }
         }
-        let short = LapisTheme.displayModelName(trimmed)
-        return short.isEmpty ? trimmed : short
+        return formattedName(trimmed)
+    }
+
+    private static func formattedName(_ trimmed: String) -> String {
+        let model = trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+        let short = LapisTheme.displayModelName(model)
+        if !short.contains(" "), !short.hasPrefix("GPT-"), short.contains("-") || short.contains("_") {
+            let words = short.split(whereSeparator: { $0 == "-" || $0 == "_" })
+                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            return words.isEmpty ? "Model" : words.joined(separator: " ")
+        }
+        return short.isEmpty ? "Model" : short
     }
 }
 
@@ -209,6 +225,7 @@ struct ModelFlyoutPicker: View {
     var onDismissRestoreFocus: (() -> Void)? = nil
 
     @State private var isOpen = false
+    @Environment(\.workspaceModalPresented) private var modalPresented
     @State private var isHoveringTrigger = false
 
     private var resolvedCatalog: [HierarchicalModelCatalog.HarnessGroup] {
@@ -272,6 +289,9 @@ struct ModelFlyoutPicker: View {
             if target == nil || sessionId.isEmpty || target == sessionId {
                 isOpen.toggle()
             }
+        }
+        .onChange(of: modalPresented) { _, presented in
+            if presented { isOpen = false }
         }
         .onChange(of: isOpen) { _, open in
             if !open {
@@ -557,103 +577,11 @@ struct HierarchicalModelPickerPanel: View {
     }
 
     private var thinkingSliderSection: some View {
-        let efforts = activeEfforts
-        let clamped = HierarchicalModelCatalog.clampEffort(selectedEffort, allowed: efforts)
-        let activeIdx = efforts.firstIndex(of: clamped) ?? max(0, efforts.count - 1)
-        let toneColor = LapisTheme.effortColor(clamped)
-        let fraction = efforts.count > 1 ? CGFloat(activeIdx) / CGFloat(efforts.count - 1) : 1
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("THINKING")
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(0.55)
-                    .foregroundStyle(LapisTheme.textTertiary)
-
-                Spacer()
-
-                EffortAuraText(
-                    HierarchicalModelCatalog.shortEffortLabel(clamped),
-                    effort: clamped,
-                    fontSize: 13,
-                    weight: .semibold
-                )
-
-                Text("← →")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(LapisTheme.textTertiary)
-            }
-
-            GeometryReader { geo in
-                let width = max(1, geo.size.width)
-                let knobSize: CGFloat = 11
-                let usable = max(1, width - knobSize)
-                let thumbX = usable * fraction
-
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(LapisTheme.textPrimary.opacity(0.11))
-                        .frame(height: 3.5)
-
-                    Capsule()
-                        .fill(toneColor)
-                        .frame(width: max(6, thumbX + knobSize * 0.5), height: 3.5)
-
-                    ForEach(Array(efforts.enumerated()), id: \.offset) { idx, eff in
-                        let stopFrac = efforts.count > 1 ? CGFloat(idx) / CGFloat(efforts.count - 1) : 1
-                        let stopX = usable * stopFrac + knobSize * 0.5
-                        Circle()
-                            .fill(idx <= activeIdx ? toneColor : LapisTheme.textTertiary.opacity(0.45))
-                            .frame(width: 5, height: 5)
-                            .position(x: stopX, y: geo.size.height * 0.5)
-                    }
-
-                    Circle()
-                        .fill(toneColor)
-                        .frame(width: knobSize, height: knobSize)
-                        .overlay(
-                            Circle()
-                                .stroke(LapisTheme.cardBg, lineWidth: 1.5)
-                        )
-                        .shadow(color: toneColor.opacity(0.22), radius: 3)
-                        .position(x: thumbX + knobSize * 0.5, y: geo.size.height * 0.5)
-                }
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            let ratio = max(0, min(1, (value.location.x - knobSize * 0.5) / usable))
-                            let snapped = Int((ratio * CGFloat(max(1, efforts.count - 1))).rounded())
-                            if snapped >= 0 && snapped < efforts.count {
-                                effortTouched = true
-                                isOnSwitchHarnessRow = false
-                                selectedEffort = efforts[snapped]
-                            }
-                        }
-                )
-            }
-            .frame(height: 16)
-
-            HStack {
-                ForEach(Array(efforts.enumerated()), id: \.offset) { idx, eff in
-                    Button {
-                        effortTouched = true
-                        isOnSwitchHarnessRow = false
-                        selectedEffort = eff
-                    } label: {
-                        Text(HierarchicalModelCatalog.shortEffortLabel(eff))
-                            .font(.system(size: 12, weight: idx == activeIdx ? .semibold : .regular))
-                            .foregroundStyle(idx == activeIdx ? toneColor : LapisTheme.textTertiary)
-                    }
-                    .buttonStyle(.plain)
-                    if idx < efforts.count - 1 {
-                        Spacer(minLength: 4)
-                    }
-                }
-            }
+        ThinkingSlider(efforts: activeEfforts, selection: selectedEffort) { effort in
+            effortTouched = true
+            isOnSwitchHarnessRow = false
+            selectedEffort = effort
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
     }
 
     private var harnessesHeader: some View {

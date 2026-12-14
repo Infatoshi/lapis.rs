@@ -202,7 +202,7 @@ struct SettingsModalView: View {
     ]
 
     static let shortcutRows: [ShortcutRow] = [
-        ShortcutRow("New agent", "⌘T"),
+        ShortcutRow("New chat", "⌘T"),
         ShortcutRow("New category", "⌘N"),
         ShortcutRow("Resume conversation", "⌘O"),
         ShortcutRow("Search agents & transcripts", "⌘K"),

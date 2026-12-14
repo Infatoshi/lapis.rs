@@ -102,6 +102,7 @@ struct ThreadView: View {
                         if items.isEmpty && !showLiveStrip && queuedPrompts.isEmpty && terminalError.isEmpty {
                             emptyState
                                 .frame(width: colWidth)
+                                .containerRelativeFrame(.vertical)
                                 .frame(maxWidth: .infinity)
                                 .quietScrollbars()
                         } else {
@@ -465,29 +466,35 @@ struct ThreadView: View {
     // MARK: - Empty State
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            HarnessMark(harness: session.harness, size: 26, tint: LapisTheme.textTertiary)
-
-            VStack(spacing: 4) {
-                Text(session.title.isEmpty ? "Ready" : session.title)
-                    .font(LapisTheme.readingFont(size: 15, weight: .semibold))
+        let catalog = HierarchicalModelCatalog.resolve(harnessCatalog)
+        let group = catalog.first { $0.id == HierarchicalModelCatalog.canonicalHarnessId(session.harness) }
+        let name = session.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? group?.displayName ?? "New chat"
+            : HierarchicalModelCatalog.displayName(for: session.model, in: catalog)
+        let folder = ModalFormatters.shortenedPath(session.cwd)
+        return VStack(spacing: 12) {
+            HarnessMark(harness: session.harness, size: 32, tint: LapisTheme.textSecondary)
+            EffortAuraText(name, effort: session.effort, fontSize: 21, weight: .semibold)
+                .brightness(HierarchicalModelCatalog.effortBrightness(session.effort))
+                .truncationMode(.middle)
+            if !session.title.isEmpty && session.title != (session.cwd as NSString).lastPathComponent
+                && session.title != session.harness && session.title != session.model {
+                Text(session.title)
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(LapisTheme.textPrimary)
-
-                if !session.model.isEmpty {
-                    EffortAuraText(
-                        text: session.model,
-                        effort: session.effort,
-                        fontSize: 12
-                    )
-                }
             }
-
-            Text("Send a message below or switch to Terminal.")
-                .font(LapisTheme.readingFont(size: 15.5, weight: .regular))
-                .foregroundStyle(LapisTheme.textSecondary)
-                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                Image(systemName: session.remoteHost.isEmpty ? "laptopcomputer" : "server.rack")
+                Text(session.remoteHost.isEmpty ? "This Mac" : session.remoteHost)
+                Text("·")
+                Text(folder)
+                    .font(.system(size: 14, design: .monospaced))
+            }
+            .font(.system(size: 14))
+            .foregroundStyle(LapisTheme.textSecondary)
+            .truncationMode(.middle)
         }
-        .padding(.top, 80)
+        .lineLimit(1)
     }
 
     // MARK: - Row Rendering

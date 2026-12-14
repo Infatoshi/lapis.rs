@@ -23,6 +23,7 @@ struct ComposerView: View {
 
     @Environment(PhononVoiceController.self) private var phononVoice: PhononVoiceController?
     @Environment(\.controlActiveState) private var windowState
+    @Environment(\.workspaceModalPresented) private var modalPresented
 
     @State var draft: String = ""
     @State var filledOfferText: String?
@@ -212,10 +213,8 @@ struct ComposerView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .onAppear {
-            if isActiveSession {
-                focusRequestToken &+= 1
-            }
+        .onChange(of: isActiveSession && !modalPresented, initial: true) { _, canFocus in
+            if canFocus { focusRequestToken &+= 1 }
         }
         .onChange(of: session.id) { _, _ in
             draft = ""
@@ -230,12 +229,7 @@ struct ComposerView: View {
             cachedFiles = []
             fileIndexTask?.cancel()
             fileIndexTask = nil
-            if isActiveSession {
-                focusRequestToken &+= 1
-            }
-        }
-        .onChange(of: isActiveSession) { _, active in
-            if active {
+            if isActiveSession && !modalPresented {
                 focusRequestToken &+= 1
             }
         }
@@ -455,7 +449,7 @@ struct ComposerView: View {
                 onSelectModel: onSelectModel,
                 onSwitchHarness: onSwitchHarness,
                 onDismissRestoreFocus: {
-                    focusRequestToken &+= 1
+                    if isActiveSession && !modalPresented { focusRequestToken &+= 1 }
                 }
             )
 
