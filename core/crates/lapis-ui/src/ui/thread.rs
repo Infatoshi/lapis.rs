@@ -4,6 +4,17 @@ use rune::ScrollSpec;
 use rune_kit_core::{Kit, Markdown, MarkdownStyle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Matches SwiftUI `LapisThemeStore.effectiveReadingSize` (`22` -> `19` pt) so
+/// legacy C++/Qt `readingSize` configs stay in crisp `SF Pro Text` below 20 pt.
+pub fn reading_size(raw: u16) -> f32 {
+    let raw = raw.clamp(10, 32) as f32;
+    if raw > 16. {
+        (raw * 0.86).round().max(16.)
+    } else {
+        raw
+    }
+}
+
 fn duration(ms: u64) -> String {
     let sec = ms / 1000;
     match sec {
@@ -42,25 +53,27 @@ fn prose(source: &str) -> String {
 }
 
 fn markdown(item: &Item, width: f32, k: &Kit, size: f32) -> El {
+    let code_size = (size * 0.84).round().max(12.5);
+    let table_size = (size * 0.86).round().max(13.);
     let style = MarkdownStyle::from_kit(k)
         .text(c(TEXT))
         .muted(c(SOFT))
         .link(c(0xedaf7a))
-        .body_font(font(size, 400.).lh(size * 1.55))
-        .heading_font(1, font(24., 620.).lh(34.))
-        .heading_font(2, font(22., 600.).lh(32.))
-        .heading_font(3, font(19., 570.).lh(30.))
+        .body_font(font(size, 400.).lh(size * 1.52))
+        .heading_font(1, font(size + 5., 620.).lh((size + 5.) * 1.4))
+        .heading_font(2, font(size + 2.5, 600.).lh((size + 2.5) * 1.42))
+        .heading_font(3, font(size + 1., 570.).lh((size + 1.) * 1.45))
         .inline_code_bg(c(0x35312d))
         .inline_code_text(c(0xf4c290))
         .inline_code_font(0.86, 440.)
-        .code_block_font(font(15.5, 400.).mono().lh(23.))
+        .code_block_font(font(code_size, 400.).mono().lh(code_size * 1.48))
         .code_block(c(SIDE), c(SIDE))
         .code_block_radius(0.)
         .code_block_padding(16., 11.)
         .code_margin(17., 17.)
         .paragraph_margin(0., 13.)
         .table_full_width(true)
-        .table_font(font(16., 400.).lh(23.))
+        .table_font(font(table_size, 400.).lh(table_size * 1.45))
         .table_header_text(c(TEXT))
         .table_header_fill(c(0x2b2927))
         .table_header_weight(560.)
@@ -340,7 +353,7 @@ fn empty(s: &State) -> El {
     body
 }
 pub fn view(s: &State, width: f32) -> El {
-    let size = s.config.reading_size as f32 + 4.;
+    let size = reading_size(s.config.reading_size);
     let h = &s.data.history;
     let working = s.is_working();
     if !s.terminal && h.items.is_empty() && !working && h.error.is_empty() {
@@ -445,4 +458,6 @@ fn keyboard_chords_use_keycaps_and_inline_code_stays_whole() {
     assert_eq!(prose("Press **⌘J** to open."), "Press `⌘J` to open.");
     let source = "Use `rune-alacritty-ui` and `**⌘J**`.\n\n```\n**⌘J**\n```";
     assert_eq!(prose(source), source);
+    assert_eq!(reading_size(22), 19.);
+    assert_eq!(reading_size(15), 15.);
 }

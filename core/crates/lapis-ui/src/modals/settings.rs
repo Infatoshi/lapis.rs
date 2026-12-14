@@ -108,7 +108,13 @@ pub fn view(s: &State) -> El {
     let mut content = col().w_full().px(12.).py(12.).gap(3.);
     for (i, (name, value)) in [
         ("Theme", THEMES[theme(s)].1.to_string()),
-        ("Reading size", format!("{} pt", cfg.reading_size + 4)),
+        (
+            "Reading size",
+            format!(
+                "{} pt",
+                crate::ui::thread::reading_size(cfg.reading_size) as u16
+            ),
+        ),
         (
             "Terminal font size",
             format!("{} pt", cfg.terminal_font_size),
