@@ -14,8 +14,17 @@ use lapis_core::{
 use rune::{TextEdit, Tx, Waker};
 use std::{
     collections::{HashMap, HashSet},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+#[derive(Clone, Debug)]
+pub struct OptimisticPrompt {
+    pub id: String,
+    pub text: String,
+    pub baseline_prompts: usize,
+    pub sent_at: Instant,
+    pub confirmed: bool,
+}
 
 pub fn fallback() -> Vec<Group> {
     serde_json::from_str(include_str!("../../assets/catalog.json")).expect("bundled catalog")
@@ -64,6 +73,9 @@ pub struct State {
     pub desktop: Option<Desktop>,
     pub seen: HashSet<String>,
     pub dismissed_offers: HashSet<String>,
+    pub optimistic_prompts: HashMap<String, Vec<OptimisticPrompt>>,
+    pub optimistic_working: HashMap<String, (Instant, usize)>,
+    next_optimistic_id: u64,
     pub collapsed: HashSet<String>,
     drafts: HashMap<String, TextEdit>,
     pending: HashSet<String>,
@@ -93,11 +105,25 @@ impl State {
         let Some(a) = self.current() else {
             return false;
         };
+        let h = &self.data.history;
+        if !h.live_reply.is_empty() {
+            return true;
+        }
+        if let Some((at, reply_count)) = self.optimistic_working.get(&a.id) {
+            let current_replies = h
+                .items
+                .iter()
+                .filter(|i| i.kind == lapis_core::TranscriptKind::Reply)
+                .count();
+            if at.elapsed() < Duration::from_secs(10) && current_replies <= *reply_count {
+                return true;
+            }
+        }
         if a.status != "working" {
             return false;
         }
-        let h = &self.data.history;
         if !self.sending()
+            && self.optimistic_prompts.get(&a.id).is_none_or(Vec::is_empty)
             && h.steps == 0
             && h.thought.is_empty()
             && matches!(
@@ -192,8 +218,47 @@ impl State {
             prefer_working: false,
             id: self.data.selected.clone(),
             terminal: self.terminal,
+            streaming: !self.terminal && self.is_working(),
             limit: self.limit,
             peer: self.term.peer.clone().filter(|_| !self.term.zoom),
+        }
+    }
+    fn reconcile_optimistic(&mut self, id: &str, items: &[lapis_core::TranscriptItem]) {
+        if let Some(list) = self.optimistic_prompts.get_mut(id) {
+            let prompt_texts: Vec<&str> = items
+                .iter()
+                .filter(|i| i.kind == lapis_core::TranscriptKind::Prompt)
+                .map(|i| i.text.trim())
+                .collect();
+            let total_prompts = prompt_texts.len();
+            list.retain(|opt| {
+                if opt.sent_at.elapsed() >= Duration::from_secs(30) {
+                    return false;
+                }
+                let needle = opt.text.trim();
+                let start = opt.baseline_prompts.min(total_prompts);
+                !prompt_texts[start..].contains(&needle)
+            });
+            if list.is_empty() {
+                self.optimistic_prompts.remove(id);
+            }
+        }
+        if let Some((at, reply_count)) = self.optimistic_working.get(id).copied() {
+            let current_replies = items
+                .iter()
+                .filter(|i| i.kind == lapis_core::TranscriptKind::Reply)
+                .count();
+            let daemon_working = self
+                .data
+                .sessions
+                .iter()
+                .any(|s| s.id == id && s.status == "working");
+            if current_replies > reply_count
+                || daemon_working
+                || at.elapsed() >= Duration::from_secs(10)
+            {
+                self.optimistic_working.remove(id);
+            }
         }
     }
     fn swap_editor(&mut self, id: &str) {
@@ -296,16 +361,49 @@ impl State {
         if self.action(if now {
             Q::SendNow {
                 id: id.clone(),
-                text,
+                text: text.clone(),
             }
         } else {
             Q::SendPrompt {
                 id: id.clone(),
-                text,
+                text: text.clone(),
             }
         }) {
+            let baseline_prompts = self
+                .data
+                .history
+                .items
+                .iter()
+                .filter(|i| i.kind == lapis_core::TranscriptKind::Prompt)
+                .count();
+            let reply_count = self
+                .data
+                .history
+                .items
+                .iter()
+                .filter(|i| i.kind == lapis_core::TranscriptKind::Reply)
+                .count();
+            self.next_optimistic_id = self.next_optimistic_id.wrapping_add(1);
+            self.optimistic_prompts
+                .entry(id.clone())
+                .or_default()
+                .push(OptimisticPrompt {
+                    id: format!("opt-{}", self.next_optimistic_id),
+                    text: text.trim().to_string(),
+                    baseline_prompts,
+                    sent_at: Instant::now(),
+                    confirmed: false,
+                });
+            self.optimistic_working
+                .insert(id.clone(), (Instant::now(), reply_count));
+            self.editor.replace_text("");
+            self.filled = None;
+            self.recalled = None;
+            self.slash_hidden = false;
             self.pending.insert(id);
+            self.next_read = 0.;
             tx.scroll_to_bottom("thread");
+            tx.wake_after(Duration::from_millis(1));
         }
     }
     pub fn action(&mut self, q: Q) -> bool {
@@ -380,7 +478,11 @@ impl State {
             }
             Event::Refresh(sel, result) => {
                 self.fetching = false;
-                if sel != self.selection() {
+                if sel.id != self.data.selected
+                    || sel.terminal != self.terminal
+                    || sel.limit != self.limit
+                    || sel.peer != self.term.peer.clone().filter(|_| !self.term.zoom)
+                {
                     self.next_read = 0.;
                     return false;
                 }
@@ -397,11 +499,15 @@ impl State {
                         }
                         return changed;
                     }
+                    Ok(data) if data.transcript_only => {
+                        let selected = self.data.selected.clone();
+                        self.reconcile_optimistic(&selected, &data.history.items);
+                        let changed = self.data.history != data.history || self.is_working();
+                        self.data.history = data.history;
+                        return changed;
+                    }
                     Ok(data) => {
-                        if self.offline.is_empty()
-                            && self.data == data
-                            && !self.current().is_some_and(|a| a.status == "working")
-                        {
+                        if self.offline.is_empty() && self.data == data && !self.is_working() {
                             return false;
                         }
                         self.offline.clear();
@@ -441,7 +547,10 @@ impl State {
                                 .iter()
                                 .any(|s| &s.id == id && dims.unwrap_or((s.cols, s.rows)) != *size)
                         });
+                        let selected = data.selected.clone();
+                        let items_clone = data.history.items.clone();
                         self.data = data;
+                        self.reconcile_optimistic(&selected, &items_clone);
                         self.update_awake();
                     }
                     Err(e) => {
@@ -459,18 +568,36 @@ impl State {
                     self.pending.remove(id);
                     if matches!(&result,Ok(R::PromptAck{id:confirmed,sent:true,..}) if confirmed==id)
                     {
+                        if let Some(list) = self.optimistic_prompts.get_mut(id)
+                            && let Some(opt) = list
+                                .iter_mut()
+                                .rev()
+                                .find(|o| !o.confirmed && o.text == text.trim())
+                        {
+                            opt.confirmed = true;
+                        }
+                    } else {
+                        if let Some(list) = self.optimistic_prompts.get_mut(id)
+                            && let Some(pos) = list
+                                .iter()
+                                .rposition(|o| !o.confirmed && o.text == text.trim())
+                        {
+                            list.remove(pos);
+                        }
+                        self.optimistic_working.remove(id);
                         let editor = if self.data.selected == *id {
                             Some(&mut self.editor)
                         } else {
                             self.drafts.get_mut(id)
                         };
                         if let Some(editor) = editor
-                            && editor.text == *text
+                            && editor.text.is_empty()
                         {
-                            editor.replace_text("")
+                            editor.replace_text(text);
                         }
-                    } else if result.is_ok() {
-                        self.notice = "Delivery unconfirmed. Your draft was kept.".into();
+                        if result.is_ok() {
+                            self.notice = "Delivery unconfirmed. Your draft was kept.".into();
+                        }
                     }
                 }
                 if let Err(e) = result {
@@ -516,8 +643,8 @@ impl State {
         if !self.fetching && now >= self.next_read {
             let interval = if self.terminal || self.term.peer.is_some() && !self.term.zoom {
                 0.055
-            } else if self.current().is_some_and(|s| s.status == "working") {
-                0.9
+            } else if self.is_working() || self.current().is_some_and(|s| s.status == "working") {
+                0.08
             } else {
                 2.0
             };

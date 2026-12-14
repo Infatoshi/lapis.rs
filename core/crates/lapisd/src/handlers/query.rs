@@ -2,14 +2,14 @@ use crate::chime;
 use crate::config;
 use crate::context_meter::{ContextUsage, measure_transcript_context};
 use crate::conversation_index;
-use crate::mirror::load_live_lapis_mirror;
+use crate::mirror::{fetch_wire_render_frame, has_local_session_socket, load_live_lapis_mirror};
 use crate::session::now_ms;
 use crate::state::{DaemonState, mirror_enabled};
 use crate::tools_and_models;
 use crate::usage_meter;
 use lapis_core::{
     DaemonRequest, DaemonResponse, PROTOCOL_VERSION, ParsedTranscript, SearchHitDto, SessionInfo,
-    detect_terminal_error, parse_transcript_file,
+    TranscriptKind, detect_terminal_error, extract_live_stream_reply, parse_transcript_file,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -143,10 +143,12 @@ pub(super) fn handle(
                 harness,
                 model,
                 effort,
-                plain_screen,
+                mut plain_screen,
                 queue_mode,
                 mirrored,
                 spawned_at_ms,
+                status,
+                turn_started_at_ms,
             ) = match state.lock() {
                 Ok(guard) => match guard.sessions.get(&id) {
                     Some(rec) => (
@@ -161,6 +163,8 @@ pub(super) fn handle(
                         rec.queue_mode.clone(),
                         rec.mirrored,
                         rec.spawned_at_ms,
+                        rec.status.clone(),
+                        rec.turn_started_at_ms,
                     ),
                     None => {
                         return DaemonResponse::Error {
@@ -174,6 +178,27 @@ pub(super) fn handle(
                     };
                 }
             };
+
+            let active_turn = status.eq_ignore_ascii_case("working")
+                || (turn_started_at_ms > 0 && now_ms().saturating_sub(turn_started_at_ms) < 12_000);
+            if plain_screen.is_empty()
+                && mirrored
+                && active_turn
+                && has_local_session_socket(&id)
+                && let Ok(meta) = fetch_wire_render_frame(&id, 0)
+            {
+                let mut text = String::new();
+                for line in &meta.frame.lines {
+                    for run in line {
+                        text.push_str(&run.text);
+                    }
+                    while text.ends_with(' ') {
+                        text.pop();
+                    }
+                    text.push('\n');
+                }
+                plain_screen = text;
+            }
 
             let mut terminal_error = if !plain_screen.is_empty() {
                 detect_terminal_error(&plain_screen)
@@ -190,6 +215,11 @@ pub(super) fn handle(
                 {
                     terminal_error = "No transcript file detected yet; the agent may be waiting on a login or workspace trust prompt.".into();
                 }
+                let live_reply = if active_turn && !plain_screen.is_empty() {
+                    extract_live_stream_reply(&plain_screen, &harness, "", "")
+                } else {
+                    String::new()
+                };
                 return DaemonResponse::Transcript {
                     id,
                     model,
@@ -199,6 +229,7 @@ pub(super) fn handle(
                     running_tasks: Vec::new(),
                     terminal_error,
                     live_thought: String::new(),
+                    live_reply,
                     work_started_at_ms: 0,
                     active_step_count: 0,
                     queue_mode,
@@ -253,6 +284,26 @@ pub(super) fn handle(
                     } else {
                         parsed.items.clone()
                     };
+                    let want_stream = active_turn
+                        || parsed.active_step_count > 0
+                        || !parsed.live_thought.is_empty();
+                    let live_reply = if want_stream && !plain_screen.is_empty() {
+                        let last_prompt = parsed
+                            .items
+                            .iter()
+                            .rev()
+                            .find(|i| i.kind == TranscriptKind::Prompt)
+                            .map_or("", |i| i.text.as_str());
+                        let last_reply = parsed
+                            .items
+                            .iter()
+                            .rev()
+                            .find(|i| i.kind == TranscriptKind::Reply)
+                            .map_or("", |i| i.text.as_str());
+                        extract_live_stream_reply(&plain_screen, &harness, last_prompt, last_reply)
+                    } else {
+                        String::new()
+                    };
                     DaemonResponse::Transcript {
                         id,
                         model: eff_model,
@@ -262,6 +313,7 @@ pub(super) fn handle(
                         running_tasks: parsed.running_tasks.clone(),
                         terminal_error,
                         live_thought: parsed.live_thought.clone(),
+                        live_reply,
                         work_started_at_ms: parsed.work_started_at_ms,
                         active_step_count: parsed.active_step_count,
                         queue_mode: eff_queue_mode,

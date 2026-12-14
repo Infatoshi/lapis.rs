@@ -6,7 +6,7 @@ use std::env;
 use std::path::PathBuf;
 pub use transcript::{
     ParsedTranscript, RunningTaskDto, TranscriptItem, TranscriptKind, detect_terminal_error,
-    normalize_effort, normalize_model_display, parse_transcript_file,
+    extract_live_stream_reply, normalize_effort, normalize_model_display, parse_transcript_file,
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -524,6 +524,8 @@ pub enum DaemonResponse {
         terminal_error: String,
         #[serde(default)]
         live_thought: String,
+        #[serde(default)]
+        live_reply: String,
         #[serde(default)]
         work_started_at_ms: u64,
         #[serde(default)]

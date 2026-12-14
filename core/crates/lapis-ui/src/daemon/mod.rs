@@ -34,6 +34,7 @@ pub struct History {
     pub items: Vec<TranscriptItem>,
     pub total: usize,
     pub thought: String,
+    pub live_reply: String,
     pub started: u64,
     pub steps: u32,
     pub terminal: Option<Frame>,
@@ -43,6 +44,7 @@ pub struct History {
 #[derive(Default, PartialEq)]
 pub struct Snapshot {
     pub frames_only: bool,
+    pub transcript_only: bool,
     pub sessions: Vec<SessionInfo>,
     pub categories: Vec<CategoryMetaDto>,
     pub selected: String,
@@ -66,6 +68,7 @@ pub struct Selection {
     pub prefer_working: bool,
     pub id: String,
     pub terminal: bool,
+    pub streaming: bool,
     pub limit: usize,
     pub peer: Option<String>,
 }
@@ -151,7 +154,24 @@ impl PollCache {
         (sel.terminal || sel.peer.is_some())
             && !sel.id.is_empty()
             && self.listed.as_ref().is_some_and(|(last, at)| {
-                last == sel && now.duration_since(*at) < Duration::from_millis(1500)
+                last.id == sel.id
+                    && last.terminal == sel.terminal
+                    && last.limit == sel.limit
+                    && last.peer == sel.peer
+                    && now.duration_since(*at) < Duration::from_millis(1500)
+            })
+    }
+    fn transcript_only(&self, sel: &Selection, now: Instant) -> bool {
+        !sel.terminal
+            && sel.streaming
+            && sel.peer.is_none()
+            && !sel.id.is_empty()
+            && self.listed.as_ref().is_some_and(|(last, at)| {
+                last.id == sel.id
+                    && last.terminal == sel.terminal
+                    && last.limit == sel.limit
+                    && last.peer == sel.peer
+                    && now.duration_since(*at) < Duration::from_millis(1200)
             })
     }
     fn render(&mut self, id: &str, request: impl FnOnce(&Q) -> io::Result<R>) -> io::Result<Frame> {
@@ -190,6 +210,12 @@ impl PollCache {
                 frames_only: true,
                 ..Default::default()
             }
+        } else if self.transcript_only(sel, now) {
+            Snapshot {
+                selected: sel.id.clone(),
+                transcript_only: true,
+                ..Default::default()
+            }
         } else {
             let snapshot = list(sel)?;
             self.listed = (snapshot.selected == sel.id).then(|| (sel.clone(), now));
@@ -215,6 +241,7 @@ impl PollCache {
                     items,
                     total_items,
                     live_thought,
+                    live_reply,
                     work_started_at_ms,
                     active_step_count,
                     terminal_error,
@@ -224,6 +251,7 @@ impl PollCache {
                         items,
                         total: total_items,
                         thought: live_thought,
+                        live_reply,
                         started: work_started_at_ms,
                         steps: active_step_count,
                         error: terminal_error,
@@ -295,6 +323,14 @@ impl Desktop {
                                 | Q::SwitchHarness { .. }
                         ) {
                             cache = PollCache::default();
+                        } else if matches!(
+                            *q,
+                            Q::SendPrompt { .. }
+                                | Q::SendNow { .. }
+                                | Q::Interrupt { .. }
+                                | Q::SetModel { .. }
+                        ) {
+                            cache.listed = None;
                         }
                         let response = client.request(&q);
                         Event::Done(q, Box::new(response))

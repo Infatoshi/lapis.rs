@@ -352,11 +352,35 @@ fn empty(s: &State) -> El {
     }
     body
 }
+fn prepare_streaming_markdown(raw: &str) -> String {
+    let trimmed = raw.trim_end();
+    let fence_count = trimmed
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```"))
+        .count();
+    if fence_count % 2 == 1 {
+        format!("{trimmed}\n```")
+    } else {
+        format!("{trimmed} ▍")
+    }
+}
+
 pub fn view(s: &State, width: f32) -> El {
     let size = reading_size(s.config.reading_size);
     let h = &s.data.history;
     let working = s.is_working();
-    if !s.terminal && h.items.is_empty() && !working && h.error.is_empty() {
+    let optimistic = s
+        .optimistic_prompts
+        .get(&s.data.selected)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if !s.terminal
+        && h.items.is_empty()
+        && optimistic.is_empty()
+        && h.live_reply.is_empty()
+        && !working
+        && h.error.is_empty()
+    {
         return empty(s);
     }
     let mut content = col().w(width).gap(30.).pt(25.).pb(35.);
@@ -405,8 +429,53 @@ pub fn view(s: &State, width: f32) -> El {
                 Kind::Media => super::media::card(s, item, width),
             });
         }
-        if working && !active {
+        for opt in optimistic {
+            let fake = Item {
+                id: opt.id.clone(),
+                kind: Kind::Prompt,
+                title: "You".into(),
+                text: opt.text.clone(),
+                media_path: None,
+                timestamp: None,
+                duration_ms: 0,
+                added_lines: 0,
+                removed_lines: 0,
+                is_peer: false,
+                peer_from: String::new(),
+                steered: false,
+                tool_name: String::new(),
+                diff_preview: String::new(),
+                status: "done".into(),
+            };
+            content = content.child(prompt(&fake, width, size));
+        }
+        if working && (!active || !optimistic.is_empty()) {
             content = content.child(work(s, &[], true))
+        }
+        if !h.live_reply.is_empty() {
+            let stream_item = Item {
+                id: "live-stream".into(),
+                kind: Kind::Reply,
+                title: "Assistant".into(),
+                text: prepare_streaming_markdown(&h.live_reply),
+                media_path: None,
+                timestamp: None,
+                duration_ms: 0,
+                added_lines: 0,
+                removed_lines: 0,
+                is_peer: false,
+                peer_from: String::new(),
+                steered: false,
+                tool_name: String::new(),
+                diff_preview: String::new(),
+                status: "streaming".into(),
+            };
+            content = content.child(col().key("live-stream-reply").w(width).child(markdown(
+                &stream_item,
+                width,
+                &k,
+                size,
+            )));
         }
     }
     if !h.error.is_empty() {

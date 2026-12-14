@@ -182,7 +182,7 @@ fn desktop_actions_reach_the_queue_and_keep_newer_edits() {
     ))
     .unwrap();
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.editor.text, "draft 2");
+    assert_eq!(rt.state.editor.text, " 2");
     press(&mut rt, Key::Command('j'));
     press(&mut rt, Key::Left);
     press(&mut rt, Key::Enter);

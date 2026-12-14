@@ -643,3 +643,51 @@ fn clicking_suggestion_text_dismisses_offer_and_typing_always_focuses_composer()
     press(&mut rt, Key::Text("i".into()));
     assert_eq!(rt.state.editor.text, "hi");
 }
+
+#[test]
+fn sending_prompt_renders_instantly_and_live_reply_streams_before_commit() {
+    let (mut rt, rx, tx) = mock();
+    rt.update(|s, _| {
+        s.data.sessions[0].status = "idle".into();
+        s.data.sessions[0].offer = None;
+        s.data.history.items.truncate(4);
+        s.data.history.total = 4;
+        s.data.history.steps = 0;
+        s.data.history.thought.clear();
+    });
+    rt.frame(0.01);
+
+    // Submitting clears editor immediately and renders the prompt bubble on the very next frame.
+    press(&mut rt, Key::Text("stream this live".into()));
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.editor.text.is_empty());
+    assert!(rt.state.is_working());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("stream this live")),
+        "expected optimistic prompt bubble to appear immediately on Enter"
+    );
+    let sent = actions(&rx)
+        .into_iter()
+        .find(|q| matches!(q, Q::SendPrompt { .. }))
+        .expect("SendPrompt queued");
+
+    tx.send(Event::Done(
+        Box::new(sent),
+        Box::new(Ok(lapis_core::DaemonResponse::PromptAck {
+            id: "lapis.rs".into(),
+            sha256: String::new(),
+            sent: true,
+        })),
+    ))
+    .unwrap();
+    rt.frame(0.01);
+
+    // Live streaming tokens render under live-stream-reply before the final reply lands.
+    rt.update(|s, _| {
+        s.data.history.live_reply = "Streaming tokens right across the screen".into();
+    });
+    rt.frame(0.01);
+    assert!(rt.find("live-stream-reply").is_some());
+}

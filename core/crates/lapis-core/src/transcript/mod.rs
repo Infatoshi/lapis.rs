@@ -5,12 +5,14 @@ mod diff;
 mod harness_error;
 mod media;
 mod model;
+mod stream;
 mod tasks;
 mod text;
 mod time;
 
 pub use harness_error::detect_terminal_error;
 pub use model::{normalize_effort, normalize_model_display};
+pub use stream::extract_live_stream_reply;
 
 use agy::parse_agy_record;
 use claude::parse_claude_or_omp_record;
