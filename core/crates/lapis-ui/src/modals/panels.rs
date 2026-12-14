@@ -5,7 +5,7 @@ use crate::{
     ui::*,
 };
 use lapis_core::HarnessCatalogDto as Group;
-use rune::{Align, Side, tok::motion};
+use rune::{Align, Side};
 
 fn short(e: &str) -> &str {
     match e {
@@ -21,7 +21,7 @@ pub(super) fn selected(row: El, active: bool, h: f32) -> El {
     let row = row.h(h).w_full().center_y().radius(7.);
     if active {
         row.fill(c(ACTIVE))
-            .child(rail().key("selection").absolute(3., (h - 18.) / 2.))
+            .child(rail().absolute(3., (h - 18.) / 2.))
     } else {
         row
     }
@@ -177,8 +177,7 @@ fn thinking(p: &Picker, g: &Group) -> El {
             .absolute(0., 9.)
             .size(pos, 3.5)
             .radius(2.)
-            .fill(color)
-            .motion(motion::SNAPPY),
+            .fill(color),
     );
     for (i, e) in model.efforts.iter().enumerate() {
         let on = i == p.depth;
@@ -208,8 +207,7 @@ fn thinking(p: &Picker, g: &Group) -> El {
             .radius(6.)
             .fill(color)
             .border(1.4, c(PANEL))
-            .shadow(0., 6., color.alpha(0.4))
-            .motion(motion::SNAPPY),
+            .shadow(0., 6., color.alpha(0.4)),
     );
     if p.launcher {
         row()

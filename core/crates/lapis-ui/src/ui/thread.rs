@@ -15,18 +15,14 @@ fn duration(ms: u64) -> String {
 }
 // Use Rune's inline shortcut layout instead of a bold fallback glyph with
 // an oversized advance. Parse ranges so samples in code stay byte-for-byte intact.
-fn prose(source: &str) -> (String, bool) {
+fn prose(source: &str) -> String {
     use pulldown_cmark::{Event, Parser, Tag};
-    if !source.contains(['⌘', '`']) {
-        return (source.to_owned(), false);
+    if !source.contains('⌘') {
+        return source.to_owned();
     }
     let mut result = String::with_capacity(source.len());
     let mut copied = 0;
-    let mut keep_code = false;
     for (ev, range) in Parser::new(source).into_offset_iter() {
-        if let Event::Code(_) = ev {
-            keep_code = true;
-        }
         if let Event::Start(Tag::Strong) = ev
             && let Some(chord) = source[range.clone()]
                 .strip_prefix("**⌘")
@@ -42,7 +38,7 @@ fn prose(source: &str) -> (String, bool) {
         }
     }
     result.push_str(&source[copied..]);
-    (result, keep_code)
+    result
 }
 
 fn markdown(item: &Item, width: f32, k: &Kit, size: f32) -> El {
@@ -74,9 +70,8 @@ fn markdown(item: &Item, width: f32, k: &Kit, size: f32) -> El {
         .table_cell_padding(14., 7.)
         .table_margin(16., 0.)
         .text_width(width);
-    let (source, keep_code) = prose(&item.text);
+    let source = prose(&item.text);
     Markdown::new(source)
-        .justify(keep_code)
         .key(format!("reply-{}", item.id))
         .selectable(true)
         .style(style)
@@ -407,28 +402,30 @@ pub fn view(s: &State, width: f32) -> El {
     let mut pane = col().w_full().grow(1.).min_h(0.).items_center();
     if let Some(session) = s.current() {
         pane = pane.child(
-            row()
-                .w(width)
-                .h(42.)
-                .center_y()
-                .gap(12.)
-                .key("thread-context")
-                .child(
-                    strong(&session.title, 14., TEXT)
-                        .max_w(width * 0.36)
-                        .truncate(),
-                )
-                .child(
-                    label(shorten(&session.cwd), 13., DIM)
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate_middle(),
-                )
-                .child(
-                    label(s.model_name(), 13., SOFT)
-                        .max_w(width * 0.35)
-                        .truncate(),
-                ),
+            row().w_full().h(42.).center().window_drag().child(
+                row()
+                    .w(width)
+                    .h_full()
+                    .center_y()
+                    .gap(12.)
+                    .key("thread-context")
+                    .child(
+                        strong(&session.title, 14., TEXT)
+                            .max_w(width * 0.36)
+                            .truncate(),
+                    )
+                    .child(
+                        label(shorten(&session.cwd), 13., DIM)
+                            .min_w(0.)
+                            .grow(1.)
+                            .truncate_middle(),
+                    )
+                    .child(
+                        label(s.model_name(), 13., SOFT)
+                            .max_w(width * 0.35)
+                            .truncate(),
+                    ),
+            ),
         );
     }
     pane.child(scrollbar(
@@ -445,10 +442,7 @@ pub fn view(s: &State, width: f32) -> El {
 }
 #[test]
 fn keyboard_chords_use_keycaps_and_inline_code_stays_whole() {
-    assert_eq!(
-        prose("Press **⌘J** to open."),
-        ("Press `⌘J` to open.".into(), false)
-    );
+    assert_eq!(prose("Press **⌘J** to open."), "Press `⌘J` to open.");
     let source = "Use `rune-alacritty-ui` and `**⌘J**`.\n\n```\n**⌘J**\n```";
-    assert_eq!(prose(source), (source.into(), true));
+    assert_eq!(prose(source), source);
 }

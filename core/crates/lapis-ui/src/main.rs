@@ -39,6 +39,7 @@ fn build(interactive: bool) -> rune::App<State> {
         ..AppSpec::new("Lapis", (1440., 900.), State::new, ui::view)
     })
     .with_state(state)
+    .titlebar(rune::Titlebar::new(42.))
     .on_window_focus(move |event| {
         focused.store(event.focused(), std::sync::atomic::Ordering::Release)
     })

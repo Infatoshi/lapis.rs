@@ -140,6 +140,16 @@ fn split_zoom_and_find_use_real_frames() {
     assert_eq!(rt.state.term.hit, 1);
     press(&mut rt, Key::Escape);
     assert!(!rt.state.term.find);
+    rt.key(KeyEvent {
+        key: Key::Command('f'),
+        mods: Mods {
+            cmd: true,
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.01);
+    assert!(!rt.state.term.find);
 }
 #[test]
 fn stop_and_steer_do_not_clear_an_unacknowledged_draft() {

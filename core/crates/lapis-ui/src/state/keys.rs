@@ -43,6 +43,13 @@ impl State {
             if self.terminal && e.mods.ctrl && !e.mods.cmd {
                 return self.terminal_key(e, tx);
             }
+            if e.mods.cmd && e.mods.ctrl && ch == 'f' {
+                tx.toggle_full_screen();
+                return true;
+            }
+            if e.mods.ctrl {
+                return false;
+            }
             let command = match ch {
                 'p' if e.mods.shift => "Command Palette",
                 't' if e.mods.shift => "Reopen Closed",

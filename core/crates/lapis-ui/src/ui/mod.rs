@@ -51,11 +51,12 @@ pub fn rail() -> El {
 pub fn keycap(x: &str) -> El {
     row()
         .center()
-        .h(19.)
-        .px(5.)
+        .h(21.)
+        .px(6.)
         .radius(4.)
+        .border_layout()
         .border(0.8, c(0x56524c))
-        .child(strong(x, 11.5, SOFT))
+        .child(label(x, 11.5, SOFT).font(font(11.5, 500.).mono().lh(12.)))
 }
 pub fn scrollbar(view: El) -> El {
     view.scroll_bar_styled(
@@ -212,23 +213,14 @@ fn sidebar(s: &State) -> El {
         .radius(8.)
         .hover_fill(c(0x2b2927))
         .child(icon(&PLUS, 18.).color(c(SOFT)))
-        .child(strong("New Chat", 16., SOFT))
+        .child(strong("New Chat", 16., SOFT).font(font(16., 540.).lh(16.)))
         .child(gap())
         .child(keycap("⌘T"))
         .on_press(|s: &mut State, tx: &mut Tx| s.toggle(true, tx));
     col()
         .w(260.)
         .h_full()
-        .child(
-            row()
-                .w_full()
-                .h(42.)
-                .window_drag()
-                .center_y()
-                .pr(16.)
-                .child(gap())
-                .child(strong("Lapis", 13., DIM)),
-        )
+        .child(el().w_full().h(42.).window_drag())
         .child(scrollbar(list))
         .child(col().w_full().px(9.).pb(13.).pt(6.).child(new))
 }
