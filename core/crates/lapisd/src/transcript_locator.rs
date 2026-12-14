@@ -151,6 +151,16 @@ pub fn discover_codex_transcript_since(
     best.map(|(_, path)| path)
 }
 
+fn canonical_cwd_eq(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
 fn collect_recent_codex_rollouts(
     dir: &Path,
     max_depth: usize,
@@ -177,7 +187,11 @@ fn collect_recent_codex_rollouts(
             if mtime < threshold_ms {
                 continue;
             }
-            if !cwd.is_empty() && codex_session_cwd(&path).as_deref() != Some(cwd) {
+            if !cwd.is_empty()
+                && !codex_session_cwd(&path)
+                    .as_deref()
+                    .is_some_and(|found| canonical_cwd_eq(found, cwd))
+            {
                 continue;
             }
             if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {

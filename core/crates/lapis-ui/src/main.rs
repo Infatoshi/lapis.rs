@@ -5,6 +5,8 @@ mod modals;
 mod terminal;
 use modals::panels;
 use state::picker;
+#[cfg(test)]
+mod human_e2e;
 mod scenes;
 mod state;
 #[cfg(test)]

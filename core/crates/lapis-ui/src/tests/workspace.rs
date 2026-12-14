@@ -691,3 +691,84 @@ fn sending_prompt_renders_instantly_and_live_reply_streams_before_commit() {
     rt.frame(0.01);
     assert!(rt.find("live-stream-reply").is_some());
 }
+
+#[test]
+fn reconcile_optimistic_deduplicates_when_window_evicts_old_prompts() {
+    use crate::daemon::{History, Selection, Snapshot};
+    let (mut rt, rx, tx) = mock();
+    let template = rt.state.data.history.items[0].clone();
+    let make_prompt = |id: usize, text: &str| lapis_core::TranscriptItem {
+        id: format!("p-{id}"),
+        kind: lapis_core::TranscriptKind::Prompt,
+        title: String::new(),
+        text: text.into(),
+        ..template.clone()
+    };
+    let initial_items: Vec<_> = (0..128)
+        .map(|i| make_prompt(i, &format!("old prompt {i}")))
+        .collect();
+    rt.update(move |s, _| {
+        s.data.sessions[0].status = "idle".into();
+        s.data.sessions[0].offer = None;
+        s.data.history.items = initial_items;
+        s.data.history.total = 500;
+    });
+    rt.frame(0.01);
+
+    press(&mut rt, Key::Text("so?".into()));
+    press(&mut rt, Key::Enter);
+    let _ = actions(&rx);
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|el| el.text.as_deref() == Some("so?"))
+            .count(),
+        1
+    );
+
+    // Next poll shifts the 128-item window by 1 (evicting old prompt 0, appending "so?"),
+    // keeping items.len() == 128 and prompt count == 128 while total grows 500 -> 501.
+    let mut shifted: Vec<_> = (1..128)
+        .map(|i| make_prompt(i, &format!("old prompt {i}")))
+        .collect();
+    shifted.push(make_prompt(128, "so?"));
+    let sel = Selection {
+        prefer_working: false,
+        id: "lapis.rs".into(),
+        terminal: false,
+        streaming: true,
+        limit: 128,
+        peer: None,
+    };
+    tx.send(Event::Refresh(
+        sel,
+        Box::new(Ok(Snapshot {
+            transcript_only: true,
+            selected: "lapis.rs".into(),
+            history: History {
+                items: shifted,
+                total: 501,
+                ..History::default()
+            },
+            ..Snapshot::default()
+        })),
+    ))
+    .unwrap();
+    rt.frame(0.02);
+
+    assert!(
+        rt.state
+            .optimistic_prompts
+            .get("lapis.rs")
+            .is_none_or(Vec::is_empty),
+        "optimistic prompt must reconcile even when sliding window evicts an older prompt"
+    );
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|el| el.text.as_deref() == Some("so?"))
+            .count(),
+        1,
+        "must render exactly one 'so?' bubble, never a duplicate"
+    );
+}

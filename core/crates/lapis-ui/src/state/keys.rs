@@ -128,6 +128,27 @@ impl State {
             {
                 return self.recall(e.key == Key::Up);
             }
+            Key::Enter
+                if !e.mods.shift
+                    && !e.mods.alt
+                    && !e.mods.ctrl
+                    && tx.focused() != Some("composer")
+                    && !self.editor.text.trim().is_empty() =>
+            {
+                tx.focus("composer", false);
+                self.submit(tx);
+            }
+            Key::Backspace
+                if !e.mods.cmd
+                    && !e.mods.ctrl
+                    && tx.focused() != Some("composer")
+                    && !self.editor.text.is_empty() =>
+            {
+                tx.focus("composer", false);
+                let mut next = self.editor.text.clone();
+                next.pop();
+                self.editor.replace_text(next);
+            }
             Key::Text(ref t) if !e.mods.cmd && !e.mods.ctrl && tx.focused() != Some("composer") => {
                 tx.focus("composer", false);
                 self.slash_hidden = false;

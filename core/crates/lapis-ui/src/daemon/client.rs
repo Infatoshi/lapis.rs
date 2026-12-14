@@ -2,6 +2,7 @@ use lapis_core::{DaemonRequest as Q, DaemonResponse as R};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     time::Duration,
 };
 // Only a typed query may cross the snapshot boundary. In particular the
@@ -25,29 +26,47 @@ impl TryFrom<Q> for Query {
     }
 }
 impl ReadOnlyClient {
+    #[cfg(test)]
     pub(super) fn request(query: Query) -> io::Result<R> {
-        exchange(&match query {
-            Query::List => Q::List,
-            Query::Ping => Q::Ping,
-        })
+        Self::request_at(&lapis_core::default_socket_path(), query)
+    }
+    pub(super) fn request_at(socket: &Path, query: Query) -> io::Result<R> {
+        exchange_at(
+            socket,
+            &match query {
+                Query::List => Q::List,
+                Query::Ping => Q::Ping,
+            },
+        )
     }
 }
 
-pub(super) struct ActionClient(());
+pub(super) struct ActionClient {
+    socket: PathBuf,
+}
 impl ActionClient {
     pub(super) fn interactive() -> Option<Self> {
         if cfg!(test) || crate::is_headless_snap_mode() {
             None
         } else {
-            Some(Self(()))
+            Some(Self {
+                socket: lapis_core::default_socket_path(),
+            })
         }
     }
+    #[cfg(test)]
+    pub(super) fn for_socket(socket: PathBuf) -> Self {
+        Self { socket }
+    }
+    pub(super) fn socket_path(&self) -> &Path {
+        &self.socket
+    }
     pub(super) fn request(&self, q: &Q) -> io::Result<R> {
-        exchange(q)
+        exchange_at(&self.socket, q)
     }
     pub(super) fn connect(&self) -> io::Result<()> {
         use std::{env, process::Stdio};
-        match ReadOnlyClient::request(Query::Ping) {
+        match ReadOnlyClient::request_at(&self.socket, Query::Ping) {
             Ok(R::Pong { .. }) => return Ok(()),
             Err(e)
                 if matches!(
@@ -73,7 +92,7 @@ impl ActionClient {
             agent,
             rustix::process::getuid().as_raw(),
             &executable,
-            &lapis_core::default_socket_path(),
+            &self.socket,
         );
         let mut child = cmd
             .stdin(Stdio::null())
@@ -85,7 +104,10 @@ impl ActionClient {
         std::thread::spawn(move || child.wait());
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(50));
-            if matches!(ReadOnlyClient::request(Query::Ping), Ok(R::Pong { .. })) {
+            if matches!(
+                ReadOnlyClient::request_at(&self.socket, Query::Ping),
+                Ok(R::Pong { .. })
+            ) {
                 return Ok(());
             }
         }
@@ -114,8 +136,8 @@ fn startup_command(
     }
 }
 
-fn exchange(request: &Q) -> io::Result<R> {
-    let mut socket = UnixStream::connect(lapis_core::default_socket_path())?;
+fn exchange_at(socket_path: &Path, request: &Q) -> io::Result<R> {
+    let mut socket = UnixStream::connect(socket_path)?;
     let timeout = Some(Duration::from_secs(6));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;

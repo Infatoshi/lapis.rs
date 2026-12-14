@@ -101,12 +101,16 @@ pub fn snapshot() -> io::Result<Snapshot> {
 }
 
 fn list(sel: &Selection) -> io::Result<Snapshot> {
+    list_at(&lapis_core::default_socket_path(), sel)
+}
+
+fn list_at(socket: &std::path::Path, sel: &Selection) -> io::Result<Snapshot> {
     let R::Sessions {
         sessions,
         mut categories,
         focused_id,
         ..
-    } = ReadOnlyClient::request(Query::List)?
+    } = ReadOnlyClient::request_at(socket, Query::List)?
     else {
         return Err(io::Error::other("Missing session list"));
     };
@@ -217,7 +221,7 @@ impl PollCache {
                 ..Default::default()
             }
         } else {
-            let snapshot = list(sel)?;
+            let snapshot = list_at(client.socket_path(), sel)?;
             self.listed = (snapshot.selected == sel.id).then(|| (sel.clone(), now));
             self.panes.retain(|id, _| {
                 (sel.terminal && id == &snapshot.selected) || Some(id) == sel.peer.as_ref()
@@ -290,11 +294,30 @@ pub struct Desktop {
 impl Desktop {
     pub fn start(wake: Waker, level: rune::Live<f32>, focused: Arc<AtomicBool>) -> Option<Self> {
         let client = ActionClient::interactive()?;
+        Some(Self::start_with_client(
+            client,
+            wake,
+            Some((level, focused)),
+        ))
+    }
+
+    #[cfg(test)]
+    pub fn start_test_socket(socket: std::path::PathBuf, wake: Waker) -> Self {
+        Self::start_with_client(ActionClient::for_socket(socket), wake, None)
+    }
+
+    fn start_with_client(
+        client: ActionClient,
+        wake: Waker,
+        phonon: Option<(rune::Live<f32>, Arc<AtomicBool>)>,
+    ) -> Self {
         let (jobs, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
-        let voice = tx.clone();
-        let pulse = wake.clone();
-        thread::spawn(move || listen(voice, pulse, level, focused));
+        if let Some((level, focused)) = phonon {
+            let voice = tx.clone();
+            let pulse = wake.clone();
+            thread::spawn(move || listen(voice, pulse, level, focused));
+        }
         thread::spawn(move || {
             let mut catalog_loaded = false;
             let mut cache = PollCache::default();
@@ -366,7 +389,7 @@ impl Desktop {
                 }
             }
         });
-        Some(Self { jobs, events })
+        Self { jobs, events }
     }
 }
 

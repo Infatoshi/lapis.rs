@@ -75,6 +75,9 @@ impl VtTerminal {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    pub fn bracketed_paste(&self) -> bool {
+        self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }

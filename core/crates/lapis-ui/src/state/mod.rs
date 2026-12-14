@@ -21,6 +21,7 @@ use std::{
 pub struct OptimisticPrompt {
     pub id: String,
     pub text: String,
+    pub baseline_total: usize,
     pub baseline_prompts: usize,
     pub sent_at: Instant,
     pub confirmed: bool,
@@ -223,7 +224,13 @@ impl State {
             peer: self.term.peer.clone().filter(|_| !self.term.zoom),
         }
     }
-    fn reconcile_optimistic(&mut self, id: &str, items: &[lapis_core::TranscriptItem]) {
+    fn reconcile_optimistic(
+        &mut self,
+        id: &str,
+        items: &[lapis_core::TranscriptItem],
+        total_items: usize,
+    ) {
+        let effective_total = total_items.max(items.len());
         if let Some(list) = self.optimistic_prompts.get_mut(id) {
             let prompt_texts: Vec<&str> = items
                 .iter()
@@ -231,11 +238,36 @@ impl State {
                 .map(|i| i.text.trim())
                 .collect();
             let total_prompts = prompt_texts.len();
+            // Track matched item indices so duplicate user messages sent back-to-back
+            // only reconcile one optimistic bubble per real transcript item.
+            let mut matched_indices: HashSet<usize> = HashSet::new();
             list.retain(|opt| {
                 if opt.sent_at.elapsed() >= Duration::from_secs(30) {
                     return false;
                 }
                 let needle = opt.text.trim();
+                // Primary check: inspect the newly appended tail of the transcript
+                // using monotonic `total_items`, immune to 128-item window eviction.
+                let new_count = effective_total.saturating_sub(opt.baseline_total);
+                if new_count > 0 {
+                    let tail_start = items.len().saturating_sub(new_count);
+                    if let Some(rel) =
+                        items[tail_start..]
+                            .iter()
+                            .enumerate()
+                            .find_map(|(i, item)| {
+                                let abs = tail_start + i;
+                                (item.kind == lapis_core::TranscriptKind::Prompt
+                                    && item.text.trim() == needle
+                                    && !matched_indices.contains(&abs))
+                                .then_some(abs)
+                            })
+                    {
+                        matched_indices.insert(rel);
+                        return false;
+                    }
+                }
+                // Fallback when a transcript rewrites in place without growing `total_items`.
                 let start = opt.baseline_prompts.min(total_prompts);
                 !prompt_texts[start..].contains(&needle)
             });
@@ -369,6 +401,7 @@ impl State {
                 text: text.clone(),
             }
         }) {
+            let baseline_total = self.data.history.total.max(self.data.history.items.len());
             let baseline_prompts = self
                 .data
                 .history
@@ -390,6 +423,7 @@ impl State {
                 .push(OptimisticPrompt {
                     id: format!("opt-{}", self.next_optimistic_id),
                     text: text.trim().to_string(),
+                    baseline_total,
                     baseline_prompts,
                     sent_at: Instant::now(),
                     confirmed: false,
@@ -501,7 +535,11 @@ impl State {
                     }
                     Ok(data) if data.transcript_only => {
                         let selected = self.data.selected.clone();
-                        self.reconcile_optimistic(&selected, &data.history.items);
+                        self.reconcile_optimistic(
+                            &selected,
+                            &data.history.items,
+                            data.history.total,
+                        );
                         let changed = self.data.history != data.history || self.is_working();
                         self.data.history = data.history;
                         return changed;
@@ -549,8 +587,9 @@ impl State {
                         });
                         let selected = data.selected.clone();
                         let items_clone = data.history.items.clone();
+                        let total_items = data.history.total;
                         self.data = data;
-                        self.reconcile_optimistic(&selected, &items_clone);
+                        self.reconcile_optimistic(&selected, &items_clone, total_items);
                         self.update_awake();
                     }
                     Err(e) => {

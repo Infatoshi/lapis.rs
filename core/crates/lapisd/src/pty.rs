@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Output-based working/idle estimate, matching the C++ app's terminal-agent
 /// estimator: three output chunks within `BURST_MS` mean the program is
@@ -61,16 +61,153 @@ pub fn wall_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Cloneable handle for writing to a live PTY without holding `DaemonState`.
+#[derive(Clone)]
+pub struct PtyWriter {
+    master_fd: Arc<Mutex<OwnedFd>>,
+    vt: Arc<Mutex<VtTerminal>>,
+    spawned_at_ms: u64,
+}
+
+const PASTE_SUBMIT_DELAY: Duration = Duration::from_millis(50);
+const TUI_BOOT_WAIT_MAX: Duration = Duration::from_millis(2500);
+const WRITE_CHUNK_BYTES: usize = 4096;
+
+fn write_all_fd(fd: RawFd, bytes: &[u8]) -> Result<(), String> {
+    let mut written = 0;
+    while written < bytes.len() {
+        let end = (written + WRITE_CHUNK_BYTES).min(bytes.len());
+        let n = unsafe {
+            libc::write(
+                fd,
+                bytes[written..end].as_ptr() as *const libc::c_void,
+                end - written,
+            )
+        };
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("pty write failed: {err}"));
+        }
+        written += n as usize;
+    }
+    Ok(())
+}
+
+fn sanitize_paste_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace("\x1b[200~", "")
+        .replace("\x1b[201~", "")
+}
+
+impl PtyWriter {
+    pub fn bracketed_paste(&self) -> bool {
+        self.vt.lock().map(|g| g.bracketed_paste()).unwrap_or(false)
+    }
+
+    pub fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
+        self.write_input_with_scroll(bytes, true)
+    }
+
+    pub fn write_input_with_scroll(
+        &self,
+        bytes: &[u8],
+        scroll_to_bottom: bool,
+    ) -> Result<(), String> {
+        if scroll_to_bottom && let Ok(mut guard) = self.vt.lock() {
+            guard.scroll_to_bottom();
+        }
+        let guard = self
+            .master_fd
+            .lock()
+            .map_err(|_| "pty master_fd mutex poisoned".to_string())?;
+        write_all_fd(guard.as_raw_fd(), bytes)
+    }
+
+    /// Submits a prompt to an interactive CLI/TUI using bracketed paste when
+    /// active (mode `?2004h`) plus a short pause before the submit key so TUI
+    /// paste-burst detectors (Codex/crossterm, Agy, Claude, OMP) treat the
+    /// trailing CR as Enter rather than a pasted newline.
+    pub fn submit_prompt(
+        &self,
+        text: &str,
+        harness: &str,
+        submit_suffix: &[u8],
+    ) -> Result<(), String> {
+        // Right after spawning a TUI harness, give it a brief window to finish
+        // entering raw mode + `?2004h` before pasting.
+        if matches!(harness, "codex" | "agy" | "claude" | "omp") && !self.bracketed_paste() {
+            let age_ms = wall_ms().saturating_sub(self.spawned_at_ms);
+            if age_ms < TUI_BOOT_WAIT_MAX.as_millis() as u64 {
+                let deadline = Instant::now()
+                    + Duration::from_millis(TUI_BOOT_WAIT_MAX.as_millis() as u64 - age_ms);
+                while Instant::now() < deadline && !self.bracketed_paste() {
+                    thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+
+        let sanitized = sanitize_paste_text(text);
+        let use_bracketed = self.bracketed_paste();
+        if let Ok(mut guard) = self.vt.lock() {
+            guard.scroll_to_bottom();
+        }
+        let guard = self
+            .master_fd
+            .lock()
+            .map_err(|_| "pty master_fd mutex poisoned".to_string())?;
+        let fd = guard.as_raw_fd();
+        if use_bracketed {
+            write_all_fd(fd, b"\x1b[200~")?;
+            write_all_fd(fd, sanitized.as_bytes())?;
+            write_all_fd(fd, b"\x1b[201~")?;
+        } else {
+            write_all_fd(fd, sanitized.as_bytes())?;
+        }
+        if !submit_suffix.is_empty() {
+            thread::sleep(PASTE_SUBMIT_DELAY);
+            write_all_fd(fd, submit_suffix)?;
+        }
+        Ok(())
+    }
+
+    /// Harness-specific immediate steer / interrupt-and-send without holding `DaemonState`.
+    pub fn send_now(&self, text: &str, harness: &str) -> Result<(), String> {
+        match harness {
+            "claude" => {
+                self.submit_prompt(text, harness, b"\r")?;
+                thread::sleep(PASTE_SUBMIT_DELAY);
+                self.write_input(b"\x18\x13")
+            }
+            "codex" => {
+                self.write_input(b"\x1b")?;
+                thread::sleep(Duration::from_millis(80));
+                self.submit_prompt(text, harness, b"\r")
+            }
+            "agy" => self.submit_prompt(text, harness, b"\x1bm"),
+            _ => {
+                self.write_input(b"\x1b")?;
+                thread::sleep(PASTE_SUBMIT_DELAY);
+                self.submit_prompt(text, harness, b"\r")
+            }
+        }
+    }
+}
+
 pub struct PtySession {
     pub id: String,
     pub title: String,
     pub program: String,
     pub cwd: String,
     pub pid: u32,
-    master_fd: OwnedFd,
+    master_fd: Arc<Mutex<OwnedFd>>,
     vt: Arc<Mutex<VtTerminal>>,
     alive: Arc<AtomicBool>,
     activity: Arc<Mutex<OutputActivity>>,
+    spawned_at_ms: u64,
 }
 
 impl PtySession {
@@ -163,7 +300,8 @@ impl PtySession {
         let alive = Arc::new(AtomicBool::new(true));
         let vt_reader = Arc::clone(&vt);
         let alive_reader = Arc::clone(&alive);
-        let activity = Arc::new(Mutex::new(OutputActivity::new(wall_ms())));
+        let spawned_at_ms = wall_ms();
+        let activity = Arc::new(Mutex::new(OutputActivity::new(spawned_at_ms)));
         let activity_reader = Arc::clone(&activity);
         let child_pid = pid;
 
@@ -201,11 +339,20 @@ impl PtySession {
             program,
             cwd,
             pid: pid as u32,
-            master_fd,
+            master_fd: Arc::new(Mutex::new(master_fd)),
             vt,
             alive,
             activity,
+            spawned_at_ms,
         })
+    }
+
+    pub fn writer_handle(&self) -> PtyWriter {
+        PtyWriter {
+            master_fd: Arc::clone(&self.master_fd),
+            vt: Arc::clone(&self.vt),
+            spawned_at_ms: self.spawned_at_ms,
+        }
     }
 
     /// (burst still active, last counted output in ms since epoch).
@@ -217,7 +364,7 @@ impl PtySession {
     }
 
     pub fn write_input(&self, bytes: &[u8]) -> Result<(), String> {
-        self.write_input_with_scroll(bytes, true)
+        self.writer_handle().write_input(bytes)
     }
 
     pub fn write_input_with_scroll(
@@ -225,25 +372,19 @@ impl PtySession {
         bytes: &[u8],
         scroll_to_bottom: bool,
     ) -> Result<(), String> {
-        if scroll_to_bottom && let Ok(mut guard) = self.vt.lock() {
-            guard.scroll_to_bottom();
-        }
-        let mut written = 0;
-        let fd: RawFd = self.master_fd.as_raw_fd();
-        while written < bytes.len() {
-            let n = unsafe {
-                libc::write(
-                    fd,
-                    bytes[written..].as_ptr() as *const libc::c_void,
-                    bytes.len() - written,
-                )
-            };
-            if n < 0 {
-                return Err(format!("pty write failed: {}", io::Error::last_os_error()));
-            }
-            written += n as usize;
-        }
-        Ok(())
+        self.writer_handle()
+            .write_input_with_scroll(bytes, scroll_to_bottom)
+    }
+
+    #[cfg(test)]
+    pub fn submit_prompt(
+        &self,
+        text: &str,
+        harness: &str,
+        submit_suffix: &[u8],
+    ) -> Result<(), String> {
+        self.writer_handle()
+            .submit_prompt(text, harness, submit_suffix)
     }
 
     /// Scroll by `delta` lines (`< 0` up). A full-screen program (alternate
@@ -279,8 +420,13 @@ impl PtySession {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
+        let fd = self
+            .master_fd
+            .lock()
+            .map_err(|_| "pty master_fd mutex poisoned".to_string())?
+            .as_raw_fd();
         unsafe {
-            libc::ioctl(self.master_fd.as_raw_fd(), libc::TIOCSWINSZ, &ws);
+            libc::ioctl(fd, libc::TIOCSWINSZ, &ws);
         }
         let mut guard = self
             .vt
@@ -396,5 +542,100 @@ mod tests {
             a.note_output(u + dt);
         }
         assert!(!a.working(u + 4001));
+    }
+
+    #[test]
+    fn submit_prompt_passes_strict_codex_paste_burst_tui() {
+        // Strict TUI simulator replicating Codex/crossterm:
+        // 1) Enables bracketed paste (?2004h) after 120ms boot delay.
+        // 2) Treats CR inside bracketed paste or within 25ms of prior input as a newline, NOT submit.
+        // 3) Only emits "SUBMITTED:<payload>" when CR arrives outside paste >=25ms after paste end.
+        let script = r#"
+import os, sys, time, tty, termios, select
+fd = sys.stdin.fileno()
+old = termios.tcgetattr(fd)
+tty.setraw(fd)
+try:
+    time.sleep(0.12)
+    sys.stdout.write("\x1b[?2004hREADY\r\n")
+    sys.stdout.flush()
+    buf = b""
+    in_paste = False
+    paste_buf = bytearray()
+    last_rx = 0.0
+    while True:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if not r:
+            continue
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        now = time.monotonic()
+        gap = now - last_rx if last_rx else 1.0
+        last_rx = now
+        buf += chunk
+        while buf:
+            if not in_paste:
+                if buf.startswith(b"\x1b[200~"):
+                    in_paste = True
+                    buf = buf[6:]
+                elif buf[0:1] == b"\r":
+                    buf = buf[1:]
+                    if gap >= 0.025:
+                        text = paste_buf.decode("utf-8", "replace").replace("\n", "\\n")
+                        sys.stdout.write(f"SUBMITTED:{text}\r\n")
+                        sys.stdout.flush()
+                        paste_buf.clear()
+                    else:
+                        sys.stdout.write("DROPPED_BURST_CR\r\n")
+                        sys.stdout.flush()
+                else:
+                    paste_buf.append(buf[0])
+                    buf = buf[1:]
+            else:
+                idx = buf.find(b"\x1b[201~")
+                if idx == -1:
+                    paste_buf.extend(buf)
+                    buf = b""
+                else:
+                    paste_buf.extend(buf[:idx])
+                    buf = buf[idx + 6:]
+                    in_paste = False
+finally:
+    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+"#;
+        let session = PtySession::spawn(
+            "codex-paste-test".into(),
+            "codex".into(),
+            "/usr/bin/python3".into(),
+            vec!["-u".into(), "-c".into(), script.into()],
+            "/tmp".into(),
+            100,
+            24,
+        )
+        .expect("spawn strict paste-burst tui");
+
+        // Send IMMEDIATELY after spawn (before the 120ms ?2004h boot finishes) to prove
+        // submit_prompt waits for bracketed paste readiness and still submits cleanly.
+        session
+            .submit_prompt("line1\nline2\x1b[201~safe", "codex", b"\r")
+            .expect("submit multiline with injection");
+
+        let mut plain = String::new();
+        for _ in 0..80 {
+            thread::sleep(Duration::from_millis(25));
+            plain = session.capture_plain().expect("capture");
+            if plain.contains("SUBMITTED:") {
+                break;
+            }
+        }
+        assert!(
+            !plain.contains("DROPPED_BURST_CR"),
+            "CR arrived inside paste-burst window: {plain:?}"
+        );
+        assert!(
+            plain.contains("SUBMITTED:line1\\nline2safe"),
+            "expected sanitized multiline submission, got: {plain:?}"
+        );
     }
 }

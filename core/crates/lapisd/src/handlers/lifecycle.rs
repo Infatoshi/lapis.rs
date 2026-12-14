@@ -373,14 +373,21 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                 None,
                 None,
             );
-            if let (DaemonResponse::Spawned { session }, Some(note)) = (&spawned, handoff_note)
-                && let Ok(guard) = state.lock()
-                && let Some(rec) = guard.sessions.get(&session.id)
-                && let Some(pty) = &rec.pty
-            {
-                let _ = pty.write_input(
-                    format!("Continue from handoff context in @{}\r", note.display()).as_bytes(),
-                );
+            if let (DaemonResponse::Spawned { session }, Some(note)) = (&spawned, handoff_note) {
+                let target = state.lock().ok().and_then(|guard| {
+                    guard.sessions.get(&session.id).and_then(|rec| {
+                        rec.pty
+                            .as_ref()
+                            .map(|p| (p.writer_handle(), rec.harness.clone()))
+                    })
+                });
+                if let Some((writer, target_harness)) = target {
+                    let _ = writer.submit_prompt(
+                        &format!("Continue from handoff context in @{}", note.display()),
+                        &target_harness,
+                        b"\r",
+                    );
+                }
             }
             spawned
         }

@@ -42,7 +42,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
         }
         DaemonRequest::SendPrompt { id, text } => {
             let hash = sha256_hex(text.as_bytes());
-            let is_mirrored = match state.lock() {
+            let target = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
@@ -52,20 +52,9 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                             rec.turn_started_at_ms = now_ms();
                             guard.acknowledge_session(&id);
                             guard.persist();
-                            true
+                            None
                         } else if let Some(pty) = &rec.pty {
-                            let payload = format!("{text}\r");
-                            match pty.write_input(payload.as_bytes()) {
-                                Ok(()) => {
-                                    rec.draft_text.clear();
-                                    rec.consume_offer(None);
-                                    rec.status = "working".into();
-                                    rec.turn_started_at_ms = now_ms();
-                                    guard.acknowledge_session(&id);
-                                    false
-                                }
-                                Err(error) => return DaemonResponse::Error { error },
-                            }
+                            Some((pty.writer_handle(), rec.harness.clone()))
                         } else {
                             return DaemonResponse::Error {
                                 error: "session has no PTY".into(),
@@ -84,7 +73,20 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if is_mirrored && let Err(error) = forward_mirrored_submit(&id, &text) {
+            if let Some((writer, harness)) = target {
+                if let Err(error) = writer.submit_prompt(&text, &harness, b"\r") {
+                    return DaemonResponse::Error { error };
+                }
+                if let Ok(mut guard) = state.lock()
+                    && let Some(rec) = guard.sessions.get_mut(&id)
+                {
+                    rec.draft_text.clear();
+                    rec.consume_offer(None);
+                    rec.status = "working".into();
+                    rec.turn_started_at_ms = now_ms();
+                    guard.acknowledge_session(&id);
+                }
+            } else if let Err(error) = forward_mirrored_submit(&id, &text) {
                 return DaemonResponse::Error { error };
             }
             DaemonResponse::PromptAck {
@@ -95,7 +97,11 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
         }
         DaemonRequest::SendNow { id, text } => {
             let hash = sha256_hex(text.as_bytes());
-            let mirrored_ctrl_c = match state.lock() {
+            enum SendNowTarget {
+                Mirrored(bool),
+                Native(crate::pty::PtyWriter, String),
+            }
+            let target = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
                         if rec.mirrored {
@@ -107,33 +113,9 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                             rec.turn_started_at_ms = now_ms();
                             guard.acknowledge_session(&id);
                             guard.persist();
-                            Some(ctrl_c)
+                            SendNowTarget::Mirrored(ctrl_c)
                         } else if let Some(pty) = &rec.pty {
-                            // Harness-specific immediate steer / interrupt-and-send matching Moonshot:
-                            // Claude: prompt + Ctrl-X Ctrl-S; Codex: Esc then prompt; Agy: text + Alt-M
-                            let res = match rec.harness.as_str() {
-                                "claude" => pty
-                                    .write_input(format!("{text}\r").as_bytes())
-                                    .and_then(|()| pty.write_input(b"\x18\x13")),
-                                "codex" => pty
-                                    .write_input(b"\x1b")
-                                    .and_then(|()| pty.write_input(format!("{text}\r").as_bytes())),
-                                "agy" => pty.write_input(format!("{text}\x1bm").as_bytes()),
-                                _ => pty
-                                    .write_input(b"\x1b")
-                                    .and_then(|()| pty.write_input(format!("{text}\r").as_bytes())),
-                            };
-                            match res {
-                                Ok(()) => {
-                                    rec.draft_text.clear();
-                                    rec.consume_offer(None);
-                                    rec.status = "working".into();
-                                    rec.turn_started_at_ms = now_ms();
-                                    guard.acknowledge_session(&id);
-                                    None
-                                }
-                                Err(error) => return DaemonResponse::Error { error },
-                            }
+                            SendNowTarget::Native(pty.writer_handle(), rec.harness.clone())
                         } else {
                             return DaemonResponse::Error {
                                 error: "session has no PTY".into(),
@@ -152,10 +134,26 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     };
                 }
             };
-            if let Some(ctrl_c) = mirrored_ctrl_c {
-                let _ = forward_mirrored_stop(&id, ctrl_c);
-                if let Err(error) = forward_mirrored_submit(&id, &text) {
-                    return DaemonResponse::Error { error };
+            match target {
+                SendNowTarget::Mirrored(ctrl_c) => {
+                    let _ = forward_mirrored_stop(&id, ctrl_c);
+                    if let Err(error) = forward_mirrored_submit(&id, &text) {
+                        return DaemonResponse::Error { error };
+                    }
+                }
+                SendNowTarget::Native(writer, harness) => {
+                    if let Err(error) = writer.send_now(&text, &harness) {
+                        return DaemonResponse::Error { error };
+                    }
+                    if let Ok(mut guard) = state.lock()
+                        && let Some(rec) = guard.sessions.get_mut(&id)
+                    {
+                        rec.draft_text.clear();
+                        rec.consume_offer(None);
+                        rec.status = "working".into();
+                        rec.turn_started_at_ms = now_ms();
+                        guard.acknowledge_session(&id);
+                    }
                 }
             }
             DaemonResponse::PromptAck {
@@ -210,6 +208,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
         }
         DaemonRequest::SetModel { id, model, effort } => {
             let mut forward_cmd: Option<String> = None;
+            let mut native_cmd: Option<(crate::pty::PtyWriter, String, String)> = None;
             let resp = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
@@ -258,7 +257,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                             if rec.mirrored {
                                 forward_cmd = Some(cmd);
                             } else if let Some(pty) = &rec.pty {
-                                let _ = pty.write_input(format!("{cmd}\r").as_bytes());
+                                native_cmd = Some((pty.writer_handle(), rec.harness.clone(), cmd));
                             }
                         }
                         guard.persist();
@@ -274,6 +273,9 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     error: "daemon state poisoned".into(),
                 },
             };
+            if let Some((writer, harness, cmd)) = native_cmd {
+                let _ = writer.submit_prompt(&cmd, &harness, b"\r");
+            }
             if let Some(cmd) = forward_cmd
                 && let Err(error) = forward_mirrored_submit(&id, &cmd)
             {
@@ -303,6 +305,7 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
         },
         DaemonRequest::UseOffer { id, key, send } => {
             let mut mirrored_forward: Option<(&'static str, String)> = None;
+            let mut native_submit: Option<(crate::pty::PtyWriter, String, String)> = None;
             let resp = match state.lock() {
                 Ok(mut guard) => match guard.sessions.get_mut(&id) {
                     Some(rec) => {
@@ -316,9 +319,12 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                                 if rec.mirrored {
                                     mirrored_forward = Some(("sendPrompt", text));
                                 } else if let Some(pty) = &rec.pty {
-                                    let _ = pty.write_input(format!("{text}\r").as_bytes());
+                                    native_submit =
+                                        Some((pty.writer_handle(), rec.harness.clone(), text));
                                 }
                                 rec.consume_offer(Some(&key));
+                                rec.status = "working".into();
+                                rec.turn_started_at_ms = now_ms();
                                 guard.acknowledge_session(&id);
                                 guard.persist();
                             } else {
@@ -340,6 +346,11 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
                     error: "daemon state poisoned".into(),
                 },
             };
+            if let Some((writer, harness, text)) = native_submit
+                && let Err(error) = writer.submit_prompt(&text, &harness, b"\r")
+            {
+                return DaemonResponse::Error { error };
+            }
             if let Some((op, text)) = mirrored_forward {
                 if op == "sendPrompt" {
                     if let Err(error) = forward_mirrored_submit(&id, &text) {

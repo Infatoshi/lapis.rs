@@ -113,6 +113,9 @@ fn is_codex_tool_bullet(trimmed: &str) -> bool {
         "Deleted ",
         "Searched ",
         "Searching ",
+        "Working ",
+        "Working(",
+        "Thinking",
     ];
     VERBS.iter().any(|v| rest.starts_with(v))
 }
@@ -142,6 +145,7 @@ fn is_tool_boundary_line(line: &str, harness: &str) -> bool {
         || trimmed.starts_with(['⎿', '└', '├', '│'])
         || trimmed.starts_with("● ")
         || trimmed.starts_with("○ ")
+        || trimmed.starts_with("◦ ")
         || trimmed.starts_with("✓ ")
         || trimmed.starts_with("✗ ")
     {
@@ -168,13 +172,17 @@ fn strip_bottom_chrome<'a>(lines: &'a [&'a str], harness: &str) -> &'a [&'a str]
     let search_start = end.saturating_sub(12);
 
     if harness == "codex" {
-        // Codex bottom chrome starts at the `› ...` input prompt line above status footers.
+        // Codex bottom chrome starts at the `› ...` input prompt line (with a rule
+        // immediately above it in v0.177+) above status footers.
         for i in (search_start..end).rev() {
             let t = lines[i].trim_start();
             if t == "›" || t.starts_with("› ") || t == "❯" || t.starts_with("❯ ") {
                 end = i;
                 break;
             }
+        }
+        while end > 0 && (lines[end - 1].trim().is_empty() || is_rule_line(lines[end - 1])) {
+            end -= 1;
         }
     } else {
         // agy / claude / omp enclose the input prompt between two horizontal rules.
@@ -215,7 +223,11 @@ fn strip_bottom_chrome<'a>(lines: &'a [&'a str], harness: &str) -> &'a [&'a str]
     // Peel trailing blank lines, spinners, queued prompts, and status counters above the input box.
     while end > 0 {
         let line = lines[end - 1];
-        if line.trim().is_empty() || is_spinner_or_status_line(line) || is_footer_line(line) {
+        if line.trim().is_empty()
+            || is_spinner_or_status_line(line)
+            || is_footer_line(line)
+            || (harness == "codex" && is_rule_line(line))
+        {
             end -= 1;
         } else {
             break;
@@ -388,9 +400,23 @@ pub fn extract_live_stream_reply(
     if start >= body.len() {
         return String::new();
     }
+    // Codex assistant replies always begin with `• `; never scrape startup banners.
+    if harness == "codex" && (!found_boundary || !body[start].trim_start().starts_with("• ")) {
+        return String::new();
+    }
 
     let candidate = unwrap_cli_markdown(&body[start..], harness);
-    if candidate.chars().filter(|c| !c.is_whitespace()).count() < 3 {
+    if candidate.is_empty() {
+        return String::new();
+    }
+    let lower_cand = candidate.to_ascii_lowercase();
+    if candidate.contains("▀▀▀▀")
+        || candidate.contains("▄▀▀")
+        || lower_cand.contains("openai codex")
+        || lower_cand.contains("permissions: yolo")
+        || lower_cand.contains("google ai ultra")
+        || lower_cand.starts_with("tip: use the desktop app")
+    {
         return String::new();
     }
 
@@ -524,6 +550,45 @@ esc to cancel                           auto · Gemini 4 Neon";
         assert_eq!(
             got_claude,
             "Here is the live streaming answer from Claude as tokens arrive on the screen."
+        );
+    }
+
+    #[test]
+    fn codex_v0177_ruled_input_box_banner_suppression_and_short_reply() {
+        let banner_only = "\
+  >_ OpenAI Codex (v0.177.4)
+     ~
+  permissions: YOLO mode
+
+  Tip: Use the desktop app. Run codex app to open it.
+
+› reply with just 42
+
+• Working (0s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra low fast · ~";
+
+        assert_eq!(
+            extract_live_stream_reply(banner_only, "codex", "reply with just 42", ""),
+            ""
+        );
+
+        let streaming_short = "\
+› reply with just 42
+
+• 42
+
+────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra low fast · ~";
+
+        assert_eq!(
+            extract_live_stream_reply(streaming_short, "codex", "reply with just 42", ""),
+            "42"
         );
     }
 }
