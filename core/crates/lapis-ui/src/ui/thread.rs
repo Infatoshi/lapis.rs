@@ -52,14 +52,7 @@ fn prose(source: &str) -> String {
     result
 }
 
-fn markdown(
-    item: &Item,
-    width: f32,
-    k: &Kit,
-    size: f32,
-    cwd: Option<String>,
-    editor: String,
-) -> El {
+fn markdown(item: &Item, width: f32, k: &Kit, size: f32, cwd: Option<String>) -> El {
     let code_size = (size * 0.84).round().max(12.5);
     let table_size = (size * 0.86).round().max(13.);
     let style = MarkdownStyle::from_kit(k)
@@ -99,7 +92,7 @@ fn markdown(
         .on_link(|s: &mut State, url| s.open_link(url))
         .on_link_secondary(|s: &mut State, url, _, tx| s.secondary_link(url, tx))
         .link_help(move |url| {
-            Some(crate::open_target::plan_open_for_tooltip(url, cwd.as_deref(), &editor).tooltip())
+            Some(crate::open_target::plan_open_for_tooltip(url, cwd.as_deref()).tooltip())
         })
         .style(style)
         .code_frame(|card, block| {
@@ -422,7 +415,6 @@ pub fn view(s: &State, width: f32) -> El {
         }
         let k = Kit::neutral(true);
         let cwd_str = s.current().map(|a| a.cwd.clone());
-        let editor_str = s.config.editor.clone();
         // Identify which prompts belong to the active turn so the first prompt
         // being worked on is highlighted as Processing and any follow-up prompts
         // waiting behind it are clearly marked Queued.
@@ -461,10 +453,9 @@ pub fn view(s: &State, width: f32) -> El {
                         &item.text,
                         width.to_bits(),
                         size.to_bits(),
-                        &editor_str,
                         cwd_str.as_deref(),
                     ),
-                    || markdown(item, width, &k, size, cwd_str.clone(), editor_str.clone()),
+                    || markdown(item, width, &k, size, cwd_str.clone()),
                 ),
                 Kind::Thinking | Kind::Tool => {
                     while i < h.items.len()
@@ -516,14 +507,12 @@ pub fn view(s: &State, width: f32) -> El {
         if !h.live_reply.is_empty() {
             let prepared = prepare_streaming_markdown(&h.live_reply);
             let stream_cwd = cwd_str.clone();
-            let stream_editor = editor_str.clone();
             content = content.child(rune::memo(
                 "live-stream-reply",
                 (
                     prepared.clone(),
                     width.to_bits(),
                     size.to_bits(),
-                    stream_editor.clone(),
                     stream_cwd.clone(),
                 ),
                 move || {
@@ -550,7 +539,6 @@ pub fn view(s: &State, width: f32) -> El {
                         &Kit::neutral(true),
                         size,
                         stream_cwd,
-                        stream_editor,
                     ))
                 },
             ));

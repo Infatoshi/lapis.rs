@@ -225,9 +225,9 @@ impl State {
     pub fn open_link(&mut self, url: &str) {
         let cwd = self.current().map(|s| s.cwd.as_str());
         let plan = if cfg!(test) {
-            crate::open_target::plan_open_for_tooltip(url, cwd, &self.config.editor)
+            crate::open_target::plan_open_for_tooltip(url, cwd)
         } else {
-            crate::open_target::plan_open(url, cwd, &self.config.editor)
+            crate::open_target::plan_open(url, cwd)
         };
         #[cfg(test)]
         {
@@ -240,7 +240,7 @@ impl State {
 
     pub fn secondary_link(&mut self, url: &str, tx: &mut Tx) {
         let cwd = self.current().map(|s| s.cwd.as_str());
-        if let Some((path, _)) = crate::open_target::parse_local_target(url, cwd) {
+        if let Some(path) = crate::open_target::parse_local_target(url, cwd) {
             let plan = crate::open_target::OpenPlan::FinderReveal { path };
             #[cfg(test)]
             {

@@ -1126,7 +1126,7 @@ fn markdown_links_and_bare_paths_are_clickable_and_route_safely() {
             .collect::<Vec<_>>()
     );
 
-    // Click the audio link -> must route to QuickLook, never Apple Music.
+    // Click the audio link -> must route to QuickTime Player, never Apple Music.
     let audio_el = links
         .iter()
         .find(|el| {
@@ -1140,12 +1140,15 @@ fn markdown_links_and_bare_paths_are_clickable_and_route_safely() {
     rt.pointer_up(ax, ay);
     rt.frame(0.05);
     assert!(
-        matches!(rt.state.last_opened_plan, Some(OpenPlan::QuickLook { .. })),
-        "expected QuickLook plan on audio click, got {:?}",
+        matches!(
+            &rt.state.last_opened_plan,
+            Some(OpenPlan::Audio { app, .. }) if app == "QuickTime Player"
+        ),
+        "expected QuickTime Player plan on audio click, got {:?}",
         rt.state.last_opened_plan
     );
 
-    // Click the file:// code link -> must route to configured Editor with line 124.
+    // Click the file:// code link -> copies path for terminal instead of opening an editor.
     let code_el = links
         .iter()
         .find(|el| {
@@ -1159,14 +1162,8 @@ fn markdown_links_and_bare_paths_are_clickable_and_route_safely() {
     rt.pointer_up(cx, cy);
     rt.frame(0.1);
     assert!(
-        matches!(
-            rt.state.last_opened_plan,
-            Some(OpenPlan::Editor {
-                line: Some(124),
-                ..
-            })
-        ),
-        "expected Editor line 124 plan on code click, got {:?}",
+        matches!(rt.state.last_opened_plan, Some(OpenPlan::CopyPath { .. })),
+        "expected CopyPath plan on code click, got {:?}",
         rt.state.last_opened_plan
     );
 
