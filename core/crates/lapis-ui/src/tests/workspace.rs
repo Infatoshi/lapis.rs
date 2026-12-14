@@ -877,16 +877,16 @@ fn half_size_window_uses_wide_stage_no_ms_counter_and_distinguishes_processing_v
     press(&mut rt, Key::Enter);
 
     assert!(
-        rt.elements()
+        !rt.elements()
             .iter()
             .any(|el| el.text.as_deref() == Some("Processing")),
-        "expected Processing badge on active prompt"
+        "active prompt must not show a Processing badge"
     );
     assert!(
         rt.elements()
             .iter()
             .any(|el| el.text.as_deref() == Some("Queued")),
-        "expected Queued badge on queued follow-up prompt"
+        "expected subtle Queued label on queued follow-up prompt"
     );
     // Optional PNG render when inspecting visually.
     if let Ok(path) = std::env::var("LAPIS_TEST_HALF_SNAP") {

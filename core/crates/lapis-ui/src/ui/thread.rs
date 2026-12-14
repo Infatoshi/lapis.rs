@@ -121,65 +121,24 @@ fn markdown(item: &Item, width: f32, k: &Kit, size: f32) -> El {
         })
         .build(k)
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PromptPhase {
-    Done,
-    Processing,
-    Queued,
-}
-
 const QUEUED_TINT: u32 = 0x74b0e0;
 
-fn prompt(item: &Item, width: f32, size: f32, phase: PromptPhase) -> El {
-    let (fill_col, border_col, text_col, glow) = match phase {
-        PromptPhase::Done => (c(0x302f2c), None, TEXT, None),
-        PromptPhase::Processing => (
-            c(0x352d28),
-            Some(c(ACCENT).alpha(0.62)),
-            TEXT,
-            Some(c(ACCENT).alpha(0.16)),
-        ),
-        PromptPhase::Queued => (
-            c(0x232830),
-            Some(c(QUEUED_TINT).alpha(0.52)),
-            0xd0d8e2,
-            Some(c(QUEUED_TINT).alpha(0.10)),
-        ),
-    };
+fn prompt(item: &Item, width: f32, size: f32, queued: bool) -> El {
     let mut bubble = col()
         .max_w((width * 0.86).min(640.))
         .px(19.)
         .py(11.)
-        .gap(5.)
+        .gap(4.)
         .radius(16.)
-        .fill(fill_col)
+        .fill(c(if queued { 0x27282b } else { 0x302f2c }))
         .motion(motion::SNAPPY);
-    if let Some(bc) = border_col {
-        bubble = bubble.border(0.95, bc);
-    }
-    if let Some(gc) = glow {
-        bubble = bubble.shadow(0., 0., gc);
-    }
-    if phase != PromptPhase::Done {
-        let badge = match phase {
-            PromptPhase::Processing => row()
-                .key(format!("prompt-processing-{}", item.id))
-                .center_y()
-                .gap(6.)
-                .child(el().size(6.5, 6.5).radius(3.25).fill(c(ACCENT)))
-                .child(strong("Processing", 12., 0xf2a382)),
-            PromptPhase::Queued => row()
-                .key(format!("prompt-queued-{}", item.id))
-                .center_y()
-                .gap(6.)
-                .child(el().size(6.5, 6.5).radius(3.25).border(1.3, c(QUEUED_TINT)))
-                .child(strong("Queued", 12., 0x8fc3eb)),
-            PromptPhase::Done => el(),
-        };
-        bubble = bubble.child(badge);
+    if queued {
+        bubble = bubble
+            .border(0.8, c(QUEUED_TINT).alpha(0.32))
+            .child(label("Queued", 11.5, 0x86afd1).key(format!("prompt-queued-{}", item.id)));
     }
     bubble = bubble.child(
-        label(&item.text, 19., text_col)
+        label(&item.text, 19., if queued { 0xc3c8cf } else { TEXT })
             .font(font(size, 400.).lh(size * 1.55))
             .wrap()
             .wrap_anywhere()
@@ -472,18 +431,12 @@ pub fn view(s: &State, width: f32) -> El {
             i += 1;
             content = content.child(match item.kind {
                 Kind::Prompt => {
-                    let phase = if !working || start < active_start {
-                        PromptPhase::Done
-                    } else if first_active_prompt == Some(start) {
-                        PromptPhase::Processing
-                    } else {
-                        PromptPhase::Queued
-                    };
-                    let phase_tag = phase as u8;
+                    let queued =
+                        working && start >= active_start && first_active_prompt != Some(start);
                     rune::memo(
                         format!("prompt-{}", item.id),
-                        (&item.text, width.to_bits(), size.to_bits(), phase_tag),
-                        || prompt(item, width, size, phase),
+                        (&item.text, width.to_bits(), size.to_bits(), queued),
+                        || prompt(item, width, size, queued),
                     )
                 }
                 Kind::Reply => rune::memo(
@@ -531,13 +484,8 @@ pub fn view(s: &State, width: f32) -> El {
             if is_queued {
                 queued_opts.push(opt);
             } else {
-                let phase = if working {
-                    PromptPhase::Processing
-                } else {
-                    PromptPhase::Done
-                };
                 let fake = make_opt_item(opt);
-                content = content.child(prompt(&fake, width, size, phase));
+                content = content.child(prompt(&fake, width, size, false));
             }
         }
         if working && !active {
@@ -577,7 +525,7 @@ pub fn view(s: &State, width: f32) -> El {
         }
         for opt in queued_opts {
             let fake = make_opt_item(opt);
-            content = content.child(prompt(&fake, width, size, PromptPhase::Queued));
+            content = content.child(prompt(&fake, width, size, true));
         }
     }
     if !h.error.is_empty() {
