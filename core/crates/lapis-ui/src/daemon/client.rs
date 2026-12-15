@@ -31,12 +31,20 @@ impl ReadOnlyClient {
         Self::request_at(&lapis_core::default_socket_path(), query)
     }
     pub(super) fn request_at(socket: &Path, query: Query) -> io::Result<R> {
-        exchange_at(
+        Self::request_at_timeout(socket, query, Duration::from_secs(6))
+    }
+    pub(super) fn request_at_timeout(
+        socket: &Path,
+        query: Query,
+        timeout: Duration,
+    ) -> io::Result<R> {
+        exchange_at_timeout(
             socket,
             &match query {
                 Query::List => Q::List,
                 Query::Ping => Q::Ping,
             },
+            timeout,
         )
     }
 }
@@ -137,8 +145,12 @@ fn startup_command(
 }
 
 fn exchange_at(socket_path: &Path, request: &Q) -> io::Result<R> {
+    exchange_at_timeout(socket_path, request, Duration::from_secs(6))
+}
+
+fn exchange_at_timeout(socket_path: &Path, request: &Q, timeout: Duration) -> io::Result<R> {
     let mut socket = UnixStream::connect(socket_path)?;
-    let timeout = Some(Duration::from_secs(6));
+    let timeout = Some(timeout);
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
     let mut bytes = serde_json::to_vec(request)?;

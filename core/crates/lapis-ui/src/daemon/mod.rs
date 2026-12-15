@@ -73,19 +73,36 @@ pub struct Selection {
     pub peer: Option<String>,
 }
 pub fn snapshot() -> io::Result<Snapshot> {
-    let mut data = list(&Selection {
-        prefer_working: true,
-        ..Default::default()
-    })?;
+    snapshot_at(
+        &lapis_core::default_socket_path(),
+        &Selection {
+            prefer_working: true,
+            ..Default::default()
+        },
+        Duration::from_secs(6),
+    )
+}
+
+/// Fast synchronous first-frame seed for interactive startup so the window
+/// opens with the live session list already populated instead of flashing empty.
+pub fn seed_snapshot() -> io::Result<Snapshot> {
+    snapshot_at(
+        &lapis_core::default_socket_path(),
+        &Selection::default(),
+        Duration::from_millis(250),
+    )
+}
+
+fn snapshot_at(socket: &std::path::Path, sel: &Selection, timeout: Duration) -> io::Result<Snapshot> {
+    let mut data = list_at_timeout(socket, sel, timeout)?;
     if let Some(item) = data.sessions.iter().find(|x| x.id == data.selected)
         && !item.conversation_path.is_empty()
-    {
-        let parsed = lapis_core::parse_transcript_file(
+        && let Ok(parsed) = lapis_core::parse_transcript_file(
             std::path::Path::new(&item.conversation_path),
             Some(&item.harness),
             0,
         )
-        .map_err(io::Error::other)?;
+    {
         let mut items = parsed.items;
         let total = items.len();
         data.history = History {
@@ -100,17 +117,21 @@ pub fn snapshot() -> io::Result<Snapshot> {
     Ok(data)
 }
 
-fn list(sel: &Selection) -> io::Result<Snapshot> {
-    list_at(&lapis_core::default_socket_path(), sel)
+fn list_at(socket: &std::path::Path, sel: &Selection) -> io::Result<Snapshot> {
+    list_at_timeout(socket, sel, Duration::from_secs(6))
 }
 
-fn list_at(socket: &std::path::Path, sel: &Selection) -> io::Result<Snapshot> {
+fn list_at_timeout(
+    socket: &std::path::Path,
+    sel: &Selection,
+    timeout: Duration,
+) -> io::Result<Snapshot> {
     let R::Sessions {
         sessions,
         mut categories,
         focused_id,
         ..
-    } = ReadOnlyClient::request_at(socket, Query::List)?
+    } = ReadOnlyClient::request_at_timeout(socket, Query::List, timeout)?
     else {
         return Err(io::Error::other("Missing session list"));
     };

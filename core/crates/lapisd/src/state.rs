@@ -28,16 +28,30 @@ pub(crate) struct DaemonState {
 }
 
 impl DaemonState {
+    #[cfg(test)]
     pub(crate) fn new(state_path: Option<PathBuf>) -> Self {
+        Self::load_for_daemon(state_path).0
+    }
+
+    pub(crate) fn load_for_daemon(
+        state_path: Option<PathBuf>,
+    ) -> (Self, Vec<SavedSession>, Option<String>) {
         let cfg = config::load_config();
         let persisted = state_path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<PersistedState>(&raw).ok());
-        let (acknowledged_at_ms, dismissed_mirrors) = persisted
-            .map(|p| (p.acknowledged_at_ms, p.dismissed_mirrors))
+        let (saved_sessions, acknowledged_at_ms, dismissed_mirrors, saved_focused_id) = persisted
+            .map(|p| {
+                (
+                    p.sessions,
+                    p.acknowledged_at_ms,
+                    p.dismissed_mirrors,
+                    p.focused_id,
+                )
+            })
             .unwrap_or_default();
-        Self {
+        let state = Self {
             sessions: HashMap::new(),
             order: Vec::new(),
             categories: Vec::new(),
@@ -49,7 +63,8 @@ impl DaemonState {
             browser_url: None,
             state_path,
             config: cfg,
-        }
+        };
+        (state, saved_sessions, saved_focused_id)
     }
 
     pub(crate) fn acknowledge_session(&mut self, id: &str) {
@@ -318,6 +333,7 @@ impl DaemonState {
                 .collect(),
             acknowledged_at_ms: self.acknowledged_at_ms.clone(),
             dismissed_mirrors: self.dismissed_mirrors.clone(),
+            focused_id: self.focused_id.clone(),
         };
         let Ok(bytes) = serde_json::to_vec_pretty(&saved) else {
             return;

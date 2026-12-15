@@ -4,6 +4,8 @@ mod query;
 mod terminal;
 mod workspace;
 
+pub(crate) use lifecycle::restore_saved_sessions;
+
 use crate::state::DaemonState;
 use lapis_core::{DaemonRequest, DaemonResponse};
 use std::sync::atomic::AtomicBool;

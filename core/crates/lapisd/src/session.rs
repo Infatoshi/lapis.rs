@@ -34,6 +34,8 @@ pub(crate) struct PersistedState {
     pub(crate) acknowledged_at_ms: HashMap<String, u64>,
     #[serde(default)]
     pub(crate) dismissed_mirrors: HashSet<String>,
+    #[serde(default)]
+    pub(crate) focused_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]

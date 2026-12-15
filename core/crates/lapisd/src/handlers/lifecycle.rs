@@ -1,18 +1,190 @@
-use crate::context_meter::measure_transcript_context;
+use crate::context_meter::{measure_transcript_context, window_for_model};
 use crate::launch::{build_harness_launch, build_remote_ssh_args};
 use crate::mirror::{forward_mirrored_control, has_local_session_socket, terminate_session};
 use crate::palette::category_color_for;
 use crate::pty::PtySession;
-use crate::session::SessionRecord;
+use crate::session::{SavedSession, SessionRecord};
 use crate::state::DaemonState;
 use crate::transcript_locator;
 use lapis_core::{DaemonRequest, DaemonResponse, normalize_model_display, parse_transcript_file};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+fn looks_like_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, ch) in b.iter().enumerate() {
+        let is_dash = matches!(i, 8 | 13 | 18 | 23);
+        if is_dash {
+            if *ch != b'-' {
+                return false;
+            }
+        } else if !ch.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn infer_resume_id(harness: &str, conversation_path: &str) -> Option<String> {
+    let trimmed = conversation_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    match harness {
+        "agy" => {
+            let mut after_brain = false;
+            for comp in path.components() {
+                if let Component::Normal(os) = comp
+                    && let Some(s) = os.to_str()
+                {
+                    if after_brain && !s.is_empty() {
+                        return Some(s.to_string());
+                    }
+                    if s == "brain" {
+                        after_brain = true;
+                    }
+                }
+            }
+            path.parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        }
+        "codex" => {
+            if let Ok(file) = fs::File::open(path) {
+                for line in BufReader::new(file).lines().take(8).flatten() {
+                    let Ok(val) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if val.get("type").and_then(Value::as_str) == Some("session_meta") {
+                        let payload = val.get("payload").unwrap_or(&val);
+                        if let Some(sid) = payload
+                            .get("id")
+                            .or_else(|| payload.get("session_id"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            return Some(sid.to_string());
+                        }
+                    }
+                }
+            }
+            let stem = path.file_stem().and_then(|s| s.to_str())?;
+            if stem.len() >= 36 {
+                let tail = &stem[stem.len() - 36..];
+                if looks_like_uuid(tail) {
+                    return Some(tail.to_string());
+                }
+            }
+            None
+        }
+        "claude" => {
+            if let Ok(file) = fs::File::open(path) {
+                for line in BufReader::new(file).lines().take(8).flatten() {
+                    let Ok(val) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if let Some(sid) = val
+                        .get("sessionId")
+                        .or_else(|| val.get("session_id"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        return Some(sid.to_string());
+                    }
+                }
+            }
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        }
+        "opencode" | "grok" | "kimi" | "omp" => path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string),
+        _ => None,
+    }
+}
+
+pub(crate) fn restore_saved_sessions(
+    state: &Arc<Mutex<DaemonState>>,
+    saved: Vec<SavedSession>,
+    saved_focused_id: Option<String>,
+) {
+    if saved.is_empty() && saved_focused_id.is_none() {
+        return;
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    for s in saved {
+        let already_loaded = state
+            .lock()
+            .map(|g| g.sessions.contains_key(&s.id))
+            .unwrap_or(false);
+        if already_loaded {
+            continue;
+        }
+        let resume_id = infer_resume_id(&s.harness, &s.conversation_path);
+        let cwd = if s.remote_host.is_empty() && !Path::new(&s.cwd).is_dir() {
+            home.clone()
+        } else {
+            s.cwd.clone()
+        };
+        let program = (s.harness == "shell" && !s.program.is_empty()).then_some(s.program.clone());
+        let resp = spawn_native_session_inner(
+            state,
+            Some(s.id.clone()),
+            Some(s.title.clone()),
+            Some(s.category.clone()),
+            Some(s.harness.clone()),
+            program,
+            None,
+            Some(cwd),
+            Some(s.cols.max(20)),
+            Some(s.rows.max(8)),
+            None,
+            None,
+            (!s.conversation_path.is_empty()).then_some(s.conversation_path.clone()),
+            (!s.remote_host.is_empty()).then_some(s.remote_host.clone()),
+            None,
+            resume_id,
+            (!s.view_mode.is_empty()).then_some(s.view_mode.clone()),
+            (!s.model.is_empty()).then_some(s.model.clone()),
+            (!s.effort.is_empty()).then_some(s.effort.clone()),
+            false,
+        );
+        if let DaemonResponse::Error { error } = resp {
+            eprintln!(
+                "lapisd: failed to restore saved session {} ({}): {}",
+                s.id, s.title, error
+            );
+        }
+    }
+    if let Ok(mut guard) = state.lock() {
+        if let Some(fid) = saved_focused_id
+            && guard.sessions.contains_key(&fid)
+        {
+            guard.acknowledge_session(&fid);
+            guard.focused_id = Some(fid);
+        }
+        guard.persist();
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_native_session(
@@ -32,7 +204,56 @@ pub(crate) fn spawn_native_session(
     mode: Option<String>,
     resume_id: Option<String>,
 ) -> DaemonResponse {
-    let id = Uuid::new_v4().to_string();
+    spawn_native_session_inner(
+        state,
+        None,
+        title,
+        category,
+        harness,
+        program,
+        args,
+        cwd,
+        cols,
+        rows,
+        model,
+        effort,
+        conversation_path,
+        remote_host,
+        mode,
+        resume_id,
+        None,
+        None,
+        None,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_native_session_inner(
+    state: &Arc<Mutex<DaemonState>>,
+    explicit_id: Option<String>,
+    title: Option<String>,
+    category: Option<String>,
+    harness: Option<String>,
+    program: Option<String>,
+    args: Option<Vec<String>>,
+    cwd: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    model: Option<String>,
+    effort: Option<String>,
+    conversation_path: Option<String>,
+    remote_host: Option<String>,
+    mode: Option<String>,
+    resume_id: Option<String>,
+    explicit_view_mode: Option<String>,
+    fallback_model: Option<String>,
+    fallback_effort: Option<String>,
+    persist: bool,
+) -> DaemonResponse {
+    let id = explicit_id
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let harness = harness.unwrap_or_else(|| "shell".into());
     let category = category.unwrap_or_else(|| "general".into());
     let remote_host = remote_host.unwrap_or_default();
@@ -101,11 +322,15 @@ pub(crate) fn spawn_native_session(
         String::new()
     };
     let visual_all = state.lock().map(|g| g.config.visual_all).unwrap_or(true);
-    let view_mode = if !conv_path.is_empty() || (visual_all && harness != "shell") {
-        "thread".to_string()
-    } else {
-        "terminal".to_string()
-    };
+    let view_mode = explicit_view_mode
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if !conv_path.is_empty() || (visual_all && harness != "shell") {
+                "thread".to_string()
+            } else {
+                "terminal".to_string()
+            }
+        });
 
     match PtySession::spawn(
         id.clone(),
@@ -146,6 +371,16 @@ pub(crate) fn spawn_native_session(
                         record.effort = parsed.effort;
                     }
                 }
+                if record.model.is_empty()
+                    && let Some(ref fm) = fallback_model
+                {
+                    record.model = fm.clone();
+                }
+                if record.effort.is_empty()
+                    && let Some(ref fe) = fallback_effort
+                {
+                    record.effort = fe.clone();
+                }
                 let usage = measure_transcript_context(
                     Path::new(&record.conversation_path),
                     &record.harness,
@@ -153,6 +388,18 @@ pub(crate) fn spawn_native_session(
                 );
                 record.context_tokens = usage.tokens;
                 record.context_window = usage.window;
+            } else {
+                if record.model.is_empty()
+                    && let Some(fm) = fallback_model
+                {
+                    record.context_window = window_for_model(&fm, &fm);
+                    record.model = fm;
+                }
+                if record.effort.is_empty()
+                    && let Some(fe) = fallback_effort
+                {
+                    record.effort = fe;
+                }
             }
             let info = record.info();
             if let Ok(mut guard) = state.lock() {
@@ -161,7 +408,9 @@ pub(crate) fn spawn_native_session(
                     guard.focused_id = Some(id.clone());
                 }
                 guard.sessions.insert(id, record);
-                guard.persist();
+                if persist {
+                    guard.persist();
+                }
                 DaemonResponse::Spawned { session: info }
             } else {
                 DaemonResponse::Error {
@@ -469,5 +718,132 @@ pub(super) fn handle(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) -> Dae
             }
         }
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::PersistedState;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn infer_resume_id_extracts_ids_across_harnesses() {
+        assert_eq!(
+            infer_resume_id(
+                "agy",
+                "/Users/test/.gemini/antigravity-cli/brain/6573ad6f-8ae7-400a-bfbb-9058777b2ff9/.system_generated/logs/transcript.jsonl"
+            ),
+            Some("6573ad6f-8ae7-400a-bfbb-9058777b2ff9".into())
+        );
+        assert_eq!(
+            infer_resume_id(
+                "codex",
+                "/nonexistent/rollout-2026-12-14T13-43-11-01a27614-99c4-7d53-938a-07b478903bcc.jsonl"
+            ),
+            Some("01a27614-99c4-7d53-938a-07b478903bcc".into())
+        );
+        assert_eq!(
+            infer_resume_id(
+                "claude",
+                "/nonexistent/projects/foo/12345678-1234-1234-1234-123456789abc.jsonl"
+            ),
+            Some("12345678-1234-1234-1234-123456789abc".into())
+        );
+        assert_eq!(infer_resume_id("codex", ""), None);
+        assert_eq!(infer_resume_id("shell", "/tmp/foo.jsonl"), None);
+
+        let dir = env::temp_dir().join(format!("lapisd-resume-id-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let codex_file = dir.join("rollout-custom.jsonl");
+        fs::write(
+            &codex_file,
+            r#"{"type":"session_meta","payload":{"id":"meta-thread-42"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            infer_resume_id("codex", codex_file.to_str().unwrap()),
+            Some("meta-thread-42".into())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_saved_sessions_preserves_ids_metadata_focus_and_persists_cleanly() {
+        let dir = env::temp_dir().join(format!("lapisd-restore-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("daemon.state.json");
+        let saved = PersistedState {
+            version: lapis_core::PROTOCOL_VERSION,
+            sessions: vec![
+                SavedSession {
+                    id: "sess-alpha".into(),
+                    title: "alpha".into(),
+                    category: "quick Qs".into(),
+                    harness: "shell".into(),
+                    program: "/bin/sh".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    cols: 120,
+                    rows: 40,
+                    model: "GPT-6.3 Astra".into(),
+                    effort: "high".into(),
+                    view_mode: "terminal".into(),
+                    conversation_path: String::new(),
+                    remote_host: String::new(),
+                },
+                SavedSession {
+                    id: "sess-beta".into(),
+                    title: "beta".into(),
+                    category: "minecraft".into(),
+                    harness: "shell".into(),
+                    program: "/bin/sh".into(),
+                    cwd: "/nonexistent/deleted-worktree".into(),
+                    cols: 100,
+                    rows: 32,
+                    model: String::new(),
+                    effort: String::new(),
+                    view_mode: "thread".into(),
+                    conversation_path: String::new(),
+                    remote_host: String::new(),
+                },
+            ],
+            acknowledged_at_ms: HashMap::new(),
+            dismissed_mirrors: HashSet::new(),
+            focused_id: Some("sess-beta".into()),
+        };
+        fs::write(&state_path, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+
+        let (initial, sessions, focused) = DaemonState::load_for_daemon(Some(state_path.clone()));
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(focused.as_deref(), Some("sess-beta"));
+        let state = Arc::new(Mutex::new(initial));
+        restore_saved_sessions(&state, sessions, focused);
+
+        {
+            let mut guard = state.lock().unwrap();
+            assert_eq!(guard.sessions.len(), 2);
+            assert_eq!(guard.focused_id.as_deref(), Some("sess-beta"));
+            let alpha = guard.sessions.get("sess-alpha").expect("alpha restored");
+            assert_eq!(alpha.title, "alpha");
+            assert_eq!(alpha.category, "quick Qs");
+            assert_eq!(alpha.view_mode, "terminal");
+            assert_eq!(alpha.model, "GPT-6.3 Astra");
+            assert_eq!(alpha.effort, "high");
+            let beta = guard.sessions.get("sess-beta").expect("beta restored");
+            assert_eq!(beta.title, "beta");
+            assert_eq!(beta.category, "minecraft");
+            assert_eq!(beta.view_mode, "thread");
+            for (_, rec) in guard.sessions.drain() {
+                if let Some(pty) = rec.pty {
+                    pty.terminate();
+                }
+            }
+        }
+
+        let reloaded: PersistedState =
+            serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(reloaded.sessions.len(), 2);
+        assert_eq!(reloaded.focused_id.as_deref(), Some("sess-beta"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

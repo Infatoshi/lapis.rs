@@ -635,6 +635,16 @@ impl State {
         self.images = Some(rune::ImageCache::new(wake.clone()));
         self.desktop = Desktop::start(wake.clone(), level, self.focused.clone());
         if self.desktop.is_some() {
+            if self.data.sessions.is_empty()
+                && let Ok(seed) = crate::daemon::seed_snapshot()
+            {
+                self.terminal = seed
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == seed.selected)
+                    .is_some_and(|s| s.view_mode == "terminal");
+                self.data = seed;
+            }
             self.uploads = Some(uploads::Worker::start(
                 lapis_core::runtime_dir().join("uploads"),
                 wake,

@@ -42,12 +42,14 @@ pub(crate) fn run_daemon(
         .map_err(|e| format!("set blocking: {e}"))?;
 
     let state_path = socket_path.with_file_name("daemon.state.json");
-    let mut initial_state = DaemonState::new(Some(state_path));
+    let (mut initial_state, saved_sessions, saved_focused_id) =
+        DaemonState::load_for_daemon(Some(state_path));
     if mirror_enabled() {
         let initial_mirror = load_live_lapis_mirror();
         initial_state.apply_mirror_snapshot(initial_mirror, false);
     }
     let state = Arc::new(Mutex::new(initial_state));
+    crate::handlers::restore_saved_sessions(&state, saved_sessions, saved_focused_id);
     let shutdown = Arc::new(AtomicBool::new(false));
 
     if mirror_enabled() {
