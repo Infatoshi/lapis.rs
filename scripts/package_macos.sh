@@ -9,6 +9,14 @@ APP_DIR="$OUT_DIR/$APP_NAME"
 VERSION="${LAPIS_VERSION:-0.1.0}"
 BUILD_NUMBER="${LAPIS_BUILD_NUMBER:-1}"
 SIGN_ID="${LAPIS_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -F'"' '/Developer ID Application:/ { print $2; exit }')"
+fi
+if [ -z "$SIGN_ID" ]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -F'"' '/Apple Development:/ { print $2; exit }')"
+fi
 
 echo "Building the Rune desktop and lapisd..."
 (cd "$ROOT/core" && cargo build --release -p lapisd -p lapis-ui)
@@ -58,13 +66,15 @@ printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>
 </plist>' > "$APP_DIR/Contents/Info.plist"
 
 echo "Signing $APP_DIR..."
-if [ -n "$SIGN_ID" ] && security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
-    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR/Contents/MacOS/lapisd"
-    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR/Contents/MacOS/Lapis"
+if [ -n "$SIGN_ID" ] && security find-identity -v -p codesigning | grep -Fq "$SIGN_ID"; then
+    echo "Using stable signing identity: $SIGN_ID"
+    codesign --force --options runtime --timestamp --identifier dev.lapis.rust.daemon --sign "$SIGN_ID" "$APP_DIR/Contents/MacOS/lapisd"
+    codesign --force --options runtime --timestamp --identifier dev.lapis.rust --sign "$SIGN_ID" "$APP_DIR/Contents/MacOS/Lapis"
     codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_DIR"
 else
-    codesign --force --sign - "$APP_DIR/Contents/MacOS/lapisd"
-    codesign --force --sign - "$APP_DIR/Contents/MacOS/Lapis"
+    echo "Warning: no Developer ID / Apple Development identity found; falling back to ad-hoc signing"
+    codesign --force --identifier dev.lapis.rust.daemon --sign - "$APP_DIR/Contents/MacOS/lapisd"
+    codesign --force --identifier dev.lapis.rust --sign - "$APP_DIR/Contents/MacOS/Lapis"
     codesign --force --sign - "$APP_DIR"
 fi
 
