@@ -66,6 +66,8 @@ cat > "$PLIST_PATH" <<PLIST
 <dict>
     <key>Label</key>
     <string>$LABEL</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>dev.lapis.rust</string>
     <key>ProgramArguments</key>
     <array>
         <string>$DAEMON_XML</string>
