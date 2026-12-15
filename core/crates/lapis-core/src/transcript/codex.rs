@@ -95,6 +95,94 @@ fn parse_codex_directive(text: &str) -> Option<(String, String)> {
     Some((label, headline))
 }
 
+/// Strips Codex's inter-agent `Message Type:` / `Task name:` / `Sender:` /
+/// `Payload:` envelope and returns `(message_type, body)`.
+fn parse_agent_message_envelope(raw: &str) -> (String, String) {
+    let mut msg_type = String::new();
+    let mut rest = raw.trim();
+    if let Some(after_payload) = rest.find("Payload:") {
+        let header = &rest[..after_payload];
+        for line in header.lines() {
+            if let Some(val) = line.trim().strip_prefix("Message Type:") {
+                msg_type = val.trim().to_string();
+            }
+        }
+        rest = rest[after_payload + "Payload:".len()..].trim();
+    }
+    (msg_type, rest.to_string())
+}
+
+fn short_agent_label(author: &str, recipient: &str) -> String {
+    let pick = if !author.is_empty() && author != "/root" {
+        author
+    } else if !recipient.is_empty() && recipient != "/root" {
+        recipient
+    } else {
+        "subagent"
+    };
+    let clean = pick
+        .trim()
+        .strip_prefix("/root/")
+        .unwrap_or(pick.trim())
+        .trim_start_matches('/');
+    if clean.is_empty() {
+        "subagent".to_string()
+    } else {
+        clean.to_string()
+    }
+}
+
+fn handle_codex_agent_message(
+    payload: &Value,
+    out: &mut ParsedTranscript,
+    state: &mut ParseState,
+    id: &str,
+    ts: &Option<String>,
+    ts_ms: u64,
+) {
+    let author = payload.get("author").and_then(Value::as_str).unwrap_or("");
+    let recipient = payload
+        .get("recipient")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let label = short_agent_label(author, recipient);
+    let mut raw_parts = Vec::new();
+    if let Some(arr) = payload.get("content").and_then(Value::as_array) {
+        for chunk in arr {
+            if let Some(text) = chunk.get("text").and_then(Value::as_str)
+                && !text.trim().is_empty()
+            {
+                raw_parts.push(text.trim());
+            }
+        }
+    }
+    let joined = raw_parts.join("\n");
+    let (msg_type, body) = parse_agent_message_envelope(&joined);
+    let summary = if !body.is_empty() {
+        truncate_chars(&body, 240)
+    } else {
+        match msg_type.as_str() {
+            "NEW_TASK" => "assigned task".to_string(),
+            "FINAL_ANSWER" => "finished".to_string(),
+            _ => "sent message".to_string(),
+        }
+    };
+    let mut item = new_item(
+        format!("{id}:agent_msg"),
+        TranscriptKind::Tool,
+        format!("Subagent {label}"),
+        summary,
+        ts.clone(),
+    );
+    item.tool_name = "Subagent".into();
+    item.status = if body.starts_with("Agent errored:") {
+        "error".into()
+    } else {
+        "done".into()
+    };
+    push_item(out, state, item, ts_ms);
+}
+
 fn handle_codex_collab_event(
     payload: &Value,
     out: &mut ParsedTranscript,
@@ -389,8 +477,13 @@ pub(super) fn parse_codex_record(
             return;
         }
 
+        if item_type == "agent_message" {
+            handle_codex_agent_message(payload, out, state, &id, &ts, ts_ms);
+            return;
+        }
+
         let role = payload.get("role").and_then(Value::as_str).unwrap_or("");
-        if role == "developer" {
+        if role != "user" && role != "assistant" {
             return;
         }
         if let Some(arr) = payload.get("content").and_then(Value::as_array) {
@@ -485,6 +578,68 @@ mod tests {
         assert_eq!(
             out.items[0].text,
             "Encountered ChatGPT sidebar access restriction"
+        );
+    }
+
+    #[test]
+    fn folds_codex_subagent_agent_message_into_tool_step_not_reply() {
+        let mut out = ParsedTranscript::default();
+        let mut state = ParseState::default();
+        let msg = json!({
+            "type": "response_item",
+            "timestamp": "2026-12-15T05:41:47.529Z",
+            "payload": {
+                "type": "agent_message",
+                "id": "amsg_1",
+                "author": "/root/review_duo",
+                "recipient": "/root",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": "Message Type: MESSAGE\nTask name: /root\nSender: /root/review_duo\nPayload:\n"
+                    },
+                    {
+                        "type": "encrypted_content",
+                        "encrypted_content": "gAAAAAB"
+                    }
+                ]
+            }
+        });
+        let final_ans = json!({
+            "type": "response_item",
+            "timestamp": "2026-12-15T05:41:53.242Z",
+            "payload": {
+                "type": "agent_message",
+                "id": "amsg_2",
+                "author": "/root/review_duo",
+                "recipient": "/root",
+                "content": [{
+                    "type": "input_text",
+                    "text": "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/review_duo\nPayload:\nBoth launch scripts passed the read-only security review."
+                }]
+            }
+        });
+        let unknown_roleless = json!({
+            "type": "response_item",
+            "timestamp": "2026-12-15T05:41:54.000Z",
+            "payload": {
+                "type": "future_internal_event",
+                "content": [{"type": "input_text", "text": "internal metadata"}]
+            }
+        });
+
+        parse_codex_record(&msg, 1, &mut out, &mut state);
+        parse_codex_record(&final_ans, 2, &mut out, &mut state);
+        parse_codex_record(&unknown_roleless, 3, &mut out, &mut state);
+
+        assert_eq!(out.items.len(), 2);
+        assert!(out.items.iter().all(|i| i.kind == TranscriptKind::Tool));
+        assert_eq!(out.items[0].title, "Subagent review_duo");
+        assert_eq!(out.items[0].text, "sent message");
+        assert_eq!(out.items[1].title, "Subagent review_duo");
+        assert_eq!(
+            out.items[1].text,
+            "Both launch scripts passed the read-only security review."
         );
     }
 }

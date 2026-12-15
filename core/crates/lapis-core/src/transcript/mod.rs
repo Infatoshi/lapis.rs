@@ -1035,6 +1035,9 @@ mod tests {
             "<USER_SETTINGS_CHANGE>",
             "<environment_context>",
             "::browser-complete{",
+            "Message Type: MESSAGE\nTask name:",
+            "Message Type: FINAL_ANSWER\nTask name:",
+            "Message Type: NEW_TASK\nTask name:",
         ];
         let mut checked = 0usize;
         let mut leaks: Vec<String> = Vec::new();
